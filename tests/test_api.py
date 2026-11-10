@@ -277,6 +277,59 @@ def test_without_a_built_ui_the_root_is_a_plain_404(client):
     assert r.status_code == 404 and r.json["error"] == "not_found"
 
 
+# ── served below a path prefix by a reverse proxy (UI_BASE_PATH) ──────────────
+@pytest.fixture
+def prefixed_ui(tmp_path, app_ops):
+    import json
+    d = tmp_path / "dist"
+    (d / "assets").mkdir(parents=True)
+    (d / "index.html").write_text(
+        '<!doctype html><html><head><link rel="manifest" href="/manifest.webmanifest" />'
+        '<link rel="icon" href="/favicon.svg" /><link rel="x" href="//cdn.example/x" /></head>'
+        '<body><div id=root></div><script type="module" src="/assets/app-abc123.js"></script></body></html>')
+    (d / "assets" / "app-abc123.js").write_text("console.log(1)")
+    (d / "manifest.webmanifest").write_text(json.dumps(
+        {"id": "/", "start_url": "/", "scope": "/", "icons": [{"src": "/icon-192.png"}]}))
+    return create_app(app_ops[1], TOKEN, str(d), base_path="/grabber/").test_client()
+
+
+def test_a_base_path_rewrites_the_page_links_and_tells_the_spa(prefixed_ui):
+    for path in ("/", "/queue"):                                  # the proxy strips the prefix first
+        html = prefixed_ui.get(path).get_data(as_text=True)
+        assert '<meta name="mg-base" content="/grabber" />' in html
+        assert 'src="/grabber/assets/app-abc123.js"' in html
+        assert 'href="/grabber/manifest.webmanifest"' in html and 'href="/grabber/favicon.svg"' in html
+        assert 'href="//cdn.example/x"' in html                   # not ours: left alone
+    r = prefixed_ui.get("/")
+    assert "Content-Security-Policy" in r.headers and "immutable" not in r.headers["Cache-Control"]
+    assert prefixed_ui.get("/assets/app-abc123.js").status_code == 200     # routes stay at the root
+
+
+def test_a_base_path_moves_the_manifest_scope(prefixed_ui):
+    m = prefixed_ui.get("/manifest.webmanifest")
+    assert m.mimetype == "application/manifest+json"
+    assert m.json == {"id": "/grabber/", "start_url": "/grabber/", "scope": "/grabber/",
+                      "icons": [{"src": "/grabber/icon-192.png"}]}
+
+
+def test_no_base_path_serves_the_page_untouched(ui):
+    assert "mg-base" not in ui.get("/").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("value, want", [("", ""), ("/", ""), ("grabber", "/grabber"), ("/grabber/", "/grabber"),
+                                         ("/apps/grabber", "/apps/grabber")])
+def test_base_path_is_normalized(value, want):
+    from music_grabber.api import normalize_base_path
+    assert normalize_base_path(value) == want
+
+
+@pytest.mark.parametrize("value", ['/a"b', "/a b", "/<script>", "/a/../b", "http://x"])
+def test_base_path_rejects_anything_that_is_not_a_plain_path(value):
+    from music_grabber.api import normalize_base_path
+    with pytest.raises(ValueError):
+        normalize_base_path(value)
+
+
 def test_find_ui_dir(tmp_path):
     from music_grabber.api import find_ui_dir
     assert find_ui_dir(str(tmp_path)) != str(tmp_path)      # no index.html there: not chosen

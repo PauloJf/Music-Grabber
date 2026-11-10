@@ -58,6 +58,7 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
 | `music_grabber/preview_clips.py` | 30 s YouTube preview clips for Inbox candidates: yt-dlp + ffmpeg, a small cache under the data folder, HMAC-signed short-lived URLs (`GET /api/clips/<name>` is the one open route besides auth) |
 | `music_grabber/spotify.py` | Spotify Web API client (Authorization Code flow) |
 | `frontend/` | the web UI: Vite + React 18 + TS + react-query + Tailwind (utilities only, preflight off) + `src/styles/design-system.css` tokens (same names as BPM Tagger's). Talks only to `/api`; `npm run typecheck|test|build` |
+| `ecosystem/` | the single-origin bundle: compose + Caddy gateway (BPM Tagger at `/`, this app at `/grabber/` via `UI_BASE_PATH`), and `contracts/` (versioned JSON schemas of the cross-app APIs, pinned by digest in `tests/test_contracts.py`; BPM Tagger holds the same files). Plans and decisions: BPM Tagger's `docs/plans/ecosystem/` |
 | `tests/` | pytest; `audio_fixtures.py` builds tiny valid audio with no audio libraries; `fake_servers.py` is a loopback fake peer + a manual clock for timer tests |
 
 ## Commands

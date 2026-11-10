@@ -10,8 +10,10 @@ package imports Flask, so the engine and the CLI stay light.
 """
 
 import hmac
+import json
 import logging
 import os
+import re
 import threading
 import time
 from html import escape
@@ -98,9 +100,23 @@ def find_ui_dir(configured: str = "") -> str:
     return ""
 
 
-def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | None = None) -> Flask:
+def normalize_base_path(value: str) -> str:
+    """`UI_BASE_PATH` as a prefix: "" for the root, else "/grabber" (leading slash, none trailing)."""
+    path = "/" + (value or "").strip().strip("/")
+    if path == "/":
+        return ""
+    if not re.fullmatch(r"(/[A-Za-z0-9_-]+)+", path):
+        raise ValueError("UI_BASE_PATH may only hold letters, digits, '-', '_' and '/'")
+    return path
+
+
+def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | None = None,
+               base_path: str = "") -> Flask:
+    """`base_path` is the public prefix a reverse proxy serves this app under and strips before
+    forwarding (the routes here stay at the root). It only changes the URLs handed to a browser."""
     if len(token or "") < MIN_TOKEN_LENGTH:
         raise ValueError(f"API token must be at least {MIN_TOKEN_LENGTH} characters")
+    base_path = normalize_base_path(base_path)
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     clip_secret = hmac.new(token.encode(), b"music-grabber-preview-clips", "sha256").digest()
@@ -155,6 +171,28 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
             resp.headers["X-Frame-Options"] = "DENY"
         return resp
 
+    def ui_page():
+        """index.html. Under a base path its root-relative links are rewritten to live below the
+        prefix, and a meta tag tells the SPA where its router and API calls start."""
+        if not base_path:
+            return send_from_directory(ui_dir, "index.html")
+        with open(os.path.join(ui_dir, "index.html"), encoding="utf-8") as f:
+            html = re.sub(r'\b(href|src)="/(?!/)', rf'\1="{base_path}/', f.read())
+        html = html.replace("<head>", f'<head><meta name="mg-base" content="{base_path}" />', 1)
+        return html, 200, {"Content-Type": "text/html; charset=utf-8"}
+
+    def ui_manifest():
+        with open(os.path.join(ui_dir, "manifest.webmanifest"), encoding="utf-8") as f:
+            data = json.load(f)
+        for key in ("id", "start_url", "scope"):
+            if str(data.get(key, "")).startswith("/"):
+                data[key] = base_path + data[key]
+        for icon in data.get("icons") or []:
+            if str(icon.get("src", "")).startswith("/"):
+                icon["src"] = base_path + icon["src"]
+        return (json.dumps(data), 200,
+                {"Content-Type": UI_ROOT_FILES["manifest.webmanifest"], "Cache-Control": "public, max-age=86400"})
+
     @app.errorhandler(OpsError)
     def _ops_error(e: OpsError):
         return jsonify(e.to_dict()), e.http
@@ -163,7 +201,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def _404(_e):
         if (ui_dir and request.method == "GET"
                 and not request.path.startswith(("/api/", "/assets/"))):     # a missing asset is a real 404
-            return send_from_directory(ui_dir, "index.html")      # client-side route
+            return ui_page()                                      # client-side route
         return jsonify(error="not_found", message="no such route"), 404
 
     @app.errorhandler(405)
@@ -415,7 +453,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         paths = a.pop("cover_paths", None)
         if paths:
             name = library_covers.encode(paths, a.get("cover_url") or "")
-            a["cover_url"] = f"/api/library/cover/{name}?{library_covers.query(cover_secret, name)}"
+            a["cover_url"] = f"{base_path}/api/library/cover/{name}?{library_covers.query(cover_secret, name)}"
         return a
 
     @app.get("/api/library/artists")
@@ -634,7 +672,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def inbox_preview(item_id):
         d = ops.inbox_preview(item_id, request.args.get("candidate"))
         if d.get("clip"):                # a YouTube clip made on the server: a short-lived signed URL
-            d["url"] = f"/api/clips/{d['clip']}?{signed_query(clip_secret, d['clip'])}"
+            d["url"] = f"{base_path}/api/clips/{d['clip']}?{signed_query(clip_secret, d['clip'])}"
         return jsonify(d)
 
     @app.get("/api/clips/<name>")
@@ -673,12 +711,14 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     if ui_dir:
         @app.get("/")
         def ui_index():
-            return send_from_directory(ui_dir, "index.html")
+            return ui_page()
 
         def _root_file(name: str):
             # Icons and the manifest live at the root (iOS and browsers ask for them there); a
             # fixed list, one route each, so nothing else is ever a file read.
             def view():
+                if base_path and name == "manifest.webmanifest":
+                    return ui_manifest()
                 resp = send_from_directory(ui_dir, name, mimetype=UI_ROOT_FILES[name])
                 resp.headers["Cache-Control"] = "public, max-age=86400"
                 return resp
@@ -699,7 +739,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 def serve(config: dict, ops: Ops) -> None:  # pragma: no cover - thin server wrapper
     from waitress import serve as waitress_serve
     ui_dir = find_ui_dir(config.get("ui_dir", ""))
-    app = create_app(ops, config["api_token"], ui_dir)
+    app = create_app(ops, config["api_token"], ui_dir, base_path=config.get("ui_base_path", ""))
     log.info("API listening on %s:%s (web UI %s)", config["api_host"], config["api_port"],
              "served" if ui_dir else "not built")
     waitress_serve(app, host=config["api_host"], port=int(config["api_port"]), threads=4,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router-dom";
+import { withBase } from "../lib/base";
 import { ago, useActivity } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import { CloseButton, Pill } from "./ui";
@@ -25,7 +26,7 @@ export default function ActivityTray() {
         if (now.has(id)) continue;
         const done = data.recent.find((r) => r.id === id);
         if (done?.status === "done") toast.push({ kind: "ok", text: `Downloaded: ${info.title}` });
-        else if (done?.status === "failed") toast.push({ kind: "err", text: `Failed: ${info.title}`, action: { label: "Details", run: () => (window.location.href = "/queue") } });
+        else if (done?.status === "failed") toast.push({ kind: "err", text: `Failed: ${info.title}`, action: { label: "Details", run: () => (window.location.href = withBase("/queue")) } });
       }
     }
     seen.current = now;

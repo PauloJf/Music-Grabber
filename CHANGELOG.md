@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+- **One address for the whole stack.** [`ecosystem/`](ecosystem/README.md) is a compose bundle with a small gateway
+  (Caddy): BPM Tagger at `/`, Music Grabber at `/grabber/`, Navidrome as an optional profile, one published port
+  (loopback by default), health checks on every container.
+- **`UI_BASE_PATH`.** Serves the web UI below a path prefix that a reverse proxy strips (`/grabber`): the page, the
+  manifest and the signed cover and preview links are written below the prefix, and the app's router and API calls
+  follow. Unset, nothing changes.
+- **Docker health check.** The image carries a `HEALTHCHECK` on `/healthz` (it passes without asking when the API is
+  off).
+- **A written contract for `/api/v1/requests`.** `ecosystem/contracts/requests-v1.json`, with tests that hold the API
+  to it; BPM Tagger keeps the same file and tests its client against it.
+
 ## 1.6.0 (2026-11-04)
 
 The database gains one nullable column (`grab_queue.requested_for`) on first start; a `.bak-<version>` copy is written first.

@@ -1,0 +1,101 @@
+# The whole stack behind one address: BPM Tagger at "/", Music Grabber at "/grabber/".
+#
+#   cp .env.example .env      # then fill it in
+#   docker compose up -d      # add "--profile navidrome" to run Navidrome as well
+#
+# Open http://127.0.0.1:8080. Only the gateway publishes a port; the apps talk to each other on
+# the compose network. Put TLS in front (or set GATEWAY_BIND) before opening it beyond this host.
+name: music
+
+services:
+  gateway:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      bpm-tagger:
+        condition: service_healthy
+      music-grabber:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/gateway/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  bpm-tagger:
+    image: gatoserio/bpm-tagger:latest
+    restart: unless-stopped
+    environment:
+      MODE: watch
+      MUSIC_DIR: /music
+      DB_PATH: /data/bpm_tagger.db
+      ENABLE_UI: "true"
+      UI_PASSWORD: ${BPM_UI_PASSWORD}
+      UI_SECRET_KEY: ${BPM_UI_SECRET_KEY}
+      UI_PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}
+      UI_TRUSTED_PROXIES: "1"               # the gateway
+      SUBSONIC_ENABLED: "true"
+      MUSIC_GRABBER_URL: http://music-grabber:8099
+      MUSIC_GRABBER_PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}/grabber
+      MUSIC_GRABBER_API_KEY: ${MG_REQUEST_KEY:-}
+      NAVIDROME_URL: ${NAVIDROME_URL:-}
+      NAVIDROME_USER: ${ND_USER:-}
+      NAVIDROME_PASS: ${ND_PASS:-}
+    volumes:
+      - ./data/bpm-tagger:/data
+      - ${MUSIC_PATH:-/srv/music}:/music
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  music-grabber:
+    build: ..
+    restart: unless-stopped
+    environment:
+      MUSIC_DIR: /music
+      ANALYSIS: intake
+      INTAKE_DIR: /music/Music-raw
+      ANALYSIS_WAIT_SECONDS: "0"
+      LIBRARY_INDEX: filesystem
+      DB_PATH: /data/music_grabber.db
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:-}
+      SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET:-}
+      SPOTIFY_REDIRECT_URI: ${PUBLIC_URL:-http://127.0.0.1:8080}/grabber/callback
+      WATCH_PLAYLISTS: ${WATCH_PLAYLISTS:-}
+      PROVIDER_ORDER: deezer,ytdlp
+      DEEZER_ARL: ${DEEZER_ARL:-}
+      NTFY_URL: https://ntfy.sh
+      NTFY_TOPIC: ${NTFY_TOPIC:-}
+      API_TOKEN: ${MG_API_TOKEN}
+      UI_BASE_PATH: /grabber
+      UI_PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}/grabber
+    volumes:
+      - ./data/music-grabber:/data
+      - ${MUSIC_PATH:-/srv/music}:/music
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8099/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  # Optional. BPM Tagger serves Subsonic clients itself; run Navidrome only if you want it, then
+  # set NAVIDROME_URL=http://navidrome:4533 (+ ND_USER / ND_PASS) in .env.
+  navidrome:
+    profiles: ["navidrome"]
+    image: deluan/navidrome:latest
+    restart: unless-stopped
+    environment:
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_BASEURL: /navidrome
+    volumes:
+      - ./data/navidrome:/data
+      - ${MUSIC_PATH:-/srv/music}:/music:ro

@@ -95,6 +95,9 @@ def build_config() -> dict:
         "api_port":              int(os.environ.get("API_PORT", "8099")),
         # Where the built web UI lives (default: frontend/dist next to the package).
         "ui_dir":                os.environ.get("UI_DIR", ""),
+        # The public path prefix when a reverse proxy serves the UI below one and strips it
+        # (e.g. "/grabber"). Empty or "/" = served at the root, as always.
+        "ui_base_path":          os.environ.get("UI_BASE_PATH", ""),
 
         # Spotify (Authorization Code flow; refresh token lives in the DB).
         "spotify_client_id":     os.environ.get("SPOTIFY_CLIENT_ID", ""),

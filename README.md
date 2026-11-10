@@ -128,6 +128,10 @@ Ready-to-adapt files in [`docs/compose/`](docs/compose/):
 They read secrets from a `.env` next to the file (see [`.env.example`](.env.example)); nothing
 secret is written into them. A test keeps their variable names in step with the code.
 
+**One address for everything:** [`ecosystem/`](ecosystem/README.md) runs BPM Tagger and Music Grabber behind a
+small gateway, BPM Tagger at `/` and Music Grabber at `/grabber/` (`UI_BASE_PATH`), with Navidrome as an optional
+profile and a single published port.
+
 ## Using it
 
 ### Command line
@@ -482,6 +486,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `API_TOKEN` | | enables the API and UI; 16+ characters; env only |
 | `API_HOST` / `API_PORT` | `127.0.0.1` (`0.0.0.0` in the image) / `8099` | |
 | `UI_DIR` | `frontend/dist` | where the built web UI is looked for |
+| `UI_BASE_PATH` | | the path prefix when a reverse proxy serves the UI below one and strips it before forwarding, e.g. `/grabber` (see [`ecosystem/`](ecosystem/README.md)); empty = served at the root |
 | `MG_REMOTE_URL` | | CLI only: default for `--remote` |
 
 Secrets (`SPOTIFY_CLIENT_SECRET`, `LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`,

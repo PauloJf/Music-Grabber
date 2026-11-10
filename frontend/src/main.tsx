@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { AuthProvider } from "./lib/auth";
+import { BASE } from "./lib/base";
 import { PlayerProvider } from "./lib/player";
 import { QueueingProvider } from "./lib/queueing";
 import { ToastProvider } from "./lib/toast";
@@ -18,7 +19,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={BASE || undefined}>
           <ToastProvider>
             <PlayerProvider>
               <QueueingProvider>

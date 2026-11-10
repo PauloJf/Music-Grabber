@@ -40,4 +40,9 @@ VOLUME ["/data"]
 ENV PYTHONUNBUFFERED=1 DATA_DIR=/data MUSIC_DIR=/music API_HOST=0.0.0.0 API_PORT=8099
 EXPOSE 8099
 
+# Healthy = /healthz answers. Without API_TOKEN there is no API (the engine runs headless), so
+# the check passes as long as the process is up.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD python -c "import os,sys,urllib.request as u; os.environ.get('API_TOKEN') or sys.exit(0); u.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('API_PORT','8099'), timeout=4)" || exit 1
+
 CMD ["python", "-m", "music_grabber"]

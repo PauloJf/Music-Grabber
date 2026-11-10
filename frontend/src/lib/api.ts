@@ -1,6 +1,8 @@
 // A thin fetch wrapper: bearer token from sessionStorage, typed errors, and a 401 hook so
 // the app can drop back to the login page when the token is wrong or was rotated.
 
+import { withBase } from "./base";
+
 const KEY = "mg.token";
 
 export class ApiError extends Error {
@@ -48,7 +50,7 @@ export async function api<T = unknown>(
 ): Promise<T> {
   let resp: Response;
   try {
-    resp = await fetch(path, {
+    resp = await fetch(withBase(path), {
       method,
       headers: {
         Authorization: `Bearer ${token}`,

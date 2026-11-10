@@ -1,0 +1,28 @@
+# One origin for the stack. The prefix is stripped before Music Grabber sees the request
+# (its routes stay at the root; UI_BASE_PATH=/grabber makes the page it serves link below it).
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	encode zstd gzip
+
+	handle /gateway/healthz {
+		respond "ok" 200
+	}
+
+	redir /grabber /grabber/ 308
+	handle_path /grabber/* {
+		reverse_proxy music-grabber:8099
+	}
+
+	# Only answers when the "navidrome" profile is running.
+	handle /navidrome/* {
+		reverse_proxy navidrome:4533
+	}
+
+	handle {
+		reverse_proxy bpm-tagger:5000
+	}
+}
