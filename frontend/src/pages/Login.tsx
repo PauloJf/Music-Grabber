@@ -1,15 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
 type Mode = "account" | "token";
 
 export default function Login() {
-  const { login, loginWithToken, setup } = useAuth();
-  // Unauthenticated: this endpoint is open and only says whether the first admin is still to be made.
-  const state = useQuery({ queryKey: ["auth-state"], queryFn: () => api<{ needs_setup: boolean }>("GET", "/api/auth/state", undefined, ""), retry: false });
+  const { login, loginWithToken, setup, trySso } = useAuth();
+  // Unauthenticated: this endpoint is open and only says whether the first admin is still to be made
+  // and whether single sign-on from BPM Tagger is on.
+  const state = useQuery({ queryKey: ["auth-state"], queryFn: () => api<{ needs_setup: boolean; sso?: boolean }>("GET", "/api/auth/state", undefined, ""), retry: false });
   const needsSetup = state.data?.needs_setup === true;
+  const sso = state.data?.sso === true;
+  useEffect(() => { if (sso) void trySso(); }, [sso, trySso]);
   const [mode, setMode] = useState<Mode>("account");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -34,6 +37,7 @@ export default function Login() {
     <main className="shell" style={{ maxWidth: 440, paddingTop: "12vh" }}>
       <div className="wordmark" style={{ fontSize: 30 }}>Music<i>·</i>Grabber</div>
       <p className="ink2">{needsSetup ? "Welcome. Create the first account; it will be the administrator." : tokenOnly ? "Enter the API token to continue." : "Sign in to continue."}</p>
+      {sso && <p className="muted" style={{ fontSize: 13 }}>Signed in to BPM Tagger? Reload to continue, or sign in here.</p>}
       <form onSubmit={submit} className="stack">
         {error && <div className="banner err" role="alert">{error}</div>}
         {state.isError && <div className="banner warn">Can't reach Music Grabber. Check that it is running.</div>}

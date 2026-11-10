@@ -20,8 +20,8 @@ from html import escape
 
 from flask import Flask, Response, g, jsonify, redirect, request, send_file, send_from_directory
 
-from .. import library_covers
-from ..ops import Ops, OpsError
+from .. import ecosystem_token, library_covers
+from ..ops import SSO_AUDIENCE, Ops, OpsError
 from ..preview_clips import signed_query, valid_signature
 
 log = logging.getLogger(__name__)
@@ -121,8 +121,9 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     clip_secret = hmac.new(token.encode(), b"music-grabber-preview-clips", "sha256").digest()
     cover_secret = hmac.new(token.encode(), b"music-grabber-library-covers", "sha256").digest()
-    open_paths = {"/healthz", "/callback", "/api/auth/state", "/api/auth/login", "/api/auth/setup"}
+    open_paths = {"/healthz", "/callback", "/api/auth/state", "/api/auth/login", "/api/auth/setup", "/api/auth/sso"}
     throttle = throttle or AuthThrottle()
+    sso_seen = ecosystem_token.SeenTokens()      # single use: one per process, shared by every request
 
     def too_many(who: str):
         wait = throttle.retry_after(who)
@@ -264,6 +265,24 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
             if e.code == "bad_credentials":
                 throttle.fail(who)
             raise
+
+    @app.post("/api/auth/sso")
+    def auth_sso():
+        """Single sign-on: a short-lived token BPM Tagger issued to a signed-in browser, for a session here."""
+        secret = ops.sso_secret
+        if not secret:
+            return jsonify(error="not_found", message="no such route"), 404
+        who = request.remote_addr or "?"
+        locked = too_many(who)
+        if locked:
+            return locked
+        try:
+            payload = ecosystem_token.verify(secret, body().get("token", ""), aud=SSO_AUDIENCE, seen=sso_seen)
+        except ecosystem_token.TokenError as e:
+            log.info("single sign-on token refused: %s", e.code)
+            throttle.fail(who)
+            return jsonify(error="invalid_token", message="that sign-in link is invalid or expired; sign in again"), 401
+        return jsonify(ops.sso_login(payload))
 
     @app.post("/api/auth/setup")
     def auth_setup():

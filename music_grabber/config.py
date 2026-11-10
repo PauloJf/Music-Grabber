@@ -27,12 +27,13 @@ __version__ = _read_version()
 
 # Secrets that are only ever read from the environment (never written to settings.json).
 ENV_ONLY_KEYS = ("spotify_client_id", "spotify_client_secret", "library_api_key", "library_pass",
-                 "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token")
+                 "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token",
+                 "ecosystem_secret")
 
 # Keys that carry credentials: masked in any API/CLI output.
 SECRET_KEYS = ("spotify_client_secret", "deezer_arl", "library_api_key", "library_pass",
                "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token",
-               "ntfy_topic")
+               "ntfy_topic", "ecosystem_secret")
 
 
 def _bool(name: str, default: str = "false") -> bool:
@@ -98,6 +99,10 @@ def build_config() -> dict:
         # The public path prefix when a reverse proxy serves the UI below one and strips it
         # (e.g. "/grabber"). Empty or "/" = served at the root, as always.
         "ui_base_path":          os.environ.get("UI_BASE_PATH", ""),
+        # Single sign-on from BPM Tagger: the secret both apps share (at least 32 characters;
+        # unset = off), and which local admin BPM Tagger's admin becomes (default: the first one).
+        "ecosystem_secret":      os.environ.get("ECOSYSTEM_SECRET", ""),
+        "sso_admin_username":    os.environ.get("SSO_ADMIN_USERNAME", "").strip(),
 
         # Spotify (Authorization Code flow; refresh token lives in the DB).
         "spotify_client_id":     os.environ.get("SPOTIFY_CLIENT_ID", ""),

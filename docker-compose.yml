@@ -67,6 +67,9 @@ services:
       API_TOKEN: ""
       # Only behind a reverse proxy that serves the UI below a prefix and strips it (see ecosystem/):
       UI_BASE_PATH: ""                  # e.g. /grabber
+      # Single sign-on from a BPM Tagger on the same address: the same secret on both (32+ characters).
+      ECOSYSTEM_SECRET: ""
+      SSO_ADMIN_USERNAME: ""            # default: the first admin
     # Only needed if you want the API from outside the container, or the Spotify login
     # callback in a browser (SPOTIFY_REDIRECT_URI=http://127.0.0.1:8099/callback). Loopback
     # only; put TLS in front before exposing it further. Management also works without it:

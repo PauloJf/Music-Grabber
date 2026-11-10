@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import accounts, deezer_catalog, library_browse, library_covers, suggest
+from . import accounts, deezer_catalog, ecosystem_token, library_browse, library_covers, suggest
 from .config import SECRET_KEYS, __version__, masked, save_settings, settings_file_path
 from .db import GRAB_TERMINAL
 from .library_covers import CoverCache
@@ -36,6 +36,13 @@ DEEZER_QUALITIES = ("MP3_128", "MP3_320", "FLAC")
 MASK = "********"
 OAUTH_STATE_TTL = 600
 SESSION_DAYS = 14
+# Single sign-on sessions last an hour and never slide, so a demoted or removed BPM Tagger account
+# loses access here within that hour. Token role -> our role (anything else is refused).
+SSO_SESSION_HOURS = 1
+SSO_ROLES = {"admin": "admin", "member": "user"}
+SSO_AUDIENCE = "music-grabber"
+# Stored for accounts single sign-on created: not a scrypt hash, so no password ever matches it.
+NO_PASSWORD = "!sso"
 # Integration API keys: what a key may do (docs/plans/integration-and-suggestions.md).
 API_SCOPES = ("browse", "request", "library", "suggestions", "stats")
 KEY_PREFIX = "mgk_"
@@ -145,6 +152,15 @@ class Ops:
                                  os.path.join(os.path.dirname(os.path.abspath(config["db_path"])), "covers"))
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._lock = threading.Lock()
+        if config.get("ecosystem_secret") and not ecosystem_token.usable_secret(config["ecosystem_secret"]):
+            log.warning("ECOSYSTEM_SECRET is shorter than %d characters: single sign-on stays off",
+                        ecosystem_token.MIN_SECRET_LENGTH)
+
+    @property
+    def sso_secret(self) -> str:
+        """The shared ECOSYSTEM_SECRET when it is long enough to use, else "" (single sign-on off)."""
+        secret = self.config.get("ecosystem_secret") or ""
+        return secret if ecosystem_token.usable_secret(secret) else ""
 
     # ── status ────────────────────────────────────────────────────────────────
     def status(self) -> dict:
@@ -606,7 +622,7 @@ class Ops:
 
     # ── accounts ──────────────────────────────────────────────────────────────
     def auth_state(self) -> dict:
-        return {"needs_setup": self.db.count_users() == 0}
+        return {"needs_setup": self.db.count_users() == 0, "sso": bool(self.sso_secret)}
 
     def _public_user(self, user: dict) -> dict:
         return {k: user.get(k) for k in ("id", "username", "role", "prefs", "created_at", "last_login")}
@@ -635,14 +651,68 @@ class Ops:
 
     def login(self, username: str, password: str) -> dict:
         row = self.db.get_user_credentials((username or "").strip())
+        # An account single sign-on made has no password: check the dummy so it takes as long.
+        usable = bool(row) and row["password_hash"] != NO_PASSWORD
         ok = accounts.verify_password(password if isinstance(password, str) else "",
-                                      row["password_hash"] if row else accounts.DUMMY_HASH)
-        if not row or not ok:
+                                      row["password_hash"] if usable else accounts.DUMMY_HASH)
+        if not usable or not ok:
             raise OpsError("bad_credentials", "wrong username or password", 401)
+        return self._new_session(row["id"])
+
+    def _new_session(self, user_id: int, sso: bool = False) -> dict:
         token = secrets.token_urlsafe(32)
-        self.db.create_session(row["id"], token, SESSION_DAYS)
-        self.db.touch_login(row["id"])
-        return {"token": token, "user": self._public_user(self.db.get_user(row["id"]))}
+        self.db.create_session(user_id, token, SSO_SESSION_HOURS / 24 if sso else SESSION_DAYS, sso=sso)
+        self.db.touch_login(user_id)
+        return {"token": token, "user": self._public_user(self.db.get_user(user_id))}
+
+    def _sso_create(self, wanted: str, role: str, sub: str) -> dict:
+        """A new account for ``sub``, named ``wanted`` or (invalid or taken) a valid variant of it."""
+        base = "".join(ch for ch in (wanted or "") if ch.isascii() and (ch.isalnum() or ch in "._-")).lstrip("._-")
+        if len(base) < 3:
+            base = f"{base}-user" if base else "user"
+        for n in range(1, 1000):
+            suffix = "" if n == 1 else f"-{n}"
+            name = base[:32 - len(suffix)] + suffix
+            if accounts.check_username(name) or self.db.get_user_credentials(name):
+                continue
+            try:
+                return self.db.create_user(name, NO_PASSWORD, role, external_sub=sub, sso_managed=True)
+            except ValueError:
+                continue
+        raise OpsError("sso_failed", "could not find a free username for this account", 409)
+
+    def _sso_link(self, user: dict, sub: str) -> dict:
+        self.db.set_user_external_sub(user["id"], sub)
+        return self.db.get_user(user["id"])
+
+    def sso_login(self, payload: dict) -> dict:
+        """Sign in from an already verified ecosystem token payload: the same answer as ``login``.
+        Finds the account linked to the token's ``sub``, else links or creates one."""
+        role = SSO_ROLES.get(payload.get("role"))
+        if not role:
+            raise OpsError("sso_forbidden", "this account cannot use Music Grabber", 403)
+        sub, wanted = payload["sub"], (payload.get("username") or "").strip()
+        with self._lock:                       # two first sign-ins for one person must not make two accounts
+            user = self.db.get_user_by_external_sub(sub)
+            if not user and sub == "admin":
+                named = self.config.get("sso_admin_username") or ""
+                found = self.db.get_user_credentials(named) if named else None
+                if found and not found.get("external_sub"):
+                    user = self._sso_link(found, sub)
+                else:
+                    first = next((u for u in sorted(self.db.list_users(), key=lambda u: u["id"])
+                                  if u["role"] == "admin" and not u.get("external_sub")), None)
+                    user = self._sso_link(first, sub) if first else self._sso_create(named or "admin", role, sub)
+            elif not user:
+                found = self.db.get_user_credentials(wanted) if wanted else None
+                # Never by name into a local administrator: a member there must not become one here.
+                if found and not found.get("external_sub") and found["role"] != "admin":
+                    user = self._sso_link(found, sub)
+                else:
+                    user = self._sso_create(wanted, role, sub)
+            if user.get("sso_managed") and user["role"] != role:
+                self.db.set_user_role(user["id"], role)          # its role follows BPM Tagger's
+        return self._new_session(user["id"], sso=True)
 
     def logout(self, token: str) -> dict:
         self.db.delete_session(token)

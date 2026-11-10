@@ -208,6 +208,17 @@ class _DBBase:
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             )
         """)
+        # Single sign-on from BPM Tagger: who a user is over there (its stable `sub`), whether SSO
+        # created the account (its role then follows BPM Tagger's), and which sessions came from SSO
+        # (those never slide, so a change over there reaches here within their hour).
+        user_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        for col, kind in (("external_sub", "TEXT"), ("sso_managed", "INTEGER")):
+            if col not in user_cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_external_sub ON users(external_sub) "
+                     "WHERE external_sub IS NOT NULL")
+        if "sso" not in {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}:
+            conn.execute("ALTER TABLE sessions ADD COLUMN sso INTEGER")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS app_counters (
                 key   TEXT PRIMARY KEY,

@@ -31,12 +31,15 @@ class UsersMixin:
         with self._connect() as conn:
             return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
 
-    def create_user(self, username: str, password_hash: str, role: str) -> dict:
-        """Raises ``ValueError('exists')`` for a taken username (case-insensitive)."""
+    def create_user(self, username: str, password_hash: str, role: str,
+                    external_sub: Optional[str] = None, sso_managed: bool = False) -> dict:
+        """Raises ``ValueError('exists')`` for a taken username (case-insensitive) or external_sub."""
         try:
             with self._connect() as conn:
-                cur = conn.execute("INSERT INTO users (username, password_hash, role, prefs, created_at) "
-                                   "VALUES (?, ?, ?, '{}', ?)", (username, password_hash, role, _iso(_now())))
+                cur = conn.execute("INSERT INTO users (username, password_hash, role, prefs, created_at, "
+                                   "external_sub, sso_managed) VALUES (?, ?, ?, '{}', ?, ?, ?)",
+                                   (username, password_hash, role, _iso(_now()), external_sub,
+                                    1 if sso_managed else None))
                 conn.commit()
                 uid = cur.lastrowid
         except sqlite3.IntegrityError:
@@ -53,6 +56,16 @@ class UsersMixin:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
         return dict(row) if row else None
+
+    def get_user_by_external_sub(self, sub: str) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE external_sub=?", (sub,)).fetchone()
+        return _user(row) if row else None
+
+    def set_user_external_sub(self, user_id: int, sub: Optional[str]) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE users SET external_sub=? WHERE id=?", (sub, user_id))
+            conn.commit()
 
     def list_users(self) -> list[dict]:
         with self._connect() as conn:
@@ -91,30 +104,33 @@ class UsersMixin:
             return cur.rowcount > 0
 
     # ── sessions ──────────────────────────────────────────────────────────────
-    def create_session(self, user_id: int, token: str, ttl_days: int) -> None:
+    def create_session(self, user_id: int, token: str, ttl_days: float, sso: bool = False) -> None:
+        """An ``sso`` session keeps its expiry: it never slides (see ``session_user``)."""
         now = _now()
         with self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE expires_at < ?", (_iso(now),))     # housekeeping
-            conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen) "
-                         "VALUES (?, ?, ?, ?, ?)",
-                         (token_hash(token), user_id, _iso(now), _iso(now + timedelta(days=ttl_days)), _iso(now)))
+            conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen, sso) "
+                         "VALUES (?, ?, ?, ?, ?, ?)",
+                         (token_hash(token), user_id, _iso(now), _iso(now + timedelta(days=ttl_days)), _iso(now),
+                          1 if sso else None))
             conn.commit()
 
     def session_user(self, token: str, ttl_days: int) -> Optional[dict]:
-        """The user a live session token belongs to; slides the expiry forward at most hourly."""
+        """The user a live session token belongs to; slides the expiry forward at most hourly
+        (never for a single sign-on session: that one ends when it was issued to end)."""
         now = _now()
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT u.*, s.last_seen AS _seen FROM sessions s JOIN users u ON u.id = s.user_id "
+                "SELECT u.*, s.last_seen AS _seen, s.sso AS _sso FROM sessions s JOIN users u ON u.id = s.user_id "
                 "WHERE s.token_hash=? AND s.expires_at > ?", (token_hash(token), _iso(now))).fetchone()
             if not row:
                 return None
-            if datetime.fromisoformat(row["_seen"]) < now - timedelta(hours=1):
+            if not row["_sso"] and datetime.fromisoformat(row["_seen"]) < now - timedelta(hours=1):
                 conn.execute("UPDATE sessions SET last_seen=?, expires_at=? WHERE token_hash=?",
                              (_iso(now), _iso(now + timedelta(days=ttl_days)), token_hash(token)))
                 conn.commit()
         d = _user(row)
-        d.pop("_seen", None)
+        d.pop("_seen", None); d.pop("_sso", None)
         return d
 
     def delete_session(self, token: str) -> None:

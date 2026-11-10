@@ -42,6 +42,7 @@ services:
       MUSIC_GRABBER_URL: http://music-grabber:8099
       MUSIC_GRABBER_PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}/grabber
       MUSIC_GRABBER_API_KEY: ${MG_REQUEST_KEY:-}
+      ECOSYSTEM_SECRET: ${ECOSYSTEM_SECRET:-}  # single sign-on into Music Grabber
       NAVIDROME_URL: ${NAVIDROME_URL:-}
       NAVIDROME_USER: ${ND_USER:-}
       NAVIDROME_PASS: ${ND_PASS:-}
@@ -75,6 +76,8 @@ services:
       NTFY_TOPIC: ${NTFY_TOPIC:-}
       API_TOKEN: ${MG_API_TOKEN}
       UI_BASE_PATH: /grabber
+      ECOSYSTEM_SECRET: ${ECOSYSTEM_SECRET:-}  # the same value as bpm-tagger's
+      SSO_ADMIN_USERNAME: ${SSO_ADMIN_USERNAME:-}
       UI_PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:8080}/grabber
     volumes:
       - ./data/music-grabber:/data

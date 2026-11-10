@@ -410,6 +410,18 @@ ledger (matching by Spotify id) keeps them from being grabbed twice. See
 scan (coalesced). It logs in with BPM Tagger's admin password, so it does not work with admin
 two-factor; prefer `intake` with the watcher.
 
+### Single sign-on with BPM Tagger
+
+When both apps are served on one address (the [`ecosystem/`](ecosystem/README.md) bundle: BPM Tagger at `/`,
+Music Grabber at `/grabber/`), set the same `ECOSYSTEM_SECRET` (32+ characters) on both. Someone signed in to
+BPM Tagger who opens Music Grabber is then signed in without a password: the page asks BPM Tagger for a
+60-second, single-use token and exchanges it at `POST /api/auth/sso` for an ordinary session here. BPM
+Tagger's admin becomes an admin here (`SSO_ADMIN_USERNAME`, else the first admin); a BPM Tagger member becomes
+a user, linked to an existing local account of the same name if that one is not linked yet, else to a new
+account (which has no password of its own). Player (kiosk) accounts get no access. These sessions last one
+hour and do not slide, so a change in BPM Tagger reaches Music Grabber within the hour. The username and
+password login keeps working; unset `ECOSYSTEM_SECRET` to switch single sign-on off.
+
 **Navidrome without BPM Tagger.** `POST_IMPORT_HOOKS=navidrome` (+ `NAVIDROME_URL`, `_USER`, `_PASS`)
 asks Navidrome to rescan after files are filed: one request per burst, not one per track.
 
@@ -487,6 +499,8 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `API_HOST` / `API_PORT` | `127.0.0.1` (`0.0.0.0` in the image) / `8099` | |
 | `UI_DIR` | `frontend/dist` | where the built web UI is looked for |
 | `UI_BASE_PATH` | | the path prefix when a reverse proxy serves the UI below one and strips it before forwarding, e.g. `/grabber` (see [`ecosystem/`](ecosystem/README.md)); empty = served at the root |
+| `ECOSYSTEM_SECRET` | | the secret shared with BPM Tagger for [single sign-on](#single-sign-on-with-bpm-tagger); 32+ characters (shorter logs a warning and stays off); empty = off; env only |
+| `SSO_ADMIN_USERNAME` | | which local account BPM Tagger's admin signs in as; default: the first admin (or a new `admin` when there is none) |
 | `MG_REMOTE_URL` | | CLI only: default for `--remote` |
 
 Secrets (`SPOTIFY_CLIENT_SECRET`, `LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`,

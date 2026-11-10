@@ -61,11 +61,11 @@ def test_password_rules():
 
 
 def test_first_run_state_and_setup_needs_the_api_token(client):
-    assert client.get("/api/auth/state").json == {"needs_setup": True}
+    assert client.get("/api/auth/state").json == {"needs_setup": True, "sso": False}
     bad = client.post("/api/auth/setup", json={"username": "paulo", "password": PW, "api_token": "wrong"})
     assert bad.status_code == 401
     t = setup_admin(client)
-    assert client.get("/api/auth/state").json == {"needs_setup": False}
+    assert client.get("/api/auth/state").json == {"needs_setup": False, "sso": False}
     me = client.get("/api/me", headers=bearer(t)).json
     assert me["user"]["username"] == "paulo" and me["user"]["role"] == "admin" and me["via"] == "session"
     again = client.post("/api/auth/setup", json={"username": "evil", "password": PW, "api_token": TOKEN})

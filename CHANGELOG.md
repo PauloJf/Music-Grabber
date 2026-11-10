@@ -13,6 +13,13 @@
   off).
 - **A written contract for `/api/v1/requests`.** `ecosystem/contracts/requests-v1.json`, with tests that hold the API
   to it; BPM Tagger keeps the same file and tests its client against it.
+- **Single sign-on from BPM Tagger.** With the same `ECOSYSTEM_SECRET` (32+ characters) on both apps, someone
+  signed in to BPM Tagger is signed in to Music Grabber too: the page exchanges a 60-second single-use token from
+  BPM Tagger at `POST /api/auth/sso` for a session (one hour, not sliding). BPM Tagger's admin becomes an admin
+  (`SSO_ADMIN_USERNAME`, else the first admin), a member a user (linked to a local account of the same name when
+  that one is not linked yet); players get no access. `GET /api/auth/state` gains `sso`. The password login keeps
+  working; unset, nothing changes. The database gains three nullable columns (`users.external_sub`,
+  `users.sso_managed`, `sessions.sso`) on first start; a `.bak-<version>` copy is written first.
 
 ## 1.6.0 (2026-11-04)
 

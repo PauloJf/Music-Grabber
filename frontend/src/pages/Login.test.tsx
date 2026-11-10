@@ -66,3 +66,50 @@ describe("login", () => {
     expect(tokenStore.get()).toBe("");
   });
 });
+
+describe("single sign-on from BPM Tagger", () => {
+  const TOKEN_URL = "/api/ecosystem/token?aud=music-grabber";
+
+  it("trades the BPM Tagger session for a session here and shows the app", async () => {
+    const calls = mockApi({ "GET /api/auth/state": { needs_setup: false, sso: true }, [`GET ${TOKEN_URL}`]: { token: "v1.abc.def", expires_in: 60 },
+      "POST /api/auth/sso": { token: "sso-sess", user: ME.user }, "GET /api/status": STATUS, "GET /api/activity": ACTIVITY, "GET /api/me": ME });
+    renderApp(<App />, { token: "" });
+    await screen.findByRole("searchbox", { name: /search deezer/i });
+    expect(tokenStore.get()).toBe("sso-sess");
+    expect(calls.filter((c) => c.path === TOKEN_URL)).toHaveLength(1);
+    expect(calls.find((c) => c.path === "/api/auth/sso")?.body).toEqual({ token: "v1.abc.def" });
+    const init = (fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls.find(([p]) => p === TOKEN_URL)?.[1];
+    expect(init?.credentials).toBe("same-origin");
+  });
+
+  it.each([401, 404])("falls back to the login form when the token endpoint answers %i", async (status) => {
+    const calls = mockApi({ "GET /api/auth/state": { needs_setup: false, sso: true }, [`GET ${TOKEN_URL}`]: { status, body: { error: "x" } } });
+    renderApp(<App />, { token: "" });
+    await screen.findByText(/signed in to bpm tagger\? reload to continue/i);
+    await waitFor(() => expect(calls.some((c) => c.path === TOKEN_URL)).toBe(true));
+    expect(screen.getByLabelText("Username")).toBeTruthy();
+    expect(calls.some((c) => c.path === "/api/auth/sso")).toBe(false);
+    expect(calls.filter((c) => c.path === TOKEN_URL)).toHaveLength(1);
+    expect(tokenStore.get()).toBe("");
+  });
+
+  it("falls back to the login form when the exchange is refused, without trying again", async () => {
+    const calls = mockApi({ "GET /api/auth/state": { needs_setup: false, sso: true }, [`GET ${TOKEN_URL}`]: { token: "v1.abc.def" },
+      "POST /api/auth/sso": { status: 401, body: { error: "invalid_token", message: "x" } } });
+    renderApp(<App />, { token: "" });
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/auth/sso")).toBe(true));
+    await screen.findByText(/sign in to continue/i);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.filter((c) => c.path === TOKEN_URL)).toHaveLength(1);
+    expect(tokenStore.get()).toBe("");
+  });
+
+  it("never asks BPM Tagger when single sign-on is off", async () => {
+    const calls = mockApi({ "GET /api/auth/state": { needs_setup: false, sso: false } });
+    renderApp(<App />, { token: "" });
+    await screen.findByText(/sign in to continue/i);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(calls.some((c) => c.path.startsWith("/api/ecosystem/"))).toBe(false);
+    expect(screen.queryByText(/signed in to bpm tagger/i)).toBeNull();
+  });
+});

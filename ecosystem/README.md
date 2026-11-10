@@ -32,6 +32,22 @@ Open <http://127.0.0.1:8080>: BPM Tagger. <http://127.0.0.1:8080/grabber/>: Musi
 - **`UI_BASE_PATH`** is what lets Music Grabber live below `/grabber`: the gateway strips the
   prefix, and the page Music Grabber serves links below it. Unset, it serves at the root as always.
 
+## Single sign-on
+
+Optional: sign in once, to BPM Tagger, and Music Grabber knows who you are.
+
+1. Set `ECOSYSTEM_SECRET` in `.env` once (32+ characters,
+   `python -c "import secrets; print(secrets.token_urlsafe(32))"`); the compose file hands the same value
+   to both apps. `docker compose up -d` again.
+2. Sign in to BPM Tagger at `/`.
+3. Open `/grabber/`: you are signed in.
+
+BPM Tagger's admin is an admin in Music Grabber (`SSO_ADMIN_USERNAME` picks which account, else the first
+admin), a member is a regular user, and players (kiosk accounts) have no access. A Music Grabber session
+made this way lasts an hour. The first time, a member is matched to the Music Grabber user with the same
+username (never to a local administrator), else a new user is created; follows and hides stay with the account. The local username and password login keeps working; unset
+`ECOSYSTEM_SECRET` to go back to it alone.
+
 ## Health
 
 Each container has a health check (`docker compose ps`); the gateway starts once both apps
