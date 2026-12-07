@@ -94,3 +94,8 @@ def test_every_environment_installs_the_pillow_override_after_the_main_requireme
 def test_the_development_instructions_install_the_pillow_override():
     for rel in ("CLAUDE.md", "README.md"):
         assert PILLOW_STEP in (ROOT / rel).read_text(encoding="utf-8"), rel
+
+
+def test_frontend_stage_builds_on_the_build_platform():
+    # Node under QEMU crashed and hung the v1.7.0 arm64 build; the bundle is architecture-independent.
+    assert "FROM --platform=$BUILDPLATFORM node:" in (ROOT / "Dockerfile").read_text(encoding="utf-8")

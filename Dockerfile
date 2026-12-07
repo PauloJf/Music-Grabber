@@ -2,7 +2,9 @@
 # Image: gatoserio/music-grabber (published on GitHub releases; see .github/workflows/docker-publish.yml)
 
 # ── Web UI bundle (frontend/dist), served by the API process ────────────────────────────
-FROM node:22-alpine AS frontend
+# Built once on the runner's own platform: the bundle is plain JS/CSS, the same for every
+# architecture, and Node under QEMU (arm64) can crash and hang `npm ci` (v1.7.0 publish).
+FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend
 WORKDIR /fe
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
