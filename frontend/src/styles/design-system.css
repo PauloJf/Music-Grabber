@@ -196,3 +196,25 @@ kbd { font-family: var(--mono, monospace); font-size: .85em; border: 1px solid v
 .acctlink:hover, .acctlink.active { color: var(--ink); border-bottom-color: var(--signal); }
 @media (max-width: 560px) { .acctlink { max-width: 5.5em; } }
 .acctlink { flex: 0 0 auto; } .topsearch { min-width: 150px; } input[type=range] { accent-color: var(--signal); }
+
+/* Wrapped: a year of listening, as a stack of cards */
+.wr-years { margin: 6px 0 14px; max-width: 100%; overflow-x: auto; }
+.wr-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 10px; }
+@media (min-width: 760px) { .wr-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .wr-card.wide { grid-column: 1 / -1; } }
+.wr-card { border: 1.5px solid var(--ink); padding: 18px 18px 16px; background: var(--paper); min-width: 0; }
+.wr-card > p { margin: 10px 0 0; max-width: 60ch; }
+.wr-card.ink { background: var(--ink); color: var(--paper); } .wr-card.ink .eyebrow { color: var(--rule); }
+.wr-card.signal { background: var(--signal); color: var(--signal-ink); border-color: var(--signal); } .wr-card.signal .eyebrow { color: inherit; opacity: .8; }
+.wr-card.signal a, .wr-card.ink a { color: inherit; }
+.wr-big { font: 700 clamp(56px, 15vw, 128px)/.9 var(--serif); letter-spacing: -0.04em; margin-top: 10px; font-variant-numeric: tabular-nums; }
+.wr-big.sm { font-size: clamp(44px, 10vw, 80px); }
+.wr-note { opacity: .75; font-size: 14px; }
+.wr-name { font-size: clamp(24px, 5vw, 34px); margin-top: 8px; overflow-wrap: anywhere; }
+.wr-spot { display: flex; gap: 16px; align-items: center; margin-top: 12px; } .wr-spot .cover { border-color: currentColor; }
+.wr-list { margin-top: 10px; } .wr-list .item { min-height: 56px; } .wr-list .cover { width: 44px; height: 44px; }
+.wr-bars { display: grid; gap: 4px; height: 132px; margin-top: 14px; }
+.wr-bar { display: grid; grid-template-rows: 1fr auto; gap: 4px; min-width: 0; }
+.wr-bar i { align-self: end; display: block; background: var(--ink-3); } .wr-bar i.on { background: var(--signal); }
+.wr-bar span { font: 500 10px var(--mono); color: var(--ink-3); text-align: center; height: 12px; overflow: hidden; }
+.wr-kv { margin-top: 12px; grid-template-columns: 8.5em 1fr; }
+.wr-fetch { margin: 10px 0 30px; } .wr-fetch p { margin: 6px 0 14px; }

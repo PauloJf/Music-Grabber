@@ -317,6 +317,28 @@ out in the last 90 days, newest first. Queue a whole album from its page as usua
 - Per account, like the releases: *Not interested* on a tile, *Hide artist*, and *Hide from suggestions* on an
   artist's page; a *Hidden suggestions* list undoes them. Nothing here ever downloads on its own.
 
+## Wrapped
+
+A Spotify-style year in review, built from your [ListenBrainz](https://listenbrainz.org) history, per account. Add your
+ListenBrainz user name on the Wrapped page or on Account; ListenBrainz listens are public, so no token is needed and
+nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBrainz setting) or from Navidrome (its
+"Scrobble to ListenBrainz" setting) count once they reach ListenBrainz.
+
+- **When:** the current year opens on 1 December (Europe/Lisbon) and gets a Wrapped tab for the month. Earlier years
+  with plays on ListenBrainz are always at `/wrapped/<year>`.
+- **What:** minutes and plays, distinct tracks/artists/albums, top 10 artists (with the Deezer photo when New releases
+  has matched them) and tracks, top 5 albums (Cover Art Archive), month-by-month and hour-of-day bars, the longest daily
+  streak, the busiest day, the track you put on repeat, and Music Grabber's part (files it filed that year, plays of
+  tracks it grabbed). Plays without a length count as 3.5 minutes.
+- **How:** the first visit to a year reads that year's listens into the database (`lb_listens`), 1000 per request and at
+  most one request a second, as ListenBrainz asks. The numbers are computed from that copy on each visit. The current
+  year is topped up at most every 30 minutes and re-read in full once a day (so a backfill of older plays shows up and
+  deleted plays go away); a past year is re-read once more in its first week and then left alone. **Refresh** re-reads
+  any year on demand.
+- **API:** `GET /api/wrapped` (the years you can open), `GET /api/wrapped/<year>` (`200` with `state: "ready"`, `202`
+  while it is still reading), `POST /api/wrapped/<year>/refresh`. The user name is the `listenbrainz_user` preference
+  (`PATCH /api/me/prefs`).
+
 ## Library and the ledger
 
 "Do we already have it?" is answered, in order, by the **ledger** (files Music Grabber filed, by

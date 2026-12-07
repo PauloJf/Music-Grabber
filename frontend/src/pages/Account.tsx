@@ -7,6 +7,7 @@ import { useAuth } from "../lib/auth";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { ApiKey, User } from "../lib/types";
+import { ListenBrainzName } from "./Wrapped";
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return <section style={{ margin: "30px 0", maxWidth: 560 }}><h2>{title}</h2>{hint && <p className="muted" style={{ margin: "2px 0 12px" }}>{hint}</p>}<div className="stack" style={{ marginTop: 12 }}>{children}</div></section>;
@@ -170,7 +171,12 @@ export default function Account() {
       </section>
       {via === "token"
         ? <div style={{ maxWidth: 560, marginTop: 16 }}><Banner kind="warn">You signed in with the shared API token, which has no personal profile. Sign out and sign in with an account to set preferences or a password.</Banner></div>
-        : <><Preferences user={user} /><ChangePassword /></>}
+        : <><Preferences user={user} />
+          <Section title="Wrapped" hint="Your year of listening, read from ListenBrainz. Plays from BPM Tagger or Navidrome get there once they send them.">
+            <ListenBrainzName key={user.prefs.listenbrainz_user ?? ""} current={user.prefs.listenbrainz_user} />
+            <div><Link to="/wrapped">Open your Wrapped</Link></div>
+          </Section>
+          <ChangePassword /></>}
       {user.role === "admin" && <Users meId={user.id} />}
       {user.role === "admin" && <ApiKeys />}
       <div className="row" style={{ margin: "10px 0 70px" }}>

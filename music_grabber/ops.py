@@ -18,6 +18,7 @@ from . import accounts, deezer_catalog, library_browse, library_covers, suggest
 from .config import SECRET_KEYS, __version__, masked, save_settings, settings_file_path
 from .db import GRAB_TERMINAL
 from .library_covers import CoverCache
+from .listenbrainz import ListenBrainzError, clean_user
 from .notify import Notifier
 from .enqueue import enqueue_track
 from .matching import library_match
@@ -40,7 +41,8 @@ SESSION_DAYS = 14
 API_SCOPES = ("browse", "request", "library", "suggestions", "stats")
 KEY_PREFIX = "mgk_"
 # Per-user preferences: key -> (kind, allowed values or range).
-PREFS = {"theme": ("enum", ("system", "light", "dark")), "preview_volume": ("float", (0.0, 1.0))}
+PREFS = {"theme": ("enum", ("system", "light", "dark")), "preview_volume": ("float", (0.0, 1.0)),
+         "listenbrainz_user": ("lbuser", None)}
 
 
 class OpsError(Exception):
@@ -143,6 +145,7 @@ class Ops:
         self._clips: Optional[ClipCache] = None
         self.covers = CoverCache(config.get("library_dir") or config.get("music_dir") or "",
                                  os.path.join(os.path.dirname(os.path.abspath(config["db_path"])), "covers"))
+        self._wrapped = None                             # WrappedService, made on first use
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._lock = threading.Lock()
 
@@ -681,6 +684,14 @@ class Ops:
                 if value not in arg:
                     raise OpsError("invalid_pref", f"{key} must be one of: {', '.join(arg)}")
                 prefs[key] = value
+            elif kind == "lbuser":
+                name = clean_user(value)
+                if value and str(value).strip() and not name:
+                    raise OpsError("invalid_pref", "that is not a ListenBrainz user name")
+                if name:
+                    prefs[key] = name
+                else:
+                    prefs.pop(key, None)
             else:
                 try:
                     v = float(value)
@@ -1132,6 +1143,50 @@ class Ops:
         d = self.db.dismissed_suggestions(user_id)
         d["artists"] = [p for p in self.db.get_artist_prefs(user_id) if p["hide_suggestions"]] + d["artists"]
         return d
+
+    # ── Wrapped: a year of listening from ListenBrainz ────────────────────────
+    @property
+    def wrapped(self):
+        if self._wrapped is None:
+            from .wrapped import WrappedService
+            self._wrapped = WrappedService(self.db)
+        return self._wrapped
+
+    def _lb_user(self, user_id: int) -> str:
+        user = self.db.get_user(user_id) if user_id else None
+        return clean_user((user or {}).get("prefs", {}).get("listenbrainz_user"))
+
+    def wrapped_years(self, user_id: int) -> dict:
+        """Which years can be opened. Without a ListenBrainz name it only says when this year's opens."""
+        from .wrapped import is_open, opens_on
+        lb_user, tz = self._lb_user(user_id), self.wrapped.tz
+        if not lb_user:
+            now = self.wrapped.clock()
+            year = now.astimezone(tz).year
+            return {"listenbrainz_user": "", "years": [], "current_year": year, "current_open": is_open(year, now, tz),
+                    "current_opens": opens_on(year, tz).date().isoformat()}
+        try:
+            return {"listenbrainz_user": lb_user, **self.wrapped.years(lb_user)}
+        except ListenBrainzError as exc:
+            raise OpsError("listenbrainz_user_unknown" if exc.not_found else "listenbrainz_unreachable", str(exc),
+                           404 if exc.not_found else 502) from None
+
+    def wrapped_year(self, user_id: int, year, refresh: bool = False) -> dict:
+        from .wrapped import is_open, opens_on
+        lb_user = self._lb_user(user_id)
+        if not lb_user:
+            raise OpsError("no_listenbrainz_user", "add your ListenBrainz user name on the Wrapped page or in Account", 409)
+        try:
+            year = int(year)
+        except (TypeError, ValueError):
+            raise OpsError("invalid_year", "the year must be a number") from None
+        tz, now = self.wrapped.tz, self.wrapped.clock()
+        if year < 2000 or year > now.astimezone(tz).year:
+            raise OpsError("invalid_year", "no Wrapped for that year", 404)
+        if not is_open(year, now, tz):
+            opens = opens_on(year, tz).date().isoformat()
+            raise OpsError("not_yet", f"the {year} Wrapped opens on {opens}", 409, opens=opens)
+        return {"year": year, "listenbrainz_user": lb_user, **self.wrapped.year(lb_user, year, force=refresh)}
 
     # ── activity (the always-visible tray) ────────────────────────────────────
     def activity(self) -> dict:

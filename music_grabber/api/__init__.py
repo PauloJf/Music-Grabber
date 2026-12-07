@@ -79,7 +79,8 @@ def _page(title: str, body: str, status: int = 200) -> Response:
 # allowed because React sets style attributes.
 # Cover art and 30-second previews come straight from Deezer's CDN (and Spotify's, for playlist
 # art); everything else is same-origin.
-CSP = ("default-src 'self'; img-src 'self' data: https://*.dzcdn.net https://i.scdn.co; "
+CSP = ("default-src 'self'; img-src 'self' data: https://*.dzcdn.net https://i.scdn.co "
+       "https://coverartarchive.org https://*.archive.org; "
        "media-src 'self' https://*.dzcdn.net; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
@@ -371,6 +372,20 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.delete("/api/releases/<album_id>/dismiss")
     def release_undismiss(album_id):
         return jsonify(ops.release_dismiss(uid(), album_id, False))
+
+    @app.get("/api/wrapped")
+    def wrapped_years():
+        return jsonify(ops.wrapped_years(uid()))
+
+    @app.get("/api/wrapped/<year>")
+    def wrapped_year(year):
+        out = ops.wrapped_year(uid(), year)
+        return jsonify(out), 200 if out["state"] == "ready" else 202
+
+    @app.post("/api/wrapped/<year>/refresh")
+    def wrapped_refresh(year):
+        out = ops.wrapped_year(uid(), year, refresh=True)
+        return jsonify(out), 200 if out["state"] == "ready" else 202
 
     @app.get("/api/suggest")
     def suggestions():

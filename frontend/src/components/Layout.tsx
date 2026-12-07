@@ -1,9 +1,12 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { get } from "../lib/api";
 import { useActivity, useMe, useStatus } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import ActivityTray from "./ActivityTray";
-import { Gear, Inbox, Library, Queue, Search, Spark } from "./icons";
+import type { WrappedYears } from "../lib/types";
+import { Gear, Gift, Inbox, Library, Queue, Search, Spark } from "./icons";
 
 const TABS = [
   { to: "/", label: "For you", icon: Spark, end: true },          // only while New releases and suggestions are on
@@ -11,6 +14,7 @@ const TABS = [
   { to: "/queue", label: "Queue", icon: Queue },
   { to: "/inbox", label: "Inbox", icon: Inbox },
   { to: "/playlists", label: "Library", icon: Library },
+  { to: "/wrapped", label: "Wrapped", icon: Gift },               // only in December, when this year's opens
 ];
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -20,7 +24,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isAdmin = !user || user.role === "admin";          // until we know, don't flash the tab away
   const status = useStatus();
   const forYou = !!status.data?.releases_enabled;
-  const tabs = TABS.filter((t) => t.to !== "/" || forYou);
+  const wrapped = useQuery({ queryKey: ["wrapped"], queryFn: () => get<WrappedYears>("/api/wrapped"), staleTime: 10 * 60_000, retry: false });
+  const tabs = TABS.filter((t) => (t.to !== "/" || forYou) && (t.to !== "/wrapped" || !!wrapped.data?.current_open));
   const theme = user?.prefs.theme, volume = user?.prefs.preview_volume;
   useEffect(() => {
     const root = document.documentElement;
@@ -65,7 +70,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <ActivityTray />
-      <nav className="tabbar" aria-label="Main">
+      <nav className="tabbar" aria-label="Main" style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to} end={t.end}>
             <t.icon />{t.label}{pips[t.to] ? <span className="pip">{pips[t.to]}</span> : null}

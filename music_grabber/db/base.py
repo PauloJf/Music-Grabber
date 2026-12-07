@@ -393,6 +393,34 @@ class _DBBase:
                 notified_at TEXT
             )
         """)
+        # Wrapped: a user's ListenBrainz listens, cached (see db/wrapped.py).
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS lb_listens (
+                lb_user        TEXT NOT NULL COLLATE NOCASE,
+                listened_at    INTEGER NOT NULL,
+                msid           TEXT NOT NULL DEFAULT '',
+                artist         TEXT,
+                title          TEXT,
+                release        TEXT,
+                credits        TEXT,
+                duration_ms    INTEGER,
+                isrc           TEXT,
+                recording_mbid TEXT,
+                cover_url      TEXT,
+                PRIMARY KEY (lb_user, listened_at, msid)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS lb_years (
+                lb_user   TEXT NOT NULL COLLATE NOCASE,
+                year      INTEGER NOT NULL,
+                complete  INTEGER NOT NULL DEFAULT 0,
+                final     INTEGER NOT NULL DEFAULT 0,
+                full_at   TEXT,
+                synced_at TEXT,
+                PRIMARY KEY (lb_user, year)
+            )
+        """)
         conn.execute("""
             CREATE TABLE IF NOT EXISTS item_dismissals (
                 user_id INTEGER NOT NULL,

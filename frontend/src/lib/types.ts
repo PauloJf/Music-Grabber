@@ -120,7 +120,7 @@ export interface Activity {
 }
 export interface QueueResult { ok: boolean; queued: number; item_ids: number[]; results: { dz_id: string; result: string }[]; album?: string }
 
-export interface User { id: number | null; username: string; role: "admin" | "user"; prefs: { theme?: "system" | "light" | "dark"; preview_volume?: number }; created_at?: string | null; last_login?: string | null }
+export interface User { id: number | null; username: string; role: "admin" | "user"; prefs: { theme?: "system" | "light" | "dark"; preview_volume?: number; listenbrainz_user?: string }; created_at?: string | null; last_login?: string | null }
 export interface ApiKey { id: number; name: string; scopes: string[]; created_by: string | null; created_at: string | null; last_used_at: string | null; revoked_at: string | null }
 export interface Release { dz_artist_id: string; dz_album_id: string; title: string; kind: string; release_date: string; cover_url: string; artist_name: string }
 export interface ReleaseFeed {
@@ -155,3 +155,19 @@ export interface LibAlbumPage extends LibAlbum {
   tracks_list: { path: string; title: string; artist: string; track_no: number | null; disc_no: number | null; duration_ms: number | null }[];
 }
 export interface OwnedPage { tracks: OwnedTrack[]; total: number; limit: number; offset: number; q: string; index: string | null }
+
+export interface WrappedYears { listenbrainz_user: string; years: number[]; current_year: number; current_open: boolean; current_opens: string }
+export interface WrappedArtist { name: string; plays: number; minutes: number; image_url: string; dz_id: string }
+export interface WrappedTrack { title: string; artist: string; plays: number; cover_url: string; grabbed?: boolean }
+export interface Wrapped {
+  year: number; total_listens: number; grabber: { filed: number; plays: number; tracks: number; top_tracks?: number };
+  minutes?: number; minutes_estimated?: boolean; tracks?: number; artists?: number; albums?: number; days_listened?: number;
+  first_day?: string; last_day?: string; top_artists?: WrappedArtist[]; top_tracks?: WrappedTrack[]; top_albums?: WrappedTrack[];
+  months?: number[]; weekdays?: number[]; hours?: number[]; peak_weekday?: string; peak_hour?: number; daypart?: string;
+  busiest_day?: { date: string; plays: number }; streak?: { days: number; start: string; end: string };
+  on_repeat?: { title: string; artist: string; plays: number; date: string }; first_listen?: { title: string; artist: string; at: string };
+}
+export interface WrappedYear {
+  year: number; listenbrainz_user: string; state: "ready" | "fetching" | "error"; fetched?: number; error: string;
+  refreshing?: boolean; updated_at?: string; final?: boolean; wrapped?: Wrapped;
+}
