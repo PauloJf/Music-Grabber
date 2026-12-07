@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Image build: the web UI is built once on the build machine's own platform instead of again under
+  arm64 emulation, where `npm ci` could crash and hang the publish job.
+
 ## 1.7.0 (2026-12-07)
 
 New tables `lb_listens`, `lb_years` and `lb_extras` (created on start). No configuration changes. The UI now allows images from
