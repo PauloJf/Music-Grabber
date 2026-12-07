@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.7.1 (2026-12-07)
+
+No app changes; this republishes 1.7.0, whose Docker image was never published.
+
 - Image build: the web UI is built once on the build machine's own platform instead of again under
   arm64 emulation, where `npm ci` could crash and hang the publish job.
 
