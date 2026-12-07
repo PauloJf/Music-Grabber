@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-07)
+
+New tables `lb_recordings` and `mb_releases` (created on start). No configuration changes.
 
 - **Listen to your library in the web UI**, through Navidrome: Play, Shuffle and Add to queue on albums and artists,
   play or queue single tracks, and Shuffle all. A player bar with the queue, lock-screen controls, and scrobbles to
