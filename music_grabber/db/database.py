@@ -10,8 +10,9 @@ from .queue import QueueMixin
 from .releases import ReleasesMixin
 from .stats import StatsMixin
 from .users import UsersMixin
+from .wrapped import WrappedMixin
 
 
 class Database(QueueMixin, PlaylistsMixin, LedgerMixin, LibraryMixin, MirrorMixin, UsersMixin, ApiKeysMixin,
-               ReleasesMixin, StatsMixin, _DBBase):
+               ReleasesMixin, StatsMixin, WrappedMixin, _DBBase):
     pass

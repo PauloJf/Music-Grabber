@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+New tables `lb_listens`, `lb_years` and `lb_extras` (created on start). No configuration changes. The UI now allows images from
+`coverartarchive.org`, `archive.org` and `*.archive.org` (album covers on Wrapped).
+
+### Added
+- **Wrapped: your year of listening, from ListenBrainz.** Add your ListenBrainz user name (Wrapped page or Account) and
+  get minutes and plays, top artists, tracks and albums, month and hour charts, your longest streak, busiest day, the
+  track on repeat, and how much of it Music Grabber filed. The current year opens on 1 December with its own tab for the
+  month; earlier years are always there, and **Refresh** re-reads a year (after importing older plays, say). Listens are
+  read from ListenBrainz's public API at most once a second and kept in the database. See the README's "Wrapped".
+- **Play your year, like a story.** A full-screen presentation of your Wrapped, card by card, with previews of your top
+  songs playing underneath. Made for phones and the installed app: tap to move, hold to pause, swipe down to close.
+- **Your biggest-fan rank and taste twins.** Wrapped shows the artist you are the biggest fan of (your rank among their
+  ListenBrainz listeners), your closest listeners on ListenBrainz, and how close your year was to the other people on
+  this Music Grabber.
+
 ## 1.6.0 (2026-11-04)
 
 The database gains one nullable column (`grab_queue.requested_for`) on first start; a `.bak-<version>` copy is written first.

@@ -7,6 +7,7 @@ const SECTIONS = [
   ["states", "What the badges mean"],
   ["inbox", "Queue and Inbox"],
   ["playlists", "Watching Spotify playlists"],
+  ["wrapped", "Wrapped"],
   ["account", "Accounts and people"],
   ["settings", "Settings"],
   ["fix", "When something goes wrong"],
@@ -77,6 +78,11 @@ export default function Help() {
 
         <Section id="playlists" title="Watching Spotify playlists">
           <p>In <Link to="/playlists">Library</Link>, paste a Spotify playlist link and press <i>Watch playlist</i>. Music Grabber checks the playlist regularly, compares it with your library and queues what's missing. Use <i>Sync</i> to check now, or <i>Queue missing</i> to queue the gaps by hand. Connecting Spotify (Settings) is only needed for private playlists and automatic syncing.</p>
+        </Section>
+
+        <Section id="wrapped" title="Wrapped">
+          <p><Link to="/wrapped">Wrapped</Link> is your year of listening: minutes, top artists, tracks and albums, your busiest month and hour, your longest streak, and how much of it Music Grabber filed. It reads your plays from <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a>, so add your ListenBrainz user name on the Wrapped page or on <Link to="/account">Account</Link> (listens there are public: no password needed). This year's Wrapped opens on 1 December and gets its own tab for the month; earlier years are always on the page. The first visit to a year reads it from ListenBrainz, which takes a minute for a busy year. <i>Refresh</i> reads it again, for example after importing older plays.</p>
+          <p><i>Play your year</i> shows it as a full-screen story with previews of your top songs: tap the right side for the next card and the left side to go back, hold to pause, and swipe down (or press Escape) to close. It also tells you which artist you are the biggest fan of on ListenBrainz, who your taste twins are there, and how close your year was to the other people here who added a ListenBrainz name.</p>
         </Section>
 
         <Section id="account" title="Accounts and people">

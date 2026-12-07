@@ -17,6 +17,7 @@ import Playlists from "./pages/Playlists";
 import Queue from "./pages/Queue";
 import Releases from "./pages/Releases";
 import Settings from "./pages/Settings";
+import Wrapped from "./pages/Wrapped";
 
 export default function App() {
   const { authed } = useAuth();
@@ -46,6 +47,9 @@ function Authed() {
         <Route path="/playlists" element={<Playlists />} />
         <Route path="/playlists/owned" element={<Owned />} />
         <Route path="/playlists/:id" element={<PlaylistDetail />} />
+        <Route path="/wrapped" element={<Wrapped />} />
+        <Route path="/wrapped/:year" element={<Wrapped />} />
+        <Route path="/wrapped/:year/story" element={<Wrapped />} />
         <Route path="/help" element={<Help />} />
         <Route path="/account" element={<Account />} />
         <Route path="/settings" element={isAdmin ? <Settings /> : <Navigate to="/" replace />} />
