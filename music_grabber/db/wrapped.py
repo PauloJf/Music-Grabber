@@ -90,3 +90,45 @@ class WrappedMixin:
             conn.execute("INSERT INTO lb_extras (lb_user, year, data, fetched_at) VALUES (?,?,?,?) ON CONFLICT(lb_user, year) "
                          "DO UPDATE SET data=excluded.data, fetched_at=excluded.fetched_at", (user, year, json.dumps(data), at))
             conn.commit()
+
+    def lb_artist_rows_before(self, user: str, ts: int) -> list[dict]:
+        """The artist columns of every cached listen before ``ts`` (Discoveries: who you had played already)."""
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT artist, credits FROM lb_listens WHERE lb_user=? AND listened_at < ?", (user, int(ts)))]
+
+    def lb_recordings(self, mbids) -> dict:
+        """{recording MBID: compact metadata} for the MBIDs already fetched."""
+        out: dict = {}
+        mbids = list(dict.fromkeys(m for m in mbids if m))
+        with self._connect() as conn:
+            for i in range(0, len(mbids), 500):
+                chunk = mbids[i:i + 500]
+                for r in conn.execute(f"SELECT mbid, data FROM lb_recordings WHERE mbid IN ({','.join('?' * len(chunk))})", chunk):
+                    out[r[0]] = json.loads(r[1]) if r[1] else {}
+        return out
+
+    def lb_save_recordings(self, data: dict, at: str) -> None:
+        with self._connect() as conn:
+            conn.executemany("INSERT INTO lb_recordings (mbid, data, fetched_at) VALUES (?,?,?) ON CONFLICT(mbid) "
+                             "DO UPDATE SET data=excluded.data, fetched_at=excluded.fetched_at",
+                             [(k, json.dumps(v), at) for k, v in data.items()])
+            conn.commit()
+
+    def mb_languages(self, mbids) -> dict:
+        """{release MBID: ISO 639-3 code, or '' when MusicBrainz gave none} for the releases already looked up."""
+        out: dict = {}
+        mbids = list(dict.fromkeys(m for m in mbids if m))
+        with self._connect() as conn:
+            for i in range(0, len(mbids), 500):
+                chunk = mbids[i:i + 500]
+                out.update({r[0]: r[1] for r in conn.execute(
+                    f"SELECT mbid, language FROM mb_releases WHERE mbid IN ({','.join('?' * len(chunk))})", chunk)})
+        return out
+
+    def mb_save_language(self, mbid: str, language: str, at: str) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT INTO mb_releases (mbid, language, fetched_at) VALUES (?,?,?) ON CONFLICT(mbid) "
+                         "DO UPDATE SET language=excluded.language, fetched_at=excluded.fetched_at", (mbid, language or "", at))
+            conn.commit()
+

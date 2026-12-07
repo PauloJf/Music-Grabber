@@ -5,8 +5,8 @@ import { Banner, Cover, Empty, ErrorState, Pill, Skeleton } from "../components/
 import { ApiError, errorText, get, patch, post } from "../lib/api";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
-import type { Wrapped as W, WrappedTrack, WrappedYear, WrappedYears } from "../lib/types";
-import WrappedStory from "./WrappedStory";
+import type { Wrapped as W, WrappedMore, WrappedShare, WrappedTrack, WrappedYear, WrappedYears } from "../lib/types";
+import WrappedStory, { GENRE_TYPE } from "./WrappedStory";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYPART: Record<string, string> = { morning: "a morning listener", afternoon: "an afternoon listener", evening: "an evening listener", night: "a night owl" };
@@ -61,6 +61,82 @@ function Bars({ values, labels, mark }: { values: number[]; labels: string[]; ma
         <div key={i} className="wr-bar"><i className={i === mark ? "on" : ""} style={{ height: `${Math.max(2, (v / top) * 100)}%` }} /><span>{labels[i]}</span></div>
       ))}
     </div>
+  );
+}
+
+const pc = (v: number) => `${Math.round(v * 100)}%`;
+const covers = (c: number) => (c < 0.95 ? <p className="wr-note">From the {pc(c)} of your plays MusicBrainz knows about.</p> : null);
+const ShareList = ({ items }: { items: WrappedShare[] }) => (
+  <ol className="wr-shares">{items.map((x) => <li key={x.name}><span className="clamp">{x.name}</span><span className="mono muted">{pc(x.share)}</span></li>)}</ol>
+);
+
+/** The cards that need more than your listens: looked up once per year from ListenBrainz and MusicBrainz. */
+function More({ m, year }: { m: WrappedMore; year: number }) {
+  const d = m.discoveries;
+  return (
+    <>
+      {m.enriching && <Card eyebrow="Still looking" wide><p className="muted">Looking up genres, release years, languages and places for your {year} plays. More cards appear here when that's done.</p></Card>}
+      {m.sonic && (
+        <Card eyebrow="Sonic age" tone="signal">
+          <div className="wr-big sm">{m.sonic.age}</div>
+          <p>Your music sounds like you were 18 in <b>{m.sonic.median_year}</b>: half your plays came out before then. Mostly the {m.sonic.decades[0]?.name}; the oldest from {m.sonic.oldest}.</p>
+          {covers(m.sonic.coverage)}
+        </Card>
+      )}
+      {m.genres && (
+        <Card eyebrow="Genres">
+          <div className="wr-big sm">{n(m.genres.count)}</div>
+          <p>genres. You're <b>{GENRE_TYPE[m.genres.type][0]}</b>: {GENRE_TYPE[m.genres.type][1]}.</p>
+          <ShareList items={m.genres.top} />
+          {covers(m.genres.coverage)}
+        </Card>
+      )}
+      {m.languages && (
+        <Card eyebrow="Languages">
+          <div className="wr-big sm">{n(m.languages.count)}</div>
+          <p>{m.languages.count === 1 ? "language" : "languages"} in your most played albums{m.languages.instrumental_share >= 0.05 ? `, and ${pc(m.languages.instrumental_share)} with no words at all` : ""}.</p>
+          <ShareList items={m.languages.top} />
+          {covers(m.languages.coverage)}
+        </Card>
+      )}
+      {m.places && (
+        <Card eyebrow="Where your music is from" tone="ink">
+          <h2 className="wr-name">{m.places.top[0]?.name}</h2>
+          <p>{pc(m.places.top[0]?.share ?? 0)} of your artists' plays came from there, out of {n(m.places.count)} places in all.</p>
+          <ShareList items={m.places.top.slice(1)} />
+          {covers(m.places.coverage)}
+        </Card>
+      )}
+      {d && (
+        <Card eyebrow="Discoveries">
+          {d.pending ? <p className="muted">Reading your earlier years from ListenBrainz to see who was new ({d.years_left} to go)…</p> : (
+            <>
+              <div className="wr-big sm">{n(d.new_artists)}</div>
+              <p>artists you'd never played before {year} ({pc(d.share)} of everyone you played){d.regulars ? `; ${n(d.regulars)} of them stuck around` : ""}.</p>
+              {d.top.length > 0 && <p>Your biggest find: <b>{d.top[0].name}</b>, {n(d.top[0].plays)} plays.</p>}
+            </>
+          )}
+        </Card>
+      )}
+      {m.sessions && (
+        <Card eyebrow="Listening sessions">
+          <div className="wr-big sm">{n(m.sessions.longest_minutes)}</div>
+          <p>minutes without a break on {day(m.sessions.longest_date)} ({n(m.sessions.longest_plays)} plays): your longest session.</p>
+          <dl className="kv wr-kv">
+            <dt>Late at night</dt><dd>{pc(m.sessions.night_share)} of your plays, between midnight and 5</dd>
+            <dt>Weekends</dt><dd>{pc(m.sessions.weekend_share)} of your plays</dd>
+          </dl>
+        </Card>
+      )}
+      {m.soulmate && (
+        <Card eyebrow="A song from your soulmate" tone="signal">
+          <h2 className="wr-name">{m.soulmate.title}</h2>
+          <p className="ink2">{m.soulmate.artist}</p>
+          <p><a href={`https://listenbrainz.org/user/${encodeURIComponent(m.soulmate.user_name)}/`} target="_blank" rel="noreferrer">{m.soulmate.user_name}</a>, your closest listener on ListenBrainz, played it {m.soulmate.plays ? `${n(m.soulmate.plays)} times` : "a lot"}. You didn't play it once.</p>
+          <Link className="btn sm" to={`/discover?q=${encodeURIComponent(`${m.soulmate.artist} ${m.soulmate.title}`)}`}>Find it</Link>
+        </Card>
+      )}
+    </>
   );
 }
 
@@ -171,6 +247,8 @@ function Story({ w }: { w: W }) {
         </dl>
       </Card>
 
+      {w.more && <More m={w.more} year={w.year} />}
+
       <Card eyebrow="Music Grabber's part" tone="ink">
         <div className="wr-big sm">{n(w.grabber.filed)}</div>
         <p>tracks filed in {w.year}. You played tracks it grabbed {n(w.grabber.plays)} times ({n(w.grabber.tracks)} different ones){w.grabber.top_tracks ? `, and ${w.grabber.top_tracks} of your top ${w.top_tracks?.length ?? 10} came through it` : ""}.</p>
@@ -186,7 +264,12 @@ function YearView({ year }: { year: number }) {
   const toast = useToast();
   const q = useQuery({
     queryKey: ["wrapped", year], queryFn: () => get<WrappedYear>(`/api/wrapped/${year}`),
-    refetchInterval: (query) => (query.state.data && (query.state.data.state === "fetching" || query.state.data.refreshing) ? 2000 : false),
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      if (d && (d.state === "fetching" || d.refreshing)) return 2000;
+      const more = d?.wrapped?.more;
+      return more && (more.enriching || more.discoveries?.pending) ? 5000 : false;     // the extra cards are on their way
+    },
   });
   const refresh = useMutation({
     mutationFn: () => post<WrappedYear>(`/api/wrapped/${year}/refresh`),

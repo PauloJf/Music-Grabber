@@ -11,6 +11,13 @@ import type { Wrapped as W, WrappedMedia } from "../lib/types";
 // your top tracks underneath. Built for a phone first (and the installed app): tap right/left to move, hold to
 // pause, swipe down to close; arrows, space and Escape on a keyboard.
 
+/** What each genre spread is called, and what it means (the effective number of genres you played). */
+export const GENRE_TYPE: Record<string, [string, string]> = {
+  devoted: ["Devoted", "a few genres, and you went deep"],
+  curious: ["Curious", "a home base, with regular trips out"],
+  explorer: ["Explorer", "lots of genres, none of them in charge"],
+  omnivore: ["Omnivore", "a bit of everything, all year"],
+};
 const SLIDE_MS = 6500;
 const PERSONA: Record<string, [string, string]> = {
   morning: ["an early bird", "Most of your plays came before lunch."],
@@ -93,6 +100,14 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
         <li key={a.name} style={{ animationDelay: `${0.15 + i * 0.12}s` }}><span className="st-n">{i + 1}</span><Cover src={photo(a.name, a.image_url)} name={a.name} round /><b className="clamp">{a.name}</b><span className="st-c">{n(a.plays)}</span></li>))}
       </ol>
     </>) });
+  const more = w.more;
+  const disc = more?.discoveries && !more.discoveries.pending ? more.discoveries : null;
+  if (disc && disc.new_artists > 0) out.push({ id: "discoveries", tone: "ink", track: 1, body: (
+    <>
+      <div className="st-kicker">New to you</div>
+      <div className="st-huge"><CountUp to={disc.new_artists} /></div>
+      <p className="st-lead">artists you'd never played before {w.year}.{disc.top[0] ? <> The biggest find: <b>{disc.top[0].name}</b>, {n(disc.top[0].plays)} plays.</> : null}</p>
+    </>) });
   const top = w.top_tracks?.[0];
   if (top) out.push({ id: "track", tone: "signal", track: 0, body: (
     <>
@@ -122,6 +137,37 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
       <h2 className="st-big">{album.title}</h2>
       <p className="st-lead">{album.artist} · {n(album.plays)} plays</p>
     </>) });
+  if ((w.top_albums?.length ?? 0) > 1) out.push({ id: "albums", tone: "paper", track: 2, body: (
+    <>
+      <div className="st-kicker">Your top albums</div>
+      <ol className="st-rank">{w.top_albums!.slice(0, 5).map((a, i) => (
+        <li key={`${a.title}-${a.artist}`} style={{ animationDelay: `${0.15 + i * 0.12}s` }}><span className="st-n">{i + 1}</span><Cover src={a.cover_url} name={a.title} /><span className="clamp"><b>{a.title}</b><br /><small>{a.artist}</small></span><span className="st-c">{n(a.plays)}</span></li>))}
+      </ol>
+    </>) });
+  if (more?.sonic) out.push({ id: "sonic", tone: "signal", track: 2, body: (
+    <>
+      <div className="st-kicker">Your sonic age</div>
+      <div className="st-huge"><CountUp to={more.sonic.age} /></div>
+      <p className="st-lead">Your music sounds like you were 18 in {more.sonic.median_year}. Mostly the {more.sonic.decades[0]?.name}.</p>
+    </>) });
+  if (more?.genres) out.push({ id: "genres", tone: "ink", track: 3, body: (
+    <>
+      <div className="st-kicker">{n(more.genres.count)} genres</div>
+      <h2 className="st-big">You're {/^[AEIOU]/.test(GENRE_TYPE[more.genres.type][0]) ? "an" : "a"} {GENRE_TYPE[more.genres.type][0]}.</h2>
+      <p className="st-lead">{GENRE_TYPE[more.genres.type][1]}: mostly {more.genres.top.slice(0, 3).map((g) => g.name).join(", ")}.</p>
+    </>) });
+  if (more?.languages && more.languages.count > 0) out.push({ id: "languages", tone: "paper", track: 3, body: (
+    <>
+      <div className="st-kicker">Sung in</div>
+      <div className="st-huge"><CountUp to={more.languages.count} /></div>
+      <p className="st-lead">{more.languages.count === 1 ? "language" : "languages"}: {more.languages.top.slice(0, 3).map((l) => `${l.name} ${pct(l.share)}`).join(", ")}.</p>
+    </>) });
+  if (more?.places && more.places.top[0]) out.push({ id: "places", tone: "signal", track: 3, body: (
+    <>
+      <div className="st-kicker">Your music is from</div>
+      <h2 className="st-big">{more.places.top[0].name}</h2>
+      <p className="st-lead">{pct(more.places.top[0].share)} of it, and {n(more.places.count - 1)} other places{more.places.top[1] ? `, ${more.places.top[1].name} next` : ""}.</p>
+    </>) });
   if (w.hours && w.daypart) {
     const [who, why] = PERSONA[w.daypart] ?? ["a listener", ""];
     const peak = Math.max(1, ...w.hours);
@@ -140,6 +186,7 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
         <div><b>{n(w.streak.days)}</b><span>days in a row with music{w.streak.days > 1 ? `, ${day(w.streak.start)} to ${day(w.streak.end)}` : ""}</span></div>
         {w.busiest_day && <div><b>{n(w.busiest_day.plays)}</b><span>plays on {day(w.busiest_day.date)}, your busiest day</span></div>}
         <div><b>{n(w.artists)}</b><span>artists, {n(w.tracks)} songs, {n(w.albums)} albums</span></div>
+        {more?.sessions && <div><b>{n(more.sessions.longest_minutes)}</b><span>minutes of music without a break on {day(more.sessions.longest_date)}</span></div>}
       </div>
     </>) });
   const twin = s?.similar_users?.[0];
@@ -151,6 +198,7 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
         <h2 className="st-big">{near.account}</h2>
         <p className="st-lead">{pct(near.similarity)} the same taste as you here{near.shared.length ? `: you both played ${near.shared.join(", ")}` : ""}.</p>
       </>}
+      {more?.soulmate && !near && <p className="st-small">They'd play you <b>{more.soulmate.title}</b> by {more.soulmate.artist}: their favourite you haven't heard.</p>}
       {twin && <p className={near ? "st-small" : "st-lead"}>{near ? "Out in the world, " : ""}ListenBrainz says your closest listener is <b><a href={`https://listenbrainz.org/user/${encodeURIComponent(twin.user_name)}/`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{twin.user_name}</a></b> ({pct(twin.similarity)} alike).</p>}
     </>) });
   if (w.grabber.filed || w.grabber.plays) out.push({ id: "grabber", tone: "signal", track: 4, body: (

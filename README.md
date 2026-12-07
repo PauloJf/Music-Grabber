@@ -362,6 +362,25 @@ nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBr
   so older years use the all-time figures), your taste twins on ListenBrainz (its similar users), and how close your
   year was to the other accounts here that have a ListenBrainz name (cosine similarity of artist plays, with the
   artists you share). These are fetched with the year's full read and kept in `lb_extras`.
+- **More cards** (looked up once a year has been read, in the background, so they appear a minute or two later):
+  - *Sonic age*: the year you played, minus the middle release year of your plays, plus 18 (we love the music from
+    when we were about 18), with the decades your plays came from and the oldest one.
+  - *Genres*: how many MusicBrainz genres you played, your top 5, and what kind of listener that makes you, from the
+    effective number of genres (the exponential of their entropy): Devoted (under 4), Curious (under 10), Explorer
+    (under 20) or Omnivore.
+  - *Languages*: the languages of your 60 most played releases (MusicBrainz's release language), and the share with no
+    words at all.
+  - *Where your music is from*: your artists' MusicBrainz areas (a country, sometimes a city), weighted by plays.
+  - *Discoveries*: artists you played that year and never before (this reads your earlier years too, once), the share
+    of everyone you played, how many you played on three or more days, and your biggest find.
+  - *Listening sessions*: your longest stretch of music without a break of more than 30 minutes, and your share of plays
+    late at night (midnight to 5) and at weekends.
+  - *A song from your soulmate*: the most played song (for that year, else all time) of your closest ListenBrainz
+    listener that you never played that year, with a link to find it.
+  The recording metadata (release year, artist area, genres) comes from ListenBrainz's metadata API, for your 3000 most
+  played recordings, and release languages from the MusicBrainz API, at most one request a second each. Both are kept
+  in the database (`lb_recordings`, `mb_releases`), so another year or account reuses them. A card that would cover
+  less than a fifth of your plays is left out, and each says how much of your listening it covers.
 - **Play your year:** a full-screen presentation, one card at a time, with 30-second Deezer previews of your top songs
   underneath (`/wrapped/<year>/story`). Built for a phone and the installed app: tap the right or left side to move,
   hold to pause, swipe down or press Escape to close; it keeps clear of the notch and the home bar, starts the sound

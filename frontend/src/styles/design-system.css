@@ -210,6 +210,8 @@ kbd { font-family: var(--mono, monospace); font-size: .85em; border: 1px solid v
 .wr-big { font: 700 clamp(56px, 15vw, 128px)/.9 var(--serif); letter-spacing: -0.04em; margin-top: 10px; font-variant-numeric: tabular-nums; }
 .wr-big.sm { font-size: clamp(44px, 10vw, 80px); }
 .wr-note { opacity: .75; font-size: 14px; }
+.wr-shares { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; }
+.wr-shares li { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding: 3px 0; text-transform: capitalize; }
 .wr-name { font-size: clamp(24px, 5vw, 34px); margin-top: 8px; overflow-wrap: anywhere; }
 .wr-spot { display: flex; gap: 16px; align-items: center; margin-top: 12px; } .wr-spot .cover { border-color: currentColor; }
 .wr-list { margin-top: 10px; } .wr-list .item { min-height: 56px; } .wr-list .cover { width: 44px; height: 44px; }

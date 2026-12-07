@@ -430,6 +430,22 @@ class _DBBase:
                 PRIMARY KEY (lb_user, year)
             )
         """)
+        # Wrapped's "more" cards: recording metadata from ListenBrainz and release languages from MusicBrainz, shared by
+        # every user and year (a recording's genres and year do not depend on who played it).
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS lb_recordings (
+                mbid       TEXT PRIMARY KEY,
+                data       TEXT,
+                fetched_at TEXT
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS mb_releases (
+                mbid       TEXT PRIMARY KEY,
+                language   TEXT NOT NULL DEFAULT '',
+                fetched_at TEXT
+            )
+        """)
         if "artist_mbids" not in {r[1] for r in conn.execute("PRAGMA table_info(lb_listens)")}:
             conn.execute("ALTER TABLE lb_listens ADD COLUMN artist_mbids TEXT")
         if "version" not in {r[1] for r in conn.execute("PRAGMA table_info(lb_years)")}:

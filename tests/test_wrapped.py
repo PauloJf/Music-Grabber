@@ -53,6 +53,17 @@ class FakeLB:
     def similar_users(self, user):
         return self.similar
 
+    metadata: dict = {}
+    recordings: dict = {}
+
+    def recording_metadata(self, mbids):
+        self.calls.append(("metadata", tuple(mbids)))
+        return {m: self.metadata[m] for m in mbids if m in self.metadata}
+
+    def user_recordings(self, user, range_, count=100):
+        self.calls.append(("recordings", user, range_))
+        return self.recordings.get(user)
+
     def listen_years(self, user, tz):
         if user == "ghost":
             raise ListenBrainzError("no such user", not_found=True)

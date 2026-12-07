@@ -1,6 +1,6 @@
 """A read-only ListenBrainz client: a user's listens and the years they listened in.
 
-Only public GET endpoints, so no token: ListenBrainz listens are public. The API asks every client to
+Only public endpoints (GETs, and the metadata POST, which reads), so no token: ListenBrainz listens are public. The API asks every client to
 stay at one call per second and to send a descriptive User-Agent; a 429 is waited out (``X-RateLimit-Reset-In``)
 and retried a few times. https://listenbrainz.readthedocs.io/en/latest/users/api/
 """
@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 
 API_BASE = "https://api.listenbrainz.org"
 PAGE = 1000                                  # MAX_ITEMS_PER_GET
+METADATA_BATCH = 500                         # recording MBIDs per metadata POST (the API takes up to 1000)
 HEADERS = {"User-Agent": f"Music-Grabber/{__version__} ( https://github.com/PauloJf/Music-Grabber )"}
 limiter = RateLimiter(max_calls=1, period=1.0)
 MAX_USER = 64
@@ -75,17 +76,22 @@ def flatten(listen: dict) -> dict:
 
 
 class ListenBrainz:
-    def __init__(self, get: Optional[Callable] = None, sleep: Callable = time.sleep, base: str = API_BASE):
+    def __init__(self, get: Optional[Callable] = None, sleep: Callable = time.sleep, base: str = API_BASE,
+                 post: Optional[Callable] = None):
         self._get = get or requests.get
+        self._post = post or requests.post
         self._sleep = sleep
         self.base = base.rstrip("/")
 
-    def _call(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
-        """The JSON body, or None for 204 (statistics not calculated yet)."""
+    def _call(self, path: str, params: Optional[dict] = None, body: Optional[dict] = None) -> Optional[dict]:
+        """The JSON body, or None for 204 (statistics not calculated yet). ``body`` makes it a POST."""
         for attempt in range(4):
             limiter.acquire()
             try:
-                resp = self._get(f"{self.base}{path}", params=params or {}, headers=HEADERS, timeout=30)
+                if body is not None:
+                    resp = self._post(f"{self.base}{path}", json=body, headers=HEADERS, timeout=60)
+                else:
+                    resp = self._get(f"{self.base}{path}", params=params or {}, headers=HEADERS, timeout=30)
             except requests.RequestException as exc:
                 raise ListenBrainzError(f"cannot reach ListenBrainz ({type(exc).__name__})") from None
             if resp.status_code == 429 and attempt < 3:
@@ -137,3 +143,20 @@ class ListenBrainz:
         {listeners: [{user_name, listen_count}], total_listen_count, total_user_count}."""
         data = self._call(f"/1/stats/artist/{quote(artist_mbid, safe='')}/listeners", {"range": range_})
         return (data or {}).get("payload") if data else None
+
+    def recording_metadata(self, mbids: list[str]) -> dict:
+        """{recording MBID: metadata} with the artist (and their area), genre tags and the release (and its year),
+        in batches. MBIDs ListenBrainz does not know are simply absent."""
+        out: dict = {}
+        mbids = [m for m in dict.fromkeys(mbids) if m]
+        for i in range(0, len(mbids), METADATA_BATCH):
+            data = self._call("/1/metadata/recording/", body={"recording_mbids": mbids[i:i + METADATA_BATCH],
+                                                               "inc": "artist tag release"})
+            if isinstance(data, dict):
+                out.update({k: v for k, v in data.items() if isinstance(v, dict)})
+        return out
+
+    def user_recordings(self, user: str, range_: str, count: int = 100) -> Optional[list[dict]]:
+        """A user's most played recordings for a statistics range, or None while it is not calculated."""
+        data = self._call(f"/1/stats/user/{quote(user, safe='')}/recordings", {"range": range_, "count": count})
+        return ((data or {}).get("payload") or {}).get("recordings") if data else None
