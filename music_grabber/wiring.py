@@ -76,3 +76,17 @@ def validate_api(config: dict) -> None:
     if token and len(token) < 16:
         raise ConfigError("API_TOKEN must be at least 16 characters "
                           "(python -c \"import secrets; print(secrets.token_urlsafe(32))\")")
+
+
+def build_player(config: dict):
+    """The Subsonic server the web player streams from: Navidrome (NAVIDROME_*) when it is set up, else the
+    library index's server (LIBRARY_INDEX=opensubsonic). None when neither is: the player is then off."""
+    from .player import SubsonicPlayer
+    nav = (config.get("navidrome_url") or "", config.get("navidrome_user", ""), config.get("navidrome_pass", ""))
+    if nav[0] and has_credentials(nav[1], nav[2]):
+        return SubsonicPlayer(nav[0], user=nav[1], password=nav[2], label="navidrome")
+    lib = (config.get("library_url") or "", config.get("library_user", ""), config.get("library_pass", ""),
+           config.get("library_api_key", ""))
+    if (config.get("library_index") or "").lower() == "opensubsonic" and lib[0] and has_credentials(*lib[1:]):
+        return SubsonicPlayer(lib[0], user=lib[1], password=lib[2], api_key=lib[3], label="library")
+    return None

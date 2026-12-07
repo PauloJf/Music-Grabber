@@ -15,16 +15,19 @@ import os
 import threading
 import time
 from html import escape
+from urllib.parse import quote
 
-from flask import Flask, Response, g, jsonify, redirect, request, send_file, send_from_directory
+from flask import Flask, Response, g, jsonify, redirect, request, send_file, send_from_directory, stream_with_context
 
 from .. import library_covers
 from ..ops import Ops, OpsError
+from ..player import STREAM_HEADERS
 from ..preview_clips import signed_query, valid_signature
 
 log = logging.getLogger(__name__)
 
 MIN_TOKEN_LENGTH = 16
+STREAM_TTL = 12 * 3600          # a player link outlives a long track, a pause and seeking back
 ADMIN_PREFIXES = ("/api/settings", "/api/users", "/api/spotify", "/api/keys")      # administrators only
 # Writes that reach outside this app (Navidrome) or rebuild its ledger: administrators only too.
 ADMIN_WRITE_PREFIXES = ("/api/mirror", "/api/ledger", "/api/releases/refresh")
@@ -106,6 +109,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     clip_secret = hmac.new(token.encode(), b"music-grabber-preview-clips", "sha256").digest()
     cover_secret = hmac.new(token.encode(), b"music-grabber-library-covers", "sha256").digest()
+    stream_secret = hmac.new(token.encode(), b"music-grabber-player-streams", "sha256").digest()
     open_paths = {"/healthz", "/callback", "/api/auth/state", "/api/auth/login", "/api/auth/setup"}
     throttle = throttle or AuthThrottle()
 
@@ -119,8 +123,8 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.before_request
     def _auth():
         g.principal, g.bearer = None, ""
-        if request.path in open_paths or not request.path.startswith("/api/") or request.path.startswith(("/api/clips/", "/api/library/cover/")):
-            return None                  # open routes, the UI's static files, and signed preview clips
+        if request.path in open_paths or not request.path.startswith("/api/") or request.path.startswith(("/api/clips/", "/api/library/cover/", "/api/player/stream/")):
+            return None                  # open routes, the UI's static files, and signed clips, covers and streams
         who = request.remote_addr or "?"
         locked = too_many(who)
         if locked:
@@ -479,6 +483,49 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.get("/api/library/related")
     def library_related():
         return jsonify(ops.library_related(request.args.get("path", "")))
+
+    # ── the web player (Subsonic) ─────────────────────────────────────────────
+    def with_covers(out: dict) -> dict:
+        for t in out["tracks"]:
+            t["cover_paths"] = [t["path"]]
+            local_cover(t)
+        return out
+
+    @app.get("/api/player/artist")
+    def player_artist():
+        return jsonify(with_covers(ops.player_artist(request.args.get("name", ""))))
+
+    @app.get("/api/player/random")
+    def player_random():
+        return jsonify(with_covers(ops.player_random(request.args.get("n", 100))))
+
+    @app.post("/api/player/stream")
+    def player_stream_url():
+        """A signed, short-lived link to one track's audio (an <audio> element cannot send our login)."""
+        sid = ops.player_song((request.get_json(silent=True) or {}).get("path", ""))["id"]
+        name = quote(str(sid), safe="")
+        return jsonify(url=f"/api/player/stream/{name}?{library_covers.query(stream_secret, str(sid), ttl=STREAM_TTL)}")
+
+    @app.get("/api/player/stream/<path:sid>")
+    def player_stream(sid):
+        if not library_covers.valid(stream_secret, sid, request.args.get("exp", ""), request.args.get("sig", "")):
+            return jsonify(error="not_found", message="no such stream"), 404
+        upstream = ops.player_open(sid, request.headers.get("Range", ""))
+
+        def body():
+            try:
+                yield from upstream.iter_content(64 * 1024)
+            finally:
+                upstream.close()
+        headers = {k: upstream.headers[k] for k in STREAM_HEADERS if upstream.headers.get(k)}
+        headers["Cache-Control"] = "private, max-age=3600"
+        return Response(stream_with_context(body()), status=upstream.status_code, headers=headers,
+                        direct_passthrough=True)
+
+    @app.post("/api/player/scrobble")
+    def player_scrobble():
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_scrobble(d.get("path", ""), bool(d.get("submission"))))
 
     @app.post("/api/library/refresh")
     def library_refresh():
