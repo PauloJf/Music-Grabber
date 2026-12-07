@@ -16,7 +16,9 @@ from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
+from . import wrapped_more as more
 from .listenbrainz import ListenBrainz, ListenBrainzError
+from .musicbrainz import MusicBrainz, MusicBrainzError
 from .stats import STATS_TZ
 from .text import normalize_artist, normalize_title
 
@@ -28,6 +30,7 @@ FULL_EVERY = timedelta(hours=24)
 TOPUP_EVERY = timedelta(minutes=30)
 YEARS_TTL = timedelta(hours=12)
 CACHE_VERSION = 2                    # 2: listens carry artist MBIDs (for fan ranks); older caches are re-read
+MORE_VERSION = 1                     # bump to look up the extra cards' data again for every cached year
 FAN_CANDIDATES = 8                   # top artists whose ListenBrainz listener ranks are looked up
 DEFAULT_MS = 210_000                 # a listen without a duration counts as 3.5 minutes
 TOP_ARTISTS, TOP_TRACKS, TOP_ALBUMS = 10, 10, 5
@@ -193,8 +196,9 @@ class WrappedService:
     """Fetches and caches listens per (ListenBrainz user, year) on background threads."""
 
     def __init__(self, db, lb: Optional[ListenBrainz] = None, tz=STATS_TZ, clock: Optional[Callable] = None,
-                 spawn: Optional[Callable] = None):
+                 spawn: Optional[Callable] = None, mb: Optional[MusicBrainz] = None):
         self.db, self.lb, self.tz = db, lb or ListenBrainz(), tz
+        self.mb = mb or MusicBrainz()
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True, name="wrapped-sync").start())
         self._jobs: dict = {}
@@ -246,8 +250,9 @@ class WrappedService:
             return "topup"
         return None
 
-    def ensure(self, user: str, year: int, force: bool = False) -> Optional[dict]:
-        """Start a fetch when one is due and none is running; the running job's state, or None."""
+    def ensure(self, user: str, year: int, force: bool = False, extras: bool = True) -> Optional[dict]:
+        """Start a fetch when one is due and none is running; the running job's state, or None. ``extras=False``
+        (an earlier year read only for Discoveries) skips the fan ranks and the extra cards' lookups."""
         key = (user.casefold(), year)
         with self._lock:
             job = self._jobs.get(key)
@@ -256,7 +261,7 @@ class WrappedService:
             mode = self._due(user, year, force)
             if not mode:
                 return dict(job) if job else None
-            job = self._jobs[key] = {"state": "running", "mode": mode, "fetched": 0, "error": ""}
+            job = self._jobs[key] = {"state": "running", "mode": mode, "fetched": 0, "error": "", "extras": extras}
         self._spawn(lambda: self._run(user, year, mode, job))
         return dict(job)
 
@@ -299,7 +304,9 @@ class WrappedService:
             self.db.lb_prune(user, start, top, {k for k in seen if start <= k[0] < top})
             self.db.lb_set_year(user, year, complete=1, full_at=stamp, synced_at=stamp, version=CACHE_VERSION,
                                 final=int(now >= end_dt + FINAL_AFTER))
-            self._fetch_extras(user, year, now)
+            if job.get("extras", True):
+                self._fetch_extras(user, year, now)
+                self._enrich(user, year, now)
         else:
             self.db.lb_set_year(user, year, synced_at=stamp)
 
@@ -335,6 +342,83 @@ class WrappedService:
             log.info("Wrapped extras for %s %s: %s", user, year, exc)
             fans = fans or old.get("fans", [])
         self.db.lb_set_extras(user, year, {"range": rng, "fans": fans, "similar": similar}, now.isoformat())
+
+    # ── the extra cards ───────────────────────────────────────────────────────
+    def _enrich(self, user: str, year: int, now: datetime) -> None:
+        """Look up what the extra cards need (best effort; what was found is kept): genres, release years and areas
+        of the year's recordings (ListenBrainz), the language of the most played releases (MusicBrainz, one a
+        second), and your taste twin's top songs. Recording data is shared by every user and year."""
+        start_dt, end_dt = window(year, self.tz)
+        rows = self.db.lb_listens(user, int(start_dt.timestamp()), int(end_dt.timestamp()))
+        stamp = now.isoformat()
+        plays = Counter(r["recording_mbid"] for r in rows if r.get("recording_mbid"))
+        wanted = [m for m, _ in plays.most_common(more.METADATA_MAX)]
+        have = self.db.lb_recordings(wanted)
+        missing = [m for m in wanted if m not in have]
+        extras = self.db.lb_extras(user, year) or {}
+        try:
+            if missing:
+                got = self.lb.recording_metadata(missing)
+                found = {m: more.compact(got[m]) if m in got else {} for m in missing}   # unknown ones are not asked again
+                self.db.lb_save_recordings(found, stamp)
+                have.update(found)
+            releases = [rel for rel, _ in more.release_plays(rows, have).most_common(more.LANGUAGE_RELEASES)]
+            known = self.db.mb_languages(releases)
+            for rel in (x for x in releases if x not in known):
+                self.db.mb_save_language(rel, self.mb.release_language(rel) or "", stamp)
+            twin = (extras.get("similar") or [None])[0]
+            if twin and twin.get("user_name"):
+                recs = self.lb.user_recordings(twin["user_name"], self.stats_range(year), 100)
+                extras["soulmate"] = more.soulmate(twin, recs or [], rows)
+            extras["more_version"] = MORE_VERSION
+        except (ListenBrainzError, MusicBrainzError) as exc:
+            log.info("Wrapped extra cards for %s %s: %s", user, year, exc)
+        self.db.lb_set_extras(user, year, extras, stamp)
+
+    def enrich_later(self, user: str, year: int) -> bool:
+        """Start the extra cards' lookups for a year cached before they existed; True while they run."""
+        key = ("enrich", user.casefold(), year)
+        with self._lock:
+            job = self._jobs.get(key)
+            if job and job["state"] == "running":
+                return True
+            if job:                              # tried once this run: not again on every visit
+                return False
+            job = self._jobs[key] = {"state": "running"}
+
+        def run():
+            try:
+                self._enrich(user, year, self.clock())
+            except Exception:  # pragma: no cover - a bug must not kill the thread silently
+                log.exception("Wrapped extra cards for %s %s failed", user, year)
+            job["state"] = "done"
+        self._spawn(run)
+        return job["state"] == "running"
+
+    def discoveries(self, user: str, year: int, rows: list[dict]) -> Optional[dict]:
+        """Artists new to you this year: needs every earlier year read. Starts reading the missing ones (without
+        their extras) and says it is pending until they are; None when ListenBrainz cannot say which years exist."""
+        try:
+            known = self._listen_years(user)
+        except ListenBrainzError:
+            return None
+        if not known:
+            return None
+        missing = lambda: [y for y in known if y < year and not (self.db.lb_year(user, y) or {}).get("complete")]  # noqa: E731
+        for y in missing():
+            self.ensure(user, y, extras=False)
+        pending = missing()
+        if pending:
+            return {"pending": True, "years_left": len(pending)}
+        return more.discoveries(rows, self.db.lb_artist_rows_before(user, int(window(year, self.tz)[0].timestamp())))
+
+    def more_cards(self, user: str, year: int, rows: list[dict], extras: dict) -> dict:
+        recs = self.db.lb_recordings(r.get("recording_mbid") for r in rows)
+        langs = self.db.mb_languages(more.release_plays(rows, recs))
+        enriching = (extras.get("more_version") or 0) < MORE_VERSION and self.enrich_later(user, year)
+        return {"enriching": enriching, "sessions": more.sessions(rows, self.tz), "discoveries": self.discoveries(user, year, rows),
+                "genres": more.genres(rows, recs), "sonic": more.sonic(rows, recs, year), "places": more.places(rows, recs),
+                "languages": more.languages(rows, recs, langs), "soulmate": extras.get("soulmate")}
 
     def household(self, user: str, year: int, rows: list[dict], others) -> list[dict]:
         """How close your year was to the other accounts here (those with a ListenBrainz name). Someone whose
@@ -372,4 +456,5 @@ class WrappedService:
                           "range": extras.get("range", self.stats_range(year)),
                           "similar_users": extras.get("similar", [])[:3],
                           "household": self.household(user, year, rows, others) if rows else []}
+        data["more"] = self.more_cards(user, year, rows, extras) if rows else None
         return {"state": "ready", "refreshing": running, "error": error, "updated_at": max(st["full_at"] or "", st["synced_at"] or ""), "final": bool(st["final"]), "wrapped": data}

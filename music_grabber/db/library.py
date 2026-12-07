@@ -51,6 +51,13 @@ class LibraryMixin:
             return [dict(r) for r in conn.execute(
                 "SELECT path, title, artist, album, album_artist, track_no, disc_no, year, duration_ms FROM library_tracks")]
 
+    def library_random(self, n: int) -> list[dict]:
+        """Up to ``n`` cached tracks in random order (Shuffle all)."""
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT path, title, artist, album, album_artist, track_no, disc_no, year, duration_ms FROM library_tracks "
+                "ORDER BY RANDOM() LIMIT ?", (int(n),))]
+
     def library_track(self, path: str):
         """One cached library row by its path, or None."""
         with self._connect() as conn:

@@ -2,8 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Cover, Empty, ErrorState, Skeleton, Tile } from "../components/ui";
-import { get } from "../lib/api";
-import { fmtDuration } from "../lib/hooks";
+import { Plus, Play, Shuffle } from "../components/icons";
+import { errorText, get } from "../lib/api";
+import { fmtDuration, usePlayerOn } from "../lib/hooks";
+import { useMusic, type PlayTrack } from "../lib/music";
+import { useToast } from "../lib/toast";
 import type { LibAlbum, LibAlbumPage, LibArtist, LibArtistPage } from "../lib/types";
 import { BackLink } from "./Artist";
 import { LibraryTabs } from "./Owned";
@@ -70,6 +73,28 @@ export function LibraryArtists() {
   );
 }
 
+/** Play and Shuffle for a list of tracks fetched (or built) on demand; nothing shows while the player is off. */
+export function PlayButtons({ load, label }: { load: () => Promise<PlayTrack[]>; label: string }) {
+  const on = usePlayerOn();
+  const m = useMusic();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!on) return null;
+  const go = (how: "play" | "shuffle" | "add") => {
+    setBusy(true);
+    load().then((ts) => { if (how === "add") m.add(ts); else m.play(ts, 0, { shuffle: how === "shuffle" }); })
+      .catch((e) => toast.push({ kind: "err", text: errorText(e) }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="row" style={{ margin: "6px 0 14px" }}>
+      <button className="btn signal" disabled={busy} aria-label={`Play ${label}`} onClick={() => go("play")}><Play width={18} height={18} />Play</button>
+      <button className="btn" disabled={busy} aria-label={`Shuffle ${label}`} onClick={() => go("shuffle")}><Shuffle width={18} height={18} />Shuffle</button>
+      <button className="btn quiet" disabled={busy} aria-label={`Add ${label} to the queue`} onClick={() => go("add")}><Plus width={18} height={18} />Add to queue</button>
+    </div>
+  );
+}
+
 export function LibraryArtist() {
   const { name = "" } = useParams();
   const res = useQuery({ queryKey: ["lib-artist", name], queryFn: () => get<LibArtistPage>(`/api/library/artist?name=${enc(name)}`) });
@@ -87,6 +112,7 @@ export function LibraryArtist() {
           <div className="muted mono">{plural(a.tracks, "track")}</div>
         </div>
       </header>
+      <PlayButtons label={`artist ${a.name}`} load={() => get<{ tracks: PlayTrack[] }>(`/api/player/artist?name=${enc(a.name)}`).then((r) => r.tracks)} />
       {a.dz_artist_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/artist/${a.dz_artist_id}`}>See everything on Deezer</Link></div>}
       {a.albums.length > 0 && (
         <section>
@@ -134,11 +160,16 @@ export function LibraryAlbums() {
 
 export function LibraryAlbum() {
   const { artist = "", album = "" } = useParams();
+  const on = usePlayerOn();
+  const m = useMusic();
   const res = useQuery({ queryKey: ["lib-album", artist, album], queryFn: () => get<LibAlbumPage>(`/api/library/album?artist=${enc(artist)}&album=${enc(album)}`) });
   if (res.isLoading) return <><BackLink /><Skeleton /></>;
   if (res.isError) return <><BackLink /><ErrorState error={res.error} retry={() => res.refetch()} /></>;
   const a = res.data!;
   const total = a.tracks_list.reduce((n, t) => n + (t.duration_ms ?? 0), 0);
+  const playable: PlayTrack[] = a.tracks_list.map((t) => ({ path: t.path, title: t.title, artist: t.artist || a.artist,
+    album: a.title === NO_ALBUM ? "" : a.title, duration_ms: t.duration_ms, cover_url: a.cover_url }));
+  const playing = m.current?.path;
   return (
     <>
       <BackLink />
@@ -151,16 +182,27 @@ export function LibraryAlbum() {
           <div className="muted mono">{[a.year, plural(a.tracks, "track"), total ? fmtDuration(total) : "", a.discs > 1 ? plural(a.discs, "disc") : ""].filter(Boolean).join(" · ")}</div>
         </div>
       </header>
+      <PlayButtons label={`album ${a.title}`} load={async () => playable} />
       {a.dz_album_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/album/${a.dz_album_id}`}>See on Deezer and queue what's missing</Link></div>}
       <ul className="list">
-        {a.tracks_list.map((t) => (
+        {a.tracks_list.map((t, i) => (
           <li key={t.path} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>
             <span className="ord">{t.track_no ?? ""}</span>
-            <div style={{ minWidth: 0 }}>
-              <div className="t wrap">{t.title}</div>
-              {t.artist && t.artist !== a.artist && <div className="s wrap">{t.artist}</div>}
+            {on ? (
+              <button className="qjump" aria-label={`Play ${t.title}`} aria-current={playing === t.path ? "true" : undefined} onClick={() => m.play(playable, i)}>
+                <span className="t wrap" style={playing === t.path ? { color: "var(--signal)" } : undefined}>{t.title}</span>
+                {t.artist && t.artist !== a.artist && <span className="s wrap">{t.artist}</span>}
+              </button>
+            ) : (
+              <div style={{ minWidth: 0 }}>
+                <div className="t wrap">{t.title}</div>
+                {t.artist && t.artist !== a.artist && <div className="s wrap">{t.artist}</div>}
+              </div>
+            )}
+            <div className="row tight">
+              <span className="muted mono">{fmtDuration(t.duration_ms)}</span>
+              {on && <button className="btn quiet icon sm" aria-label={`Add ${t.title} to the queue`} onClick={() => m.add([playable[i]])}><Plus width={16} height={16} /></button>}
             </div>
-            <span className="muted mono">{fmtDuration(t.duration_ms)}</span>
           </li>
         ))}
       </ul>

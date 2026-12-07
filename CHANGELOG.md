@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.8.0 (2026-12-07)
+
+New tables `lb_recordings` and `mb_releases` (created on start). No configuration changes.
+
+- **Listen to your library in the web UI**, through Navidrome: Play, Shuffle and Add to queue on albums and artists,
+  play or queue single tracks, and Shuffle all. A player bar with the queue, lock-screen controls, and scrobbles to
+  Navidrome. It uses the existing `NAVIDROME_*` settings (else the `LIBRARY_INDEX=opensubsonic` server); nothing new to
+  configure. See "Listening to your library" in the README.
+
+- **More Wrapped cards**: your sonic age, how many genres you played and what kind of listener that makes you
+  (Devoted, Curious, Explorer or Omnivore), the languages of your albums, where your music is from, discoveries
+  (artists new to you that year), your longest listening session with your night and weekend shares, and a song from
+  your soulmate (your closest ListenBrainz listener's favourite that you never played). The story gains slides for
+  them and for your top albums. The data comes from ListenBrainz's metadata API and the MusicBrainz API (at most one
+  request a second each), looked up in the background after a year is read and kept in two new tables,
+  `lb_recordings` and `mb_releases` (created on start). See the README's "Wrapped".
 
 ## 1.7.1 (2026-12-07)
 

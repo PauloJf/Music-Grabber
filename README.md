@@ -323,6 +323,27 @@ out in the last 90 days, newest first. Queue a whole album from its page as usua
 - Per account, like the releases: *Not interested* on a tile, *Hide artist*, and *Hide from suggestions* on an
   artist's page; a *Hidden suggestions* list undoes them. Nothing here ever downloads on its own.
 
+## Listening to your library
+
+The web UI can play your own library through your Subsonic server, Navidrome:
+
+- **Play** an album or an artist (their own albums newest first, then what they appear on), **Shuffle** either,
+  **Add to queue**, tap a track to play from there, or **Shuffle all** (next to the Library tabs) for the whole
+  library in random order, fetched 100 at a time as it plays. A player bar sits above the tabs with the queue
+  (jump, remove, clear), and the lock screen and headphone buttons work on a phone.
+- **Through Navidrome, not the disk**: Music Grabber finds each file's Navidrome song (by path, then ISRC, then artist
+  and title, like the playlist mirror; never a guess) and relays Navidrome's `stream` from a signed link that lasts 12
+  hours, Range requests included, so seeking works. The browser never sees the Navidrome credentials.
+- **Plays count**: it scrobbles to Navidrome (now playing at the start; a play at half the track, at most four
+  minutes in), so plays reach ListenBrainz or Last.fm if Navidrome forwards them.
+- **Setup**: nothing new. It uses `NAVIDROME_URL`, `NAVIDROME_USER` and `NAVIDROME_PASS`, else the library server of
+  `LIBRARY_INDEX=opensubsonic`. With neither, the buttons are not shown. A file Navidrome has not scanned yet is
+  skipped with a note.
+- **API:** `POST /api/player/stream` `{path}` (a signed stream link; `404 not_on_server` when Navidrome has no song for
+  the file, `409 player_off` without a server), `GET /api/player/stream/<id>?exp=&sig=` (open, like covers and clips:
+  the signature is the key), `POST /api/player/scrobble` `{path, submission}`, `GET /api/player/artist?name=` and
+  `GET /api/player/random?n=` (at most 500). `GET /api/status` says whether it is on (`player`).
+
 ## Wrapped
 
 A Spotify-style year in review, built from your [ListenBrainz](https://listenbrainz.org) history, per account. Add your
@@ -341,6 +362,25 @@ nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBr
   so older years use the all-time figures), your taste twins on ListenBrainz (its similar users), and how close your
   year was to the other accounts here that have a ListenBrainz name (cosine similarity of artist plays, with the
   artists you share). These are fetched with the year's full read and kept in `lb_extras`.
+- **More cards** (looked up once a year has been read, in the background, so they appear a minute or two later):
+  - *Sonic age*: the year you played, minus the middle release year of your plays, plus 18 (we love the music from
+    when we were about 18), with the decades your plays came from and the oldest one.
+  - *Genres*: how many MusicBrainz genres you played, your top 5, and what kind of listener that makes you, from the
+    effective number of genres (the exponential of their entropy): Devoted (under 4), Curious (under 10), Explorer
+    (under 20) or Omnivore.
+  - *Languages*: the languages of your 60 most played releases (MusicBrainz's release language), and the share with no
+    words at all.
+  - *Where your music is from*: your artists' MusicBrainz areas (a country, sometimes a city), weighted by plays.
+  - *Discoveries*: artists you played that year and never before (this reads your earlier years too, once), the share
+    of everyone you played, how many you played on three or more days, and your biggest find.
+  - *Listening sessions*: your longest stretch of music without a break of more than 30 minutes, and your share of plays
+    late at night (midnight to 5) and at weekends.
+  - *A song from your soulmate*: the most played song (for that year, else all time) of your closest ListenBrainz
+    listener that you never played that year, with a link to find it.
+  The recording metadata (release year, artist area, genres) comes from ListenBrainz's metadata API, for your 3000 most
+  played recordings, and release languages from the MusicBrainz API, at most one request a second each. Both are kept
+  in the database (`lb_recordings`, `mb_releases`), so another year or account reuses them. A card that would cover
+  less than a fifth of your plays is left out, and each says how much of your listening it covers.
 - **Play your year:** a full-screen presentation, one card at a time, with 30-second Deezer previews of your top songs
   underneath (`/wrapped/<year>/story`). Built for a phone and the installed app: tap the right or left side to move,
   hold to pause, swipe down or press Escape to close; it keeps clear of the notch and the home bar, starts the sound
@@ -498,7 +538,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `BPM_TAGGER_URL`, `BPM_TAGGER_USERNAME`, `BPM_TAGGER_PASSWORD` | | for `api`: BPM Tagger's admin login |
 | `POST_IMPORT_HOOKS` | | comma list: `mediarium`, `navidrome` |
 | `MEDIARIUM_URL`, `MEDIARIUM_API_KEY`, `MEDIARIUM_API_KEY_HEADER` | `` / `` / `X-Api-Key` | |
-| `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | for the `navidrome` hook and the playlist mirror |
+| `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | for the `navidrome` hook, the playlist mirror and the library player |
 | `PLAYLIST_MIRROR` | | `navidrome` writes watched playlists to Navidrome (off when empty); see [the mirror](#spotify-playlists-in-navidrome-the-mirror) |
 | `MIRROR_PREFIX` | `Spotify: ` | prefix of the mirrored playlists' names |
 | `RELEASES_ENABLED` | `false` | turns on [New releases and suggestions](#new-releases-and-suggestions) (reads Deezer's public catalogue in the background); also a switch in Settings |

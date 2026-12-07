@@ -3,6 +3,7 @@ export interface Status {
   uptime_seconds: number;
   spotify: { configured: boolean; connected: boolean; last_error: string; redirect_uri: string };
   library: { index: string | null; tracks: number };
+  player?: { enabled: boolean; server: string | null };
   analysis: string;
   hooks: string[];
   providers: string[];
@@ -174,6 +175,18 @@ export interface Wrapped {
   busiest_day?: { date: string; plays: number }; streak?: { days: number; start: string; end: string };
   on_repeat?: { title: string; artist: string; plays: number; date: string }; first_listen?: { title: string; artist: string; at: string };
   social?: WrappedSocial;
+  more?: WrappedMore | null;
+}
+export interface WrappedShare { name: string; share: number; plays?: number; code?: string }
+export interface WrappedMore {
+  enriching: boolean;
+  sessions: { longest_minutes: number; longest_plays: number; longest_date: string; night_share: number; weekend_share: number } | null;
+  discoveries: { pending: true; years_left: number } | { pending?: false; new_artists: number; share: number; regulars: number; top: { name: string; plays: number }[] } | null;
+  genres: { count: number; top: WrappedShare[]; effective: number; type: "devoted" | "curious" | "explorer" | "omnivore"; coverage: number } | null;
+  sonic: { age: number; median_year: number; decades: WrappedShare[]; oldest: number; coverage: number } | null;
+  places: { count: number; top: WrappedShare[]; coverage: number } | null;
+  languages: { count: number; top: WrappedShare[]; instrumental_share: number; coverage: number } | null;
+  soulmate: { user_name: string; similarity: number | null; title: string; artist: string; plays: number | null; recording_mbid: string } | null;
 }
 export interface WrappedYear {
   year: number; listenbrainz_user: string; state: "ready" | "fetching" | "error"; fetched?: number; error: string;

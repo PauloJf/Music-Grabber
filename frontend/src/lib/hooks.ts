@@ -4,6 +4,8 @@ import { get } from "./api";
 import type { Activity, CatTrack, Me, Status } from "./types";
 
 export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => get<Status>("/api/status"), refetchInterval: 8000 });
+/** Whether the library player can play (a Subsonic server is configured). */
+export const usePlayerOn = () => !!useStatus().data?.player?.enabled;
 
 /** Live job feed: polls fast while anything is running, slowly otherwise. */
 export function useActivity() {

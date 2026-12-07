@@ -7,6 +7,7 @@ const SECTIONS = [
   ["states", "What the badges mean"],
   ["inbox", "Queue and Inbox"],
   ["playlists", "Watching Spotify playlists"],
+  ["listen", "Listening to your library"],
   ["wrapped", "Wrapped"],
   ["account", "Accounts and people"],
   ["settings", "Settings"],
@@ -80,8 +81,14 @@ export default function Help() {
           <p>In <Link to="/playlists">Library</Link>, paste a Spotify playlist link and press <i>Watch playlist</i>. Music Grabber checks the playlist regularly, compares it with your library and queues what's missing. Use <i>Sync</i> to check now, or <i>Queue missing</i> to queue the gaps by hand. Connecting Spotify (Settings) is only needed for private playlists and automatic syncing.</p>
         </Section>
 
+        <Section id="listen" title="Listening to your library">
+          <p>When Music Grabber is connected to Navidrome, your own tracks play right here. Albums and artists in <Link to="/library/artists">Library</Link> get <i>Play</i>, <i>Shuffle</i> and <i>Add to queue</i>; tap a track to play from there, or <i>+</i> to queue just that one. <i>Shuffle all</i> (next to the Library tabs) plays the whole library in random order and keeps going.</p>
+          <p>The player sits above the tabs: tap the list icon to see the queue, jump to a track or remove one. It plays through Navidrome, so plays count there (and on to ListenBrainz or Last.fm if Navidrome sends them), and the lock screen and headphone buttons work on a phone. A track Navidrome hasn't picked up yet is skipped with a note; it plays once Navidrome has scanned it. The buttons only appear when an administrator has set up Navidrome (<code>NAVIDROME_URL</code>, <code>NAVIDROME_USER</code>, <code>NAVIDROME_PASS</code>).</p>
+        </Section>
+
         <Section id="wrapped" title="Wrapped">
           <p><Link to="/wrapped">Wrapped</Link> is your year of listening: minutes, top artists, tracks and albums, your busiest month and hour, your longest streak, and how much of it Music Grabber filed. It reads your plays from <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a>, so add your ListenBrainz user name on the Wrapped page or on <Link to="/account">Account</Link> (listens there are public: no password needed). This year's Wrapped opens on 1 December and gets its own tab for the month; earlier years are always on the page. The first visit to a year reads it from ListenBrainz, which takes a minute for a busy year. <i>Refresh</i> reads it again, for example after importing older plays.</p>
+          <p>A minute or two later, more cards appear: your <b>sonic age</b> (how old your music sounds), how many <b>genres</b> you played and what kind of listener that makes you, the <b>languages</b> your albums are sung in, <b>where your music is from</b>, your <b>discoveries</b> (artists new to you that year), your longest <b>listening session</b>, and <b>a song from your soulmate</b>, the closest listener to you on ListenBrainz. These come from ListenBrainz and MusicBrainz; a card is left out when they know too little about your plays.</p>
           <p><i>Play your year</i> shows it as a full-screen story with previews of your top songs: tap the right side for the next card and the left side to go back, hold to pause, and swipe down (or press Escape) to close. It also tells you which artist you are the biggest fan of on ListenBrainz, who your taste twins are there, and how close your year was to the other people here who added a ListenBrainz name.</p>
         </Section>
 

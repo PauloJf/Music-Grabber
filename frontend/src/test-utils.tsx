@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { AuthProvider } from "./lib/auth";
+import { MusicProvider } from "./lib/music";
 import { PlayerProvider } from "./lib/player";
 import { QueueingProvider } from "./lib/queueing";
 import { ToastProvider } from "./lib/toast";
@@ -40,7 +41,7 @@ export function renderApp(ui: ReactElement, { route = "/", token = "t".repeat(20
     <QueryClientProvider client={qc}>
       <AuthProvider>
         <MemoryRouter initialEntries={[route]}>
-          <ToastProvider><PlayerProvider><QueueingProvider>{ui}</QueueingProvider></PlayerProvider></ToastProvider>
+          <ToastProvider><PlayerProvider><MusicProvider><QueueingProvider>{ui}</QueueingProvider></MusicProvider></PlayerProvider></ToastProvider>
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,

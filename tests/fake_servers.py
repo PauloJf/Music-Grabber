@@ -41,7 +41,8 @@ class FakeServer:
                     rep = Reply(200, rep)
                 body = rep.raw if rep.raw is not None else json.dumps(rep.data if rep.data is not None else {}).encode()
                 self.send_response(rep.status)
-                self.send_header("Content-Type", "application/json")
+                if "Content-Type" not in rep.headers:
+                    self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 for k, v in rep.headers.items():
                     self.send_header(k, v)

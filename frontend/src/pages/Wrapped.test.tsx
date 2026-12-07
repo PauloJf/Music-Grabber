@@ -79,6 +79,41 @@ describe("Wrapped", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("shows the extra cards: sonic age, genres, languages, places, discoveries, sessions and a soulmate song", async () => {
+    const more = {
+      enriching: false,
+      sessions: { longest_minutes: 190, longest_plays: 48, longest_date: "2026-10-03", night_share: 0.08, weekend_share: 0.31 },
+      discoveries: { new_artists: 42, share: 0.35, regulars: 7, top: [{ name: "Chappell Roan", plays: 25 }] },
+      genres: { count: 23, top: [{ name: "pop", share: 0.4 }, { name: "funk", share: 0.2 }], effective: 6.1, type: "curious", coverage: 0.8 },
+      sonic: { age: 27, median_year: 2017, decades: [{ name: "2010s", plays: 300, share: 0.5 }], oldest: 1971, coverage: 0.9 },
+      places: { count: 9, top: [{ name: "United Kingdom", plays: 200, share: 0.45 }, { name: "United States", plays: 150, share: 0.3 }], coverage: 0.7 },
+      languages: { count: 3, top: [{ code: "eng", name: "English", share: 0.8 }, { code: "por", name: "Portuguese", share: 0.1 }], instrumental_share: 0.06, coverage: 0.5 },
+      soulmate: { user_name: "twin_lb", similarity: 0.82, title: "Pink Pony Club", artist: "Chappell Roan", plays: 31, recording_mbid: "r1" },
+    };
+    mockApi({ ...base, "GET /api/me": me("paulo_lb"), "GET /api/wrapped": years(),
+      "GET /api/wrapped/2026": { status: 200, body: { year: 2026, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: new Date().toISOString(), final: false, wrapped: { ...wrapped, more } } } });
+    renderApp(<App />, { route: "/wrapped" });
+    await screen.findByText("Sonic age");
+    expect(screen.getByText("27")).toBeTruthy();
+    expect(screen.getByText("Curious")).toBeTruthy();
+    expect(screen.getByText(/and 6% with no words at all/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "United Kingdom" })).toBeTruthy();
+    expect(screen.getByText("Chappell Roan", { exact: false, selector: "b" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Pink Pony Club" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Find it" }).getAttribute("href")).toBe("/discover?q=Chappell%20Roan%20Pink%20Pony%20Club");
+    expect(screen.getByText("190")).toBeTruthy();
+    expect(screen.getByText(/From the 50% of your plays/)).toBeTruthy();                  // languages cover half
+  });
+
+  it("says when the extra cards are still being looked up", async () => {
+    const more = { enriching: true, sessions: null, discoveries: { pending: true, years_left: 2 }, genres: null, sonic: null, places: null, languages: null, soulmate: null };
+    mockApi({ ...base, "GET /api/me": me("paulo_lb"), "GET /api/wrapped": years(),
+      "GET /api/wrapped/2026": { status: 200, body: { year: 2026, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: new Date().toISOString(), final: false, wrapped: { ...wrapped, more } } } });
+    renderApp(<App />, { route: "/wrapped" });
+    await screen.findByText(/Looking up genres, release years/);
+    expect(screen.getByText(/\(2 to go\)/)).toBeTruthy();
+  });
+
   it("refresh reads the year again", async () => {
     const ready = { year: 2025, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: "", final: true, wrapped: { ...wrapped, year: 2025 } };
     const calls = mockApi({ ...base, "GET /api/me": me("paulo_lb"), "GET /api/wrapped": years(),

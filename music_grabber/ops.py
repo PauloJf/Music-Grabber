@@ -29,6 +29,7 @@ from .text import normalize_artist, normalize_title
 from .spotify import SpotifyAuthError, SpotifyError, parse_playlist_id
 from .subsonic import SubsonicError
 from .transcode import PROFILES
+from .wiring import build_player
 
 log = logging.getLogger(__name__)
 
@@ -148,6 +149,7 @@ class Ops:
         self._wrapped = None                             # WrappedService, made on first use
         self._media: dict = {}                           # (ListenBrainz user, year) -> (when, Deezer previews/photos)
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
+        self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
         self._lock = threading.Lock()
 
     # ── status ────────────────────────────────────────────────────────────────
@@ -180,6 +182,7 @@ class Ops:
             },
             "dry_run": bool(self.config.get("grab_dry_run")),
             "releases_enabled": bool(self.config.get("releases_enabled")),
+            "player": self.player_info(),
         }
 
     def stats_summary(self) -> dict:
@@ -1271,6 +1274,77 @@ class Ops:
             if (got_a == want_a or (want_a and want_a in got_a)) and (not title or normalize_title(h.get("title")) == want_t):
                 return h
         return hits[0] if hits and kind == "track" and not strict else None
+
+    # ── the web player (plays the library through the Subsonic server) ─────────
+    def player(self):
+        """The SubsonicPlayer, or None when no Subsonic server is configured (NAVIDROME_* or LIBRARY_*)."""
+        if self._player is None:
+            self._player = build_player(self.config) or False
+        return self._player or None
+
+    def player_info(self) -> dict:
+        p = self.player()
+        return {"enabled": p is not None, "server": p.label if p else None}
+
+    @staticmethod
+    def _play_view(r: dict) -> dict:
+        return {"path": r["path"], "title": r.get("title") or r["path"].rsplit("/", 1)[-1],
+                "artist": r.get("artist") or r.get("album_artist") or "", "album": r.get("album") or "",
+                "duration_ms": r.get("duration_ms")}
+
+    def player_artist(self, name: str) -> dict:
+        """Every track an artist is credited on: their own albums first (newest first, as the artist page lists
+        them), then what they appear on; each album in disc and track order."""
+        key = library_browse.akey(str(name or ""))
+        rows = [r for r in self.db.browse_rows() if key and any(library_browse.akey(n) == key for n in library_browse.credited(r))]
+        if not rows:
+            raise _not_found("artist")
+        rows.sort(key=lambda r: (library_browse.akey(library_browse.owner_of(r)) != key, -(r.get("year") or 0),
+                                 library_browse.albkey(r.get("album")), r.get("disc_no") or 1, r.get("track_no") or 10_000))
+        return {"tracks": [self._play_view(r) for r in rows]}
+
+    def player_random(self, n=100) -> dict:
+        try:
+            n = max(1, min(int(n), 500))
+        except (TypeError, ValueError):
+            raise OpsError("invalid_count", "n must be a number", 400) from None
+        return {"tracks": [self._play_view(r) for r in self.db.library_random(n)]}
+
+    def _need_player(self):
+        p = self.player()
+        if p is None:
+            raise OpsError("player_off", "the player needs a Subsonic server: set NAVIDROME_URL, NAVIDROME_USER and "
+                           "NAVIDROME_PASS (or LIBRARY_INDEX=opensubsonic)", 409)
+        return p
+
+    def player_song(self, path: str) -> dict:
+        """The server's song id for one library file."""
+        p = self._need_player()
+        row = self.db.library_track(str(path or ""))
+        if not row:
+            raise _not_found("track")
+        try:
+            sid = p.song_id(row["path"], self.db.library_tags([row["path"]]).get(row["path"]), row.get("title") or "")
+        except SubsonicError as exc:
+            raise OpsError("subsonic_error", str(exc), 502) from None
+        if not sid:
+            raise OpsError("not_on_server", "the Subsonic server has no song for this file (yet)", 404)
+        return {"id": sid}
+
+    def player_open(self, song_id: str, range_header: str = ""):
+        """The server's audio response for a song id (the API relays it and closes it)."""
+        try:
+            return self._need_player().open_stream(str(song_id), range_header)
+        except SubsonicError as exc:
+            raise OpsError("subsonic_error", str(exc), 502) from None
+
+    def player_scrobble(self, path: str, submission: bool) -> dict:
+        sid = self.player_song(path)["id"]
+        try:
+            self._need_player().scrobble(sid, bool(submission))
+        except SubsonicError as exc:
+            raise OpsError("subsonic_error", str(exc), 502) from None
+        return {"ok": True}
 
     # ── activity (the always-visible tray) ────────────────────────────────────
     def activity(self) -> dict:
