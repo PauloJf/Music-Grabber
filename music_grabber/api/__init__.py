@@ -80,7 +80,7 @@ def _page(title: str, body: str, status: int = 200) -> Response:
 # Cover art and 30-second previews come straight from Deezer's CDN (and Spotify's, for playlist
 # art); everything else is same-origin.
 CSP = ("default-src 'self'; img-src 'self' data: https://*.dzcdn.net https://i.scdn.co "
-       "https://coverartarchive.org https://*.archive.org; "
+       "https://coverartarchive.org https://archive.org https://*.archive.org; "
        "media-src 'self' https://*.dzcdn.net; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 

@@ -3,7 +3,7 @@
 ## Unreleased
 
 New tables `lb_listens` and `lb_years` (created on start). No configuration changes. The UI now allows images from
-`coverartarchive.org` and `*.archive.org` (album covers on Wrapped).
+`coverartarchive.org`, `archive.org` and `*.archive.org` (album covers on Wrapped).
 
 ### Added
 - **Wrapped: your year of listening, from ListenBrainz.** Add your ListenBrainz user name (Wrapped page or Account) and
