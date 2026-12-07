@@ -336,13 +336,23 @@ nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBr
   has matched them) and tracks, top 5 albums (Cover Art Archive), month-by-month and hour-of-day bars, the longest daily
   streak, the busiest day, the track you put on repeat, and Music Grabber's part (files it filed that year, plays of
   tracks it grabbed). Plays without a length count as 3.5 minutes.
+- **Social:** the artist you are the biggest fan of (your rank among their listeners on ListenBrainz, or your share of
+  their plays when you are not in their top listeners; ListenBrainz keeps these for this year, last year and all time,
+  so older years use the all-time figures), your taste twins on ListenBrainz (its similar users), and how close your
+  year was to the other accounts here that have a ListenBrainz name (cosine similarity of artist plays, with the
+  artists you share). These are fetched with the year's full read and kept in `lb_extras`.
+- **Play your year:** a full-screen presentation, one card at a time, with 30-second Deezer previews of your top songs
+  underneath (`/wrapped/<year>/story`). Built for a phone and the installed app: tap the right or left side to move,
+  hold to pause, swipe down or press Escape to close; it keeps clear of the notch and the home bar, starts the sound
+  from the tap that opens it, and pauses when you leave the app.
 - **How:** the first visit to a year reads that year's listens into the database (`lb_listens`), 1000 per request and at
   most one request a second, as ListenBrainz asks. The numbers are computed from that copy on each visit. The current
   year is topped up at most every 30 minutes and re-read in full once a day (so a backfill of older plays shows up and
   deleted plays go away); a past year is re-read once more in its first week and then left alone. **Refresh** re-reads
   any year on demand.
 - **API:** `GET /api/wrapped` (the years you can open), `GET /api/wrapped/<year>` (`200` with `state: "ready"`, `202`
-  while it is still reading), `POST /api/wrapped/<year>/refresh`. The user name is the `listenbrainz_user` preference
+  while it is still reading), `GET /api/wrapped/<year>/media` (Deezer previews and covers for the top 5 tracks, photos for the top 5 artists,
+  kept six hours), `POST /api/wrapped/<year>/refresh`. The user name is the `listenbrainz_user` preference
   (`PATCH /api/me/prefs`).
 
 ## Library and the ledger

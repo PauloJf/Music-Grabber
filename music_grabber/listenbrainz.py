@@ -56,7 +56,9 @@ def flatten(listen: dict) -> dict:
     duration = info.get("duration_ms")
     if not isinstance(duration, (int, float)) and isinstance(info.get("duration"), (int, float)):
         duration = info["duration"] * 1000
-    credits = [a.get("artist_credit_name") for a in mapping.get("artists") or [] if a.get("artist_credit_name")]
+    mapped = [a for a in mapping.get("artists") or [] if a.get("artist_credit_name")]
+    credits = [a["artist_credit_name"] for a in mapped]
+    mbids = [str(a.get("artist_mbid") or "") for a in mapped]
     return {
         "listened_at": int(listen.get("listened_at") or 0),
         "msid": str(listen.get("recording_msid") or ""),
@@ -64,6 +66,7 @@ def flatten(listen: dict) -> dict:
         "title": str(tm.get("track_name") or "").strip(),
         "release": str(tm.get("release_name") or "").strip(),
         "credits": "\x1f".join(credits),
+        "artist_mbids": "\x1f".join(mbids),                # one per credit, '' when unmapped
         "duration_ms": int(duration) if isinstance(duration, (int, float)) and duration > 0 else None,
         "isrc": str(info.get("isrc") or "").strip().upper(),
         "recording_mbid": str(mapping.get("recording_mbid") or info.get("recording_mbid") or ""),
@@ -121,3 +124,16 @@ class ListenBrainz:
                 # from_ts is midnight UTC on 1 January; noon on that day lands in the right year in any zone.
                 years.add(datetime.fromtimestamp(int(row["from_ts"]) + 12 * 3600, tz).year)
         return sorted(years)
+
+    def similar_users(self, user: str) -> list[dict]:
+        """ListenBrainz's own taste neighbours: [{user_name, similarity 0..1}], most similar first."""
+        data = self._call(f"/1/user/{quote(user, safe='')}/similar-users") or {}
+        rows = data.get("payload") or []
+        return sorted(({"user_name": str(r.get("user_name") or ""), "similarity": float(r.get("similarity") or 0)}
+                       for r in rows if isinstance(r, dict) and r.get("user_name")), key=lambda r: -r["similarity"])
+
+    def artist_listeners(self, artist_mbid: str, range_: str) -> Optional[dict]:
+        """An artist's top listeners for a statistics range, or None while it is not calculated:
+        {listeners: [{user_name, listen_count}], total_listen_count, total_user_count}."""
+        data = self._call(f"/1/stats/artist/{quote(artist_mbid, safe='')}/listeners", {"range": range_})
+        return (data or {}).get("payload") if data else None

@@ -5,9 +5,10 @@
 a past year is read once and the current one is topped up instead of fetched again.
 """
 
+import json
 from typing import Optional
 
-LISTEN_COLS = ("listened_at", "msid", "artist", "title", "release", "credits", "duration_ms", "isrc",
+LISTEN_COLS = ("listened_at", "msid", "artist", "title", "release", "credits", "artist_mbids", "duration_ms", "isrc",
                "recording_mbid", "cover_url")
 
 
@@ -50,7 +51,7 @@ class WrappedMixin:
             return dict(r) if r else None
 
     def lb_set_year(self, user: str, year: int, **fields) -> None:
-        allowed = {"complete", "final", "full_at", "synced_at"}
+        allowed = {"complete", "final", "full_at", "synced_at", "version"}
         fields = {k: v for k, v in fields.items() if k in allowed}
         with self._connect() as conn:
             conn.execute("INSERT OR IGNORE INTO lb_years (lb_user, year) VALUES (?, ?)", (user, year))
@@ -77,3 +78,15 @@ class WrappedMixin:
                 "SELECT lt.norm_artist, lt.norm_title FROM grabbed_files gf JOIN library_tracks lt ON lt.path = gf.rel_path "
                 "WHERE lt.norm_artist<>'' AND lt.norm_title<>''")}
         return isrcs, pairs
+
+    def lb_extras(self, user: str, year: int) -> Optional[dict]:
+        """What a full pass fetched besides listens (fan ranks, similar users), or None."""
+        with self._connect() as conn:
+            r = conn.execute("SELECT data FROM lb_extras WHERE lb_user=? AND year=?", (user, year)).fetchone()
+        return json.loads(r[0]) if r and r[0] else None
+
+    def lb_set_extras(self, user: str, year: int, data: dict, at: str) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT INTO lb_extras (lb_user, year, data, fetched_at) VALUES (?,?,?,?) ON CONFLICT(lb_user, year) "
+                         "DO UPDATE SET data=excluded.data, fetched_at=excluded.fetched_at", (user, year, json.dumps(data), at))
+            conn.commit()

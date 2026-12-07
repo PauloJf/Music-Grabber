@@ -18,7 +18,10 @@ const wrapped = {
   streak: { days: 12, start: "2026-09-01", end: "2026-09-12" }, on_repeat: { title: "Houdini", artist: "Dua Lipa", plays: 9, date: "2026-09-05" },
   first_listen: { title: "Levitating", artist: "Dua Lipa", at: "2026-08-15T09:00:00+01:00" },
   grabber: { filed: 140, plays: 210, tracks: 60, top_tracks: 1 },
+  social: { fan: { name: "Dua Lipa", mbid: "m1", rank: 3, listeners: 5000, plays: 80, share: 0.01, range: "this_year" }, fans: [], range: "this_year",
+    similar_users: [{ user_name: "twin_lb", similarity: 0.82 }], household: [{ account: "ana", similarity: 0.64, shared: ["Prince"], shared_count: 4 }] },
 };
+const media = { state: "ready", tracks: [{ title: "Houdini", artist: "Dua Lipa", preview_url: "https://cdnt-preview.dzcdn.net/x.mp3", cover_url: "", dz_id: "1" }], artists: [] };
 
 describe("Wrapped", () => {
   it("asks for the ListenBrainz name and saves it on the account", async () => {
@@ -51,6 +54,29 @@ describe("Wrapped", () => {
     expect(screen.getByText(/3,000 plays so far/)).toBeTruthy();
     expect(screen.getByText("Your 2026 Wrapped opens on 1 December.")).toBeTruthy();
     expect(screen.queryAllByRole("link", { name: "Wrapped" })).toHaveLength(0);        // no tab before December
+  });
+
+  it("plays the story: intro, cards that advance on a tap, the fan and taste twin cards, and closes", async () => {
+    const play = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(play);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+    mockApi({ ...base, "GET /api/me": me("paulo_lb"), "GET /api/wrapped": years(), "GET /api/wrapped/2026/media": media,
+      "GET /api/wrapped/2026": { status: 200, body: { year: 2026, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: "", final: false, wrapped } } });
+    renderApp(<App />, { route: "/wrapped/2026" });
+    expect(await screen.findByText(/You were/)).toBeTruthy();                         // the fan card on the page too
+    fireEvent.click(screen.getByRole("button", { name: /Play your 2026/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Your 2026 Wrapped" });
+    fireEvent.click(await screen.findByRole("button", { name: "Play my 2026" }));
+    expect(play).toHaveBeenCalled();                                                   // sound starts inside the tap
+    await screen.findByText("You listened for");
+    const tap = () => { fireEvent.pointerDown(dialog, { clientX: 300, clientY: 300 }); fireEvent.pointerUp(dialog, { clientX: 300, clientY: 300 }); };
+    const seen: string[] = [];
+    for (let k = 0; k < 14; k++) { seen.push(dialog.querySelector(".st-kicker")?.textContent ?? ""); tap(); }
+    expect(seen).toContain("Biggest fan");
+    expect(seen).toContain("Your taste twin");
+    expect(seen).toContain("My 2026 in music");
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("refresh reads the year again", async () => {

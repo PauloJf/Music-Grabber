@@ -146,6 +146,7 @@ class Ops:
         self.covers = CoverCache(config.get("library_dir") or config.get("music_dir") or "",
                                  os.path.join(os.path.dirname(os.path.abspath(config["db_path"])), "covers"))
         self._wrapped = None                             # WrappedService, made on first use
+        self._media: dict = {}                           # (ListenBrainz user, year) -> (when, Deezer previews/photos)
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._lock = threading.Lock()
 
@@ -1228,7 +1229,48 @@ class Ops:
         if not is_open(year, now, tz):
             opens = opens_on(year, tz).date().isoformat()
             raise OpsError("not_yet", f"the {year} Wrapped opens on {opens}", 409, opens=opens)
-        return {"year": year, "listenbrainz_user": lb_user, **self.wrapped.year(lb_user, year, force=refresh)}
+        others = [(u["username"], clean_user(u.get("prefs", {}).get("listenbrainz_user"))) for u in self.db.list_users()
+                  if u["id"] != user_id]
+        return {"year": year, "listenbrainz_user": lb_user, **self.wrapped.year(lb_user, year, force=refresh, others=others)}
+
+    def wrapped_media(self, user_id: int, year) -> dict:
+        """Sound and pictures for the story: a Deezer preview and cover for the top tracks, a photo for the top
+        artists the library match has none for. Looked up on Deezer once and kept for six hours."""
+        out = self.wrapped_year(user_id, year)
+        if out["state"] != "ready":
+            return {"state": out["state"], "tracks": [], "artists": []}
+        key, now = (out["listenbrainz_user"].casefold(), out["year"]), time.time()
+        hit = self._media.get(key)
+        if hit and now - hit[0] < 6 * 3600:
+            return hit[1]
+        w = out["wrapped"]
+        tracks, artists = [], []
+        for t in (w.get("top_tracks") or [])[:5]:
+            # Deezer's advanced search often finds nothing; the plain one then needs the artist and title to match.
+            found = (self._dz_first("track", 'artist:"%s" track:"%s"' % (t["artist"], t["title"]), t["artist"], t["title"])
+                     or self._dz_first("track", "%s %s" % (t["artist"], t["title"]), t["artist"], t["title"], strict=True) or {})
+            tracks.append({"title": t["title"], "artist": t["artist"], "preview_url": found.get("preview_url", ""),
+                           "cover_url": found.get("cover_url", ""), "dz_id": found.get("dz_id", "")})
+        for a in (w.get("top_artists") or [])[:5]:
+            found = {} if a.get("image_url") else (self._dz_first("artist", a["name"], a["name"]) or {})
+            artists.append({"name": a["name"], "image_url": a.get("image_url") or found.get("image_url", ""),
+                            "dz_id": a.get("dz_id") or found.get("dz_id", "")})
+        res = {"state": "ready", "tracks": tracks, "artists": artists}
+        self._media[key] = (now, res)
+        return res
+
+    def _dz_first(self, kind: str, query: str, artist: str, title: str = "", strict: bool = False) -> Optional[dict]:
+        """The first Deezer hit whose artist (and title) match, else (unless ``strict``) for a track the first hit."""
+        try:
+            hits = deezer_catalog.search(kind, query, 5)
+        except deezer_catalog.CatalogError:
+            return None
+        want_a, want_t = normalize_artist(artist), normalize_title(title)
+        for h in hits:
+            got_a = normalize_artist(h.get("artist") or h.get("name") or "")
+            if (got_a == want_a or (want_a and want_a in got_a)) and (not title or normalize_title(h.get("title")) == want_t):
+                return h
+        return hits[0] if hits and kind == "track" and not strict else None
 
     # ── activity (the always-visible tray) ────────────────────────────────────
     def activity(self) -> dict:

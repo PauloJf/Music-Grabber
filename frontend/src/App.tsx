@@ -49,6 +49,7 @@ function Authed() {
         <Route path="/playlists/:id" element={<PlaylistDetail />} />
         <Route path="/wrapped" element={<Wrapped />} />
         <Route path="/wrapped/:year" element={<Wrapped />} />
+        <Route path="/wrapped/:year/story" element={<Wrapped />} />
         <Route path="/help" element={<Help />} />
         <Route path="/account" element={<Account />} />
         <Route path="/settings" element={isAdmin ? <Settings /> : <Navigate to="/" replace />} />

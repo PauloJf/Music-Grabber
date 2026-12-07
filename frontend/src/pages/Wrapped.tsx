@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate, useParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Banner, Cover, Empty, ErrorState, Pill, Skeleton } from "../components/ui";
 import { ApiError, errorText, get, patch, post } from "../lib/api";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { Wrapped as W, WrappedTrack, WrappedYear, WrappedYears } from "../lib/types";
+import WrappedStory from "./WrappedStory";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYPART: Record<string, string> = { morning: "a morning listener", afternoon: "an afternoon listener", evening: "an evening listener", night: "a night owl" };
@@ -63,6 +64,33 @@ function Bars({ values, labels, mark }: { values: number[]; labels: string[]; ma
   );
 }
 
+const when = (range: string, year: number) => (range === "this_year" ? "this year" : range === "year" ? `in ${year}` : "of all time");
+
+function Social({ w }: { w: W }) {
+  const s = w.social;
+  if (!s || (!s.fan && !s.similar_users.length && !s.household.length)) return null;
+  return (
+    <>
+      {s.fan && (
+        <Card eyebrow="Biggest fan" tone="signal">
+          <div className="wr-big sm">{s.fan.rank ? `#${s.fan.rank}` : `${Math.round((s.fan.share ?? 0) * 100)}%`}</div>
+          <p>{s.fan.rank
+            ? <>You were <b>{s.fan.name}</b>'s number {s.fan.rank} listener on ListenBrainz {when(s.fan.range, w.year)}, out of {n(s.fan.listeners)}.</>
+            : <>of every <b>{s.fan.name}</b> play on ListenBrainz {when(s.fan.range, w.year)} was yours, among {n(s.fan.listeners)} listeners.</>}</p>
+        </Card>
+      )}
+      {(s.household.length > 0 || s.similar_users.length > 0) && (
+        <Card eyebrow="Taste twins">
+          {s.household.map((m) => (
+            <p key={m.account}><b>{m.account}</b>: {Math.round(m.similarity * 100)}% alike{m.shared.length ? `, you both played ${m.shared.join(", ")}` : ""}.</p>))}
+          {s.similar_users.length > 0 && <p className="muted">On ListenBrainz: {s.similar_users.map((u, i) => (
+            <span key={u.user_name}>{i ? ", " : ""}<a href={`https://listenbrainz.org/user/${encodeURIComponent(u.user_name)}/`} target="_blank" rel="noreferrer">{u.user_name}</a> ({Math.round(u.similarity * 100)}%)</span>))}.</p>}
+        </Card>
+      )}
+    </>
+  );
+}
+
 function Story({ w }: { w: W }) {
   const lead = w.top_artists?.[0];
   const peakMonth = w.months ? w.months.indexOf(Math.max(...w.months)) : -1;
@@ -86,6 +114,8 @@ function Story({ w }: { w: W }) {
           </div>
         </Card>
       )}
+
+      <Social w={w} />
 
       {w.on_repeat && (
         <Card eyebrow="On repeat">
@@ -150,6 +180,8 @@ function Story({ w }: { w: W }) {
 }
 
 function YearView({ year }: { year: number }) {
+  const nav = useNavigate();
+  const story = useLocation().pathname.endsWith("/story");
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({
@@ -180,7 +212,11 @@ function YearView({ year }: { year: number }) {
       </div>
       {w.total_listens === 0
         ? <Empty title={`No plays in ${year}`}>ListenBrainz has nothing for <b>{d.listenbrainz_user}</b> that year. Plays from BPM Tagger or Navidrome show up once they are sent to ListenBrainz.</Empty>
-        : <Story w={w} />}
+        : <>
+          <button className="btn primary wr-play" onClick={() => nav(`/wrapped/${year}/story`)}>▶ Play your {year}</button>
+          <Story w={w} />
+          {story && <WrappedStory w={w} onClose={() => nav(`/wrapped/${year}`, { replace: true })} />}
+        </>}
     </>
   );
 }

@@ -386,6 +386,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         out = ops.wrapped_year(uid(), year)
         return jsonify(out), 200 if out["state"] == "ready" else 202
 
+    @app.get("/api/wrapped/<year>/media")
+    def wrapped_media(year):
+        return jsonify(ops.wrapped_media(uid(), year))
+
     @app.post("/api/wrapped/<year>/refresh")
     def wrapped_refresh(year):
         out = ops.wrapped_year(uid(), year, refresh=True)

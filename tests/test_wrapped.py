@@ -18,10 +18,10 @@ def ts(*a) -> int:
     return int(datetime(*a, tzinfo=STATS_TZ).timestamp())
 
 
-def lst(at, title="Song", artist="Artist", release="Album", msid=None, ms=200_000, isrc="", credits=None, caa=None):
+def lst(at, title="Song", artist="Artist", release="Album", msid=None, ms=200_000, isrc="", credits=None, caa=None, mbid=None):
     mapping = {}
-    if credits:
-        mapping["artists"] = [{"artist_credit_name": c} for c in credits]
+    if credits or mbid:
+        mapping["artists"] = [{"artist_credit_name": c, "artist_mbid": mbid or ""} for c in credits or [artist]]
     if caa:
         mapping.update(caa_id=caa, caa_release_mbid="rel-" + str(caa), recording_mbid="rec-1")
     return {"listened_at": at, "recording_msid": msid or f"m{at}-{title}",
@@ -42,6 +42,16 @@ class FakeLB:
             raise ListenBrainzError("no such user", not_found=True)
         hits = sorted((x for x in self.data if x["listened_at"] < max_ts), key=lambda x: -x["listened_at"])
         return [flatten(x) for x in hits[:self.page]]
+
+    listeners: dict = {}
+    similar: list = []
+
+    def artist_listeners(self, mbid, range_):
+        self.calls.append(("listeners", mbid, range_))
+        return self.listeners.get(mbid)
+
+    def similar_users(self, user):
+        return self.similar
 
     def listen_years(self, user, tz):
         if user == "ghost":
@@ -114,7 +124,7 @@ def test_compute_tops_streak_repeat_and_grabber():
     out = compute(rows, 2026, STATS_TZ, art, ({"GB1"}, set()), filed=4)
     assert out["total_listens"] == 5 and out["tracks"] == 3 and out["artists"] == 3 and out["albums"] == 1
     assert out["top_artists"][0] == {"name": "Dua Lipa", "plays": 4, "minutes": 13,
-                                     "image_url": "https://e-cdns-images.dzcdn.net/dua.jpg", "dz_id": "9"}
+                                     "image_url": "https://e-cdns-images.dzcdn.net/dua.jpg", "dz_id": "9", "mbid": ""}
     assert out["top_tracks"][0]["title"] == "One" and out["top_tracks"][0]["grabbed"] is True
     assert out["top_tracks"][1]["cover_url"].endswith("/rel-5/5-250.jpg")
     assert out["minutes"] == round((4 * 200_000 + 210_000) / 60000) and out["minutes_estimated"] is True   # 1 in 5 had no length
@@ -223,3 +233,86 @@ def test_an_unknown_listenbrainz_user_is_a_404(signed_in):
     client, h, ops, _ = signed_in
     client.patch("/api/me/prefs", json={"listenbrainz_user": "ghost"}, headers=h)
     assert client.get("/api/wrapped", headers=h).json["error"] == "listenbrainz_user_unknown"
+
+
+# ── the social part: fan ranks, similar users, people here ───────────────────
+def test_fan_rank_similar_users_and_an_old_cache_is_read_again(db):
+    raw = [lst(ts(2026, 3, d, 9), f"T{d}", "Argy", mbid="argy-mbid") for d in range(1, 6)]
+    raw += [lst(ts(2026, 4, 1, 9), "X", "Anyma", mbid="anyma-mbid")]
+    lb = FakeLB(raw)
+    lb.listeners = {"argy-mbid": {"listeners": [{"user_name": "a", "listen_count": 99}, {"user_name": "b", "listen_count": 50},
+                                                 {"user_name": "Paulo", "listen_count": 5}], "total_listen_count": 100, "total_user_count": 871},
+                    "anyma-mbid": {"listeners": [{"user_name": "z", "listen_count": 9}], "total_listen_count": 50, "total_user_count": 40}}
+    lb.similar = [{"user_name": "twin", "similarity": 0.24}]
+    svc, _ = service(db, lb, datetime(2026, 12, 7, tzinfo=timezone.utc))
+    social = svc.year("paulo", 2026)["wrapped"]["social"]
+    assert social["fan"] == {"name": "Argy", "mbid": "argy-mbid", "rank": 3, "listeners": 871, "plays": 5, "share": 0.05,
+                             "range": "this_year"}
+    assert social["similar_users"] == [{"user_name": "twin", "similarity": 0.24}] and social["range"] == "this_year"
+    assert ("listeners", "anyma-mbid", "this_year") in lb.calls
+    db.lb_set_year("paulo", 2026, version=1)                    # a cache from before MBIDs were kept
+    calls = len(lb.calls)
+    svc.year("paulo", 2026)
+    assert len(lb.calls) > calls and db.lb_year("paulo", 2026)["version"] == 2
+    assert svc.stats_range(2025) == "year" and svc.stats_range(2019) == "all_time"
+
+
+def test_pick_fan_falls_back_to_the_biggest_share():
+    from music_grabber.wrapped import pick_fan
+    assert pick_fan([{"name": "A", "rank": None, "share": 0.01}, {"name": "B", "rank": None, "share": 0.2}])["name"] == "B"
+    assert pick_fan([{"name": "A", "rank": None, "share": None}]) is None
+
+
+def test_household_taste_match(db):
+    mine = [lst(ts(2026, 5, 1, h), f"S{h}", "Argy") for h in range(6)] + [lst(ts(2026, 5, 2, 9), "Z", "Prince")]
+    theirs = [lst(ts(2026, 6, 1, h), f"S{h}", "Argy", msid=f"x{h}") for h in range(3)] + [lst(ts(2026, 6, 2, 9), "Q", "Bach")]
+    lb = FakeLB([])
+    svc, _ = service(db, lb, datetime(2026, 12, 7, tzinfo=timezone.utc))
+    db.lb_save_listens("ana_lb", [flatten(x) for x in theirs])
+    db.lb_set_year("ana_lb", 2026, complete=1, version=2, full_at="2026-12-07T00:00:00+00:00", synced_at="2026-12-07T00:00:00+00:00")
+    lb.data = mine
+    out = svc.year("paulo", 2026, others=[("ana", "ana_lb"), ("bob", "bob_lb"), ("me-again", "PAULO")])
+    match = out["wrapped"]["social"]["household"]
+    assert [m["account"] for m in match] == ["ana"] and match[0]["shared"] == ["Argy"] and 0.8 < match[0]["similarity"] < 1
+    assert db.lb_year("bob_lb", 2026) is not None               # bob's year started reading for a later visit
+
+
+def test_media_finds_previews_and_photos(signed_in, monkeypatch):
+    from music_grabber import deezer_catalog
+    client, h, ops, _ = signed_in
+    client.patch("/api/me/prefs", json={"listenbrainz_user": "paulo"}, headers=h)
+    asked = []
+
+    def search(kind, query, limit=25):
+        asked.append((kind, query))
+        if kind == "track":
+            return [{"dz_id": "5", "title": "Song", "artist": "Artist", "preview_url": "https://cdns-preview-1.dzcdn.net/x.mp3",
+                     "cover_url": "https://e-cdns-images.dzcdn.net/c.jpg"}]
+        return [{"dz_id": "7", "name": "Artist", "image_url": "https://e-cdns-images.dzcdn.net/a.jpg"}]
+    monkeypatch.setattr(deezer_catalog, "search", search)
+    r = client.get("/api/wrapped/2026/media", headers=h).json
+    assert r["tracks"][0]["preview_url"].endswith("x.mp3") and r["artists"][0] == {"name": "Artist", "dz_id": "7",
+                                                                                    "image_url": "https://e-cdns-images.dzcdn.net/a.jpg"}
+    assert asked[0] == ("track", 'artist:"Artist" track:"Song"')
+    client.get("/api/wrapped/2026/media", headers=h)
+    assert len(asked) == 2                                      # kept, not asked again
+
+
+def test_media_falls_back_to_a_plain_search_that_must_match(signed_in, monkeypatch):
+    from music_grabber import deezer_catalog
+    client, h, ops, _ = signed_in
+    client.patch("/api/me/prefs", json={"listenbrainz_user": "paulo"}, headers=h)
+    hit = lambda title, artist: {"dz_id": "5", "title": title, "artist": artist, "preview_url": f"https://cdns-preview-1.dzcdn.net/{title}.mp3"}
+    plain = {"Artist Song": [hit("Songbird", "Artist"), hit("Song", "Artist")]}
+    asked = []
+
+    def search(kind, query, limit=25):
+        asked.append(query)
+        return [] if query.startswith("artist:") else plain.get(query, [hit("Other", "Someone")])
+    monkeypatch.setattr(deezer_catalog, "search", search)
+    r = client.get("/api/wrapped/2026/media", headers=h).json
+    assert asked[:2] == ['artist:"Artist" track:"Song"', "Artist Song"]
+    assert r["tracks"][0]["preview_url"].endswith("/Song.mp3")
+    ops._media.clear(); plain.clear()
+    r = client.get("/api/wrapped/2026/media", headers=h).json
+    assert r["tracks"][0]["preview_url"] == ""                 # a wrong song is worse than silence

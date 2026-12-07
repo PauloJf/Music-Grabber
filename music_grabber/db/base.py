@@ -422,6 +422,19 @@ class _DBBase:
             )
         """)
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS lb_extras (
+                lb_user    TEXT NOT NULL COLLATE NOCASE,
+                year       INTEGER NOT NULL,
+                data       TEXT,
+                fetched_at TEXT,
+                PRIMARY KEY (lb_user, year)
+            )
+        """)
+        if "artist_mbids" not in {r[1] for r in conn.execute("PRAGMA table_info(lb_listens)")}:
+            conn.execute("ALTER TABLE lb_listens ADD COLUMN artist_mbids TEXT")
+        if "version" not in {r[1] for r in conn.execute("PRAGMA table_info(lb_years)")}:
+            conn.execute("ALTER TABLE lb_years ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS item_dismissals (
                 user_id INTEGER NOT NULL,
                 kind    TEXT NOT NULL,

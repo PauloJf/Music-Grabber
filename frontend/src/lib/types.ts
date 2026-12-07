@@ -158,7 +158,13 @@ export interface LibAlbumPage extends LibAlbum {
 export interface OwnedPage { tracks: OwnedTrack[]; total: number; limit: number; offset: number; q: string; index: string | null }
 
 export interface WrappedYears { listenbrainz_user: string; years: number[]; current_year: number; current_open: boolean; current_opens: string }
-export interface WrappedArtist { name: string; plays: number; minutes: number; image_url: string; dz_id: string }
+export interface WrappedArtist { name: string; plays: number; minutes: number; image_url: string; dz_id: string; mbid?: string }
+export interface WrappedFan { name: string; mbid: string; rank: number | null; listeners: number; plays: number | null; share: number | null; range: string }
+export interface WrappedSocial {
+  fan: WrappedFan | null; fans: WrappedFan[]; range: string; similar_users: { user_name: string; similarity: number }[];
+  household: { account: string; similarity: number; shared: string[]; shared_count: number }[];
+}
+export interface WrappedMedia { state: string; tracks: { title: string; artist: string; preview_url: string; cover_url: string; dz_id: string }[]; artists: { name: string; image_url: string; dz_id: string }[] }
 export interface WrappedTrack { title: string; artist: string; plays: number; cover_url: string; grabbed?: boolean }
 export interface Wrapped {
   year: number; total_listens: number; grabber: { filed: number; plays: number; tracks: number; top_tracks?: number };
@@ -167,6 +173,7 @@ export interface Wrapped {
   months?: number[]; weekdays?: number[]; hours?: number[]; peak_weekday?: string; peak_hour?: number; daypart?: string;
   busiest_day?: { date: string; plays: number }; streak?: { days: number; start: string; end: string };
   on_repeat?: { title: string; artist: string; plays: number; date: string }; first_listen?: { title: string; artist: string; at: string };
+  social?: WrappedSocial;
 }
 export interface WrappedYear {
   year: number; listenbrainz_user: string; state: "ready" | "fetching" | "error"; fetched?: number; error: string;
