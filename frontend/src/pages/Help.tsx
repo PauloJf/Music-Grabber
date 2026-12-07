@@ -7,6 +7,7 @@ const SECTIONS = [
   ["states", "What the badges mean"],
   ["inbox", "Queue and Inbox"],
   ["playlists", "Watching Spotify playlists"],
+  ["listen", "Listening to your library"],
   ["wrapped", "Wrapped"],
   ["account", "Accounts and people"],
   ["settings", "Settings"],
@@ -78,6 +79,11 @@ export default function Help() {
 
         <Section id="playlists" title="Watching Spotify playlists">
           <p>In <Link to="/playlists">Library</Link>, paste a Spotify playlist link and press <i>Watch playlist</i>. Music Grabber checks the playlist regularly, compares it with your library and queues what's missing. Use <i>Sync</i> to check now, or <i>Queue missing</i> to queue the gaps by hand. Connecting Spotify (Settings) is only needed for private playlists and automatic syncing.</p>
+        </Section>
+
+        <Section id="listen" title="Listening to your library">
+          <p>When Music Grabber is connected to Navidrome, your own tracks play right here. Albums and artists in <Link to="/library/artists">Library</Link> get <i>Play</i>, <i>Shuffle</i> and <i>Add to queue</i>; tap a track to play from there, or <i>+</i> to queue just that one. <i>Shuffle all</i> (next to the Library tabs) plays the whole library in random order and keeps going.</p>
+          <p>The player sits above the tabs: tap the list icon to see the queue, jump to a track or remove one. It plays through Navidrome, so plays count there (and on to ListenBrainz or Last.fm if Navidrome sends them), and the lock screen and headphone buttons work on a phone. A track Navidrome hasn't picked up yet is skipped with a note; it plays once Navidrome has scanned it. The buttons only appear when an administrator has set up Navidrome (<code>NAVIDROME_URL</code>, <code>NAVIDROME_USER</code>, <code>NAVIDROME_PASS</code>).</p>
         </Section>
 
         <Section id="wrapped" title="Wrapped">

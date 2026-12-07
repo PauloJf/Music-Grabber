@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Listen to your library in the web UI**, through Navidrome: Play, Shuffle and Add to queue on albums and artists,
+  play or queue single tracks, and Shuffle all. A player bar with the queue, lock-screen controls, and scrobbles to
+  Navidrome. It uses the existing `NAVIDROME_*` settings (else the `LIBRARY_INDEX=opensubsonic` server); nothing new to
+  configure. See "Listening to your library" in the README.
+
 ## 1.7.1 (2026-12-07)
 
 No app changes; this republishes 1.7.0, whose Docker image was never published.

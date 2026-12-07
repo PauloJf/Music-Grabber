@@ -5,6 +5,7 @@ import { get } from "../lib/api";
 import { useActivity, useMe, useStatus } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import ActivityTray from "./ActivityTray";
+import PlayerBar from "./PlayerBar";
 import type { WrappedYears } from "../lib/types";
 import { Gear, Gift, Inbox, Library, Queue, Search, Spark } from "./icons";
 
@@ -74,6 +75,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         {children}
       </main>
       <ActivityTray />
+      <PlayerBar />
       <nav className="tabbar" aria-label="Main" style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
         {tabs.map((t) => (
           <NavLink key={t.to} to={t.to} end={t.end} className={tabClass(t.also, loc.pathname)}>

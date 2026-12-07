@@ -3,6 +3,7 @@ export interface Status {
   uptime_seconds: number;
   spotify: { configured: boolean; connected: boolean; last_error: string; redirect_uri: string };
   library: { index: string | null; tracks: number };
+  player?: { enabled: boolean; server: string | null };
   analysis: string;
   hooks: string[];
   providers: string[];

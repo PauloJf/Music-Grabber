@@ -19,3 +19,7 @@ export const Back = I("M15 5l-7 7 7 7");
 export const Retry = I("M4 12a8 8 0 1 1 2.5 5.8M4 19v-5h5");
 export const Down = I("M12 4v12m0 0l-5-5m5 5l5-5M5 20h14");
 export const Explicit = (p: SVGProps<SVGSVGElement>) => <svg viewBox="0 0 16 16" aria-label="Explicit" {...p}><rect x="1" y="1" width="14" height="14" rx="2" fill="currentColor" /><text x="8" y="12" textAnchor="middle" fontSize="10" fontWeight="700" fill="var(--paper)">E</text></svg>;
+export const Next = (p: SVGProps<SVGSVGElement>) => <svg {...base} fill="currentColor" stroke="none" {...p}><path d="M6 5v14l9-7zM16 5h3v14h-3z" /></svg>;
+export const Prev = (p: SVGProps<SVGSVGElement>) => <svg {...base} fill="currentColor" stroke="none" {...p}><path d="M18 5v14l-9-7zM5 5h3v14H5z" /></svg>;
+export const Shuffle = I("M3 7h4l10 10h4M3 17h4l3-3m4-4l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3");
+export const ListIcon = I("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01");

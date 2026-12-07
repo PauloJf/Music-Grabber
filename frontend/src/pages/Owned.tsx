@@ -1,9 +1,12 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
+import { Play, Plus, Shuffle } from "../components/icons";
 import { Cover, Empty, ErrorState, Skeleton } from "../components/ui";
-import { get } from "../lib/api";
-import { fmtDuration } from "../lib/hooks";
+import { errorText, get } from "../lib/api";
+import { fmtDuration, usePlayerOn } from "../lib/hooks";
+import { useMusic, type PlayTrack } from "../lib/music";
+import { useToast } from "../lib/toast";
 import type { OwnedPage, OwnedRelated, OwnedTrack } from "../lib/types";
 import { albumPath, artistPath } from "./LibraryBrowse";
 
@@ -11,7 +14,30 @@ const PAGE = 100;
 
 export function LibraryTabs() {
   return (
-    <nav className="seg" aria-label="Library" style={{ marginTop: 14 }}>
+    <div className="row" style={{ marginTop: 14, justifyContent: "space-between" }}>
+      <LibraryNav />
+      <ShuffleAll />
+    </div>
+  );
+}
+
+/** Shuffle the whole library (it keeps fetching more as it plays). Hidden while the player is off. */
+function ShuffleAll() {
+  const on = usePlayerOn();
+  const m = useMusic();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  if (!on) return null;
+  return (
+    <button className="btn sm" disabled={busy} onClick={() => { setBusy(true); m.shuffleAll().catch((e) => toast.push({ kind: "err", text: errorText(e) })).finally(() => setBusy(false)); }}>
+      <Shuffle width={16} height={16} />Shuffle all
+    </button>
+  );
+}
+
+function LibraryNav() {
+  return (
+    <nav className="seg" aria-label="Library">
       <NavLink to="/playlists" end className={({ isActive }) => (isActive ? "on" : "")}>Playlists</NavLink>
       <NavLink to="/library/artists" className={({ isActive }) => (isActive ? "on" : "")}>Artists</NavLink>
       <NavLink to="/library/albums" className={({ isActive }) => (isActive ? "on" : "")}>Albums</NavLink>
@@ -55,8 +81,12 @@ function Related({ track }: { track: OwnedTrack }) {
   );
 }
 
-function Row({ t }: { t: OwnedTrack }) {
+export const playable = (t: OwnedTrack): PlayTrack => ({ path: t.path, title: t.title || t.path.split("/").pop() || t.path,
+  artist: t.artist || t.album_artist || "", album: t.album || "", duration_ms: t.duration_ms });
+
+function Row({ t, onPlay }: { t: OwnedTrack; onPlay?: () => void }) {
   const [open, setOpen] = useState(false);
+  const m = useMusic();
   return (
     <li className="item" style={{ gridTemplateColumns: "minmax(0, 1fr) auto" }}>
       <div style={{ minWidth: 0 }}>
@@ -65,6 +95,8 @@ function Row({ t }: { t: OwnedTrack }) {
       </div>
       <div className="row tight">
         <span className="muted mono">{fmtDuration(t.duration_ms)}</span>
+        {onPlay && <button className="btn quiet icon sm" aria-label={`Play ${t.title || t.path}`} onClick={onPlay}><Play width={16} height={16} /></button>}
+        {onPlay && <button className="btn quiet icon sm" aria-label={`Add ${t.title || t.path} to the queue`} onClick={() => m.add([playable(t)])}><Plus width={16} height={16} /></button>}
         <button className="btn quiet sm" aria-expanded={open} aria-label={`Related to ${t.title || t.path}`} onClick={() => setOpen(!open)}>Related</button>
       </div>
       {open && <div style={{ gridColumn: "1 / -1", paddingTop: 6, minWidth: 0 }}><Related track={t} /></div>}
@@ -73,6 +105,8 @@ function Row({ t }: { t: OwnedTrack }) {
 }
 
 export default function Owned() {
+  const on = usePlayerOn();
+  const m = useMusic();
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   useEffect(() => { const id = window.setTimeout(() => setQ(text.trim()), 300); return () => window.clearTimeout(id); }, [text]);
@@ -107,7 +141,7 @@ export default function Owned() {
         <>
           <p className="muted mono" style={{ margin: "8px 0" }}>{tracks.length} of {total}{q ? ` matching “${q}”` : ""}</p>
           <ul className="list">
-            {tracks.map((t) => <Row key={t.path} t={t} />)}
+            {tracks.map((t, i) => <Row key={t.path} t={t} onPlay={on ? () => m.play(tracks.map(playable), i) : undefined} />)}
           </ul>
           {res.hasNextPage && (
             <div className="row" style={{ justifyContent: "center", margin: "14px 0" }}>

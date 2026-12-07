@@ -53,27 +53,65 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const state = useRef({ queue, index, refill });
   state.current = { queue, index, refill };
 
+  const hasSrc = useRef(false);
+  const advance = useRef<() => void>(() => undefined);
+
+  /** The <audio>, made on the first play (pages that never play make none). */
   const el = useCallback(() => {
-    if (!audio.current) audio.current = new Audio();
-    return audio.current;
+    if (audio.current) return audio.current;
+    const a = new Audio();
+    audio.current = a;
+    const on = (ev: string, fn: () => void) => a.addEventListener(ev, fn);
+    on("playing", () => {
+      setPlaying(true); setLoading(false); skips.current = 0;
+      const t = state.current.queue[state.current.index];
+      if (t && a.currentTime < 1) post("/api/player/scrobble", { path: t.path, submission: false }).catch(() => undefined);
+    });
+    on("pause", () => setPlaying(false));
+    on("waiting", () => setLoading(true));
+    on("durationchange", () => setDuration(Number.isFinite(a.duration) ? a.duration : 0));
+    on("timeupdate", () => {
+      setTime(a.currentTime);
+      const t = state.current.queue[state.current.index];
+      const need = scrobbleAt(a.duration || (t?.duration_ms ?? 0) / 1000);
+      if (t && !scrobbled.current && need > 0 && a.currentTime >= need) {
+        scrobbled.current = true;
+        post("/api/player/scrobble", { path: t.path, submission: true }).catch(() => undefined);
+      }
+    });
+    on("ended", () => advance.current());
+    on("error", () => { if (hasSrc.current) { setLoading(false); if (++skips.current < MAX_SKIPS) advance.current(); } });
+    return a;
+  }, []);
+
+  // A track starts only when asked to (play, next, previous, jump, or the one after a removed current track); editing
+  // the queue around it never restarts it.
+  const [playId, setPlayId] = useState(0);
+  const go = useCallback((i: number) => { setIndex(i); setPlayId((n) => n + 1); }, []);
+  const stop = useCallback(() => {
+    token.current++;
+    audio.current?.pause(); hasSrc.current = false;
+    setPlaying(false); setLoading(false); setTime(0); setDuration(0);
   }, []);
 
   const next = useCallback(() => {
     const { queue: q, index: i } = state.current;
-    if (i + 1 < q.length) setIndex(i + 1);
-    else { el().pause(); setPlaying(false); }
-  }, [el]);
+    if (i + 1 < q.length) go(i + 1);
+    else { audio.current?.pause(); setPlaying(false); }
+  }, [go]);
+  advance.current = next;
   const prev = useCallback(() => {
-    const a = el();
-    if (a.currentTime > 3 || state.current.index <= 0) a.currentTime = 0;
-    else setIndex(state.current.index - 1);
-  }, [el]);
+    const a = audio.current;
+    if (a && (a.currentTime > 3 || state.current.index <= 0)) a.currentTime = 0;
+    else if (state.current.index > 0) go(state.current.index - 1);
+  }, [go]);
 
-  // A new current track: get its signed stream link and play it.
-  const path = current?.path;
+  // Get the current track's signed stream link and play it.
   useEffect(() => {
+    if (!playId) return;
+    const path = state.current.queue[state.current.index]?.path;
+    if (!path) { stop(); return; }
     const a = el();
-    if (!path) { a.pause(); a.removeAttribute("src"); setPlaying(false); setTime(0); setDuration(0); return; }
     const mine = ++token.current;
     scrobbled.current = false;
     setLoading(true); setTime(0); setDuration(0);
@@ -82,6 +120,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         if (mine !== token.current) return;
         claimAudio("music");
         a.src = url;
+        hasSrc.current = true;
         return a.play();
       })
       .catch((e) => {
@@ -92,7 +131,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         toast.push({ kind: "err", text: `“${state.current.queue[state.current.index]?.title ?? "This track"}” ${why}` });
         if (++skips.current < MAX_SKIPS) next();
       });
-  }, [path, index, el, next, toast]);
+  }, [playId, el, next, stop, toast]);
 
   // Shuffle all: fetch more before the queue runs out.
   useEffect(() => {
@@ -105,61 +144,37 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     return () => { gone = true; };
   }, [refill, index, queue.length]);
 
-  // Audio element events, once.
+  // Another player (a preview) took the speakers; and stop when the app goes away.
   useEffect(() => {
-    const a = el();
-    const on = (ev: string, fn: () => void) => { a.addEventListener(ev, fn); return () => a.removeEventListener(ev, fn); };
-    const offs = [
-      on("playing", () => {
-        setPlaying(true); setLoading(false); skips.current = 0;
-        const t = state.current.queue[state.current.index];
-        if (t && a.currentTime < 1) post("/api/player/scrobble", { path: t.path, submission: false }).catch(() => undefined);
-      }),
-      on("pause", () => setPlaying(false)),
-      on("waiting", () => setLoading(true)),
-      on("durationchange", () => setDuration(Number.isFinite(a.duration) ? a.duration : 0)),
-      on("timeupdate", () => {
-        setTime(a.currentTime);
-        const t = state.current.queue[state.current.index];
-        const need = scrobbleAt(a.duration || (t?.duration_ms ?? 0) / 1000);
-        if (t && !scrobbled.current && need > 0 && a.currentTime >= need) {
-          scrobbled.current = true;
-          post("/api/player/scrobble", { path: t.path, submission: true }).catch(() => undefined);
-        }
-      }),
-      on("ended", () => next()),
-      on("error", () => { if (a.getAttribute("src")) { setLoading(false); if (++skips.current < MAX_SKIPS) next(); } }),
-    ];
-    const other = (e: Event) => { if ((e as CustomEvent).detail === "preview") a.pause(); };
+    const other = (e: Event) => { if ((e as CustomEvent).detail === "preview") audio.current?.pause(); };
     window.addEventListener(AUDIO_EVENT, other);
-    return () => { offs.forEach((off) => off()); window.removeEventListener(AUDIO_EVENT, other); a.pause(); };
-  }, [el, next]);
+    return () => { window.removeEventListener(AUDIO_EVENT, other); audio.current?.pause(); };
+  }, []);
 
   const play = useCallback((tracks: PlayTrack[], start = 0, opts: { shuffle?: boolean } = {}) => {
     if (!tracks.length) return;
     skips.current = 0;
     setRefill(false);
     if (opts.shuffle) {
-      setOriginal(tracks); setQueue(shuffled(tracks)); setIndex(0);
+      setOriginal(tracks); setQueue(shuffled(tracks)); go(0);
     } else {
-      setOriginal(null); setQueue(tracks); setIndex(Math.max(0, Math.min(start, tracks.length - 1)));
+      setOriginal(null); setQueue(tracks); go(Math.max(0, Math.min(start, tracks.length - 1)));
     }
-    token.current++;                       // the same path again (replaying a track) must still restart it
-  }, []);
+  }, [go]);
 
   const add = useCallback((tracks: PlayTrack[]) => {
     if (!tracks.length) return;
     setQueue((q) => [...q, ...tracks]);
     setOriginal((o) => (o ? [...o, ...tracks] : o));
-    setIndex((i) => (i < 0 ? state.current.queue.length : i));
+    if (state.current.index < 0) go(state.current.queue.length);              // nothing was playing: start here
     toast.push({ kind: "ok", text: tracks.length === 1 ? `Added “${tracks[0].title}” to the queue` : `Added ${tracks.length} tracks to the queue` });
-  }, [toast]);
+  }, [go, toast]);
 
   const toggle = useCallback(() => {
-    const a = el();
-    if (!a.getAttribute("src")) return;
-    if (a.paused) { claimAudio("music"); a.play().catch(() => undefined); } else a.pause();
-  }, [el]);
+    const a = audio.current;
+    if (!a || !hasSrc.current) return;
+    if (a.paused) { claimAudio("music"); Promise.resolve(a.play()).catch(() => undefined); } else a.pause();
+  }, []);
 
   const setShuffle = useCallback((on: boolean) => {
     const { queue: q, index: i } = state.current;
@@ -183,17 +198,18 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     setRefill(true);
   }, [play, toast]);
 
-  const jump = useCallback((i: number) => setIndex(i), []);
+  const jump = useCallback((i: number) => go(i), [go]);
   const remove = useCallback((i: number) => {
     const { queue: q, index: cur } = state.current;
     const gone = q[i];
     setQueue(q.filter((_, j) => j !== i));
     setOriginal((o) => (o ? o.filter((t) => t !== gone) : o));
     if (i < cur) setIndex(cur - 1);
-    else if (i === cur && cur >= q.length - 1) setIndex(-1);
-  }, []);
-  const clear = useCallback(() => { setQueue([]); setOriginal(null); setIndex(-1); setRefill(false); }, []);
-  const seek = useCallback((sec: number) => { el().currentTime = sec; }, [el]);
+    else if (i === cur && cur < q.length - 1) go(cur);                       // the next track moves up and plays
+    else if (i === cur) { stop(); setIndex(-1); }
+  }, [go, stop]);
+  const clear = useCallback(() => { stop(); setQueue([]); setOriginal(null); setIndex(-1); setRefill(false); }, [stop]);
+  const seek = useCallback((sec: number) => { if (audio.current) audio.current.currentTime = sec; }, []);
 
   // Lock screen and headset controls.
   useEffect(() => {

@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { AuthProvider } from "./lib/auth";
+import { MusicProvider } from "./lib/music";
 import { PlayerProvider } from "./lib/player";
 import { QueueingProvider } from "./lib/queueing";
 import { ToastProvider } from "./lib/toast";
@@ -21,9 +22,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <BrowserRouter>
           <ToastProvider>
             <PlayerProvider>
-              <QueueingProvider>
-                <App />
-              </QueueingProvider>
+              <MusicProvider>
+                <QueueingProvider>
+                  <App />
+                </QueueingProvider>
+              </MusicProvider>
             </PlayerProvider>
           </ToastProvider>
         </BrowserRouter>
