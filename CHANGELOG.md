@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.7.0 (2026-12-07)
+
 New tables `lb_listens`, `lb_years` and `lb_extras` (created on start). No configuration changes. The UI now allows images from
 `coverartarchive.org`, `archive.org` and `*.archive.org` (album covers on Wrapped).
 
