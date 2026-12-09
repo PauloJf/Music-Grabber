@@ -327,3 +327,41 @@ def test_media_falls_back_to_a_plain_search_that_must_match(signed_in, monkeypat
     ops._media.clear(); plain.clear()
     r = client.get("/api/wrapped/2026/media", headers=h).json
     assert r["tracks"][0]["preview_url"] == ""                 # a wrong song is worse than silence
+
+
+# ── the top tracks, matched to the library for the player ────────────────────
+def test_rank_tracks_merges_spellings_and_keeps_what_a_match_needs():
+    from music_grabber.wrapped import rank_tracks
+    rows = [{"listened_at": i, "title": t, "artist": a, "release": "Alb", "isrc": isrc, "duration_ms": 180_000}
+            for i, (t, a, isrc) in enumerate([("Song", "Artist", "ISRC1"), ("song", "artist", ""), ("Song", "Artist", "ISRC1"),
+                                              ("Other", "B", ""), ("Third", "C", "")])]
+    out = rank_tracks(rows, 2)
+    assert [(t["title"], t["plays"]) for t in out] == [("Song", 3), ("Other", 1)]
+    assert out[0]["isrc"] == "ISRC1" and out[0]["album"] == "Alb" and out[0]["duration_ms"] == 180_000
+
+
+def test_top_tracks_are_matched_to_the_library_and_the_missing_ones_listed(app_ops):
+    from music_grabber.text import normalize_artist, normalize_title
+    app, ops = app_ops
+    client = app.test_client()
+    h = bearer(setup_admin(client))
+    raw = ([lst(ts(2026, 12, 2, 10, i), "Song", "Artist", isrc="ISRC1") for i in range(3)]
+           + [lst(ts(2026, 12, 3, 10, i), "Fuzzy One (Remastered)", "The Band", release="Rec") for i in range(2)]
+           + [lst(ts(2026, 12, 4, 10), "Gone", "Nobody")])
+    ops._wrapped, _ = service(ops.db, FakeLB(raw, years=[]), datetime(2026, 12, 7, tzinfo=timezone.utc))
+    lib = [("Artist/Album/01 Song.flac", "Song", "Artist", "ISRC1"), ("Band/Rec/02 Fuzzy.flac", "Fuzzy One", "The Band", "")]
+    ops.db.library_upsert([{"path": p, "change_token": "1", "source": "fs", "title": t, "artist": a, "album": "Rec",
+                            "duration_ms": 200_000, "isrc": i, "norm_title": normalize_title(t), "norm_artist": normalize_artist(a)}
+                           for p, t, a, i in lib])
+    client.patch("/api/me/prefs", json={"listenbrainz_user": "paulo"}, headers=h)
+    r = client.get("/api/wrapped/2026/top-tracks", headers=h)
+    assert r.status_code == 200, r.json
+    d = r.json
+    assert d["state"] == "ready" and (d["found"], d["missing"]) == (2, 1)
+    assert [(t["rank"], t["title"], t["plays"]) for t in d["tracks"]] == [(1, "Song", 3), (2, "Fuzzy One (Remastered)", 2), (3, "Gone", 1)]
+    assert d["tracks"][0]["play"]["path"] == "Artist/Album/01 Song.flac"
+    assert d["tracks"][1]["play"]["path"] == "Band/Rec/02 Fuzzy.flac"
+    assert d["tracks"][2]["play"] is None
+    assert len(client.get("/api/wrapped/2026/top-tracks?n=1", headers=h).json["tracks"]) == 1
+    assert client.get("/api/wrapped/2026/top-tracks?n=x", headers=h).json["error"] == "invalid_count"
+    assert client.get("/api/wrapped/2031/top-tracks", headers=h).status_code == 404

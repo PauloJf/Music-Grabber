@@ -1,3 +1,4 @@
+import type { PlayTrack } from "./music";
 export interface Status {
   version: string;
   uptime_seconds: number;
@@ -168,6 +169,9 @@ export interface WrappedSocial {
   household: { account: string; similarity: number; shared: string[]; shared_count: number }[];
 }
 export interface WrappedMedia { state: string; tracks: { title: string; artist: string; preview_url: string; cover_url: string; dz_id: string }[]; artists: { name: string; image_url: string; dz_id: string }[] }
+/** One of the year's most played tracks; ``play`` is the library file the player can play, null when it's missing. */
+export interface WrappedTopTrack { rank: number; title: string; artist: string; plays: number; cover_url: string; play: PlayTrack | null }
+export interface WrappedTop { state: "ready" | "fetching"; year: number; tracks: WrappedTopTrack[]; found: number; missing: number }
 export interface WrappedTrack { title: string; artist: string; plays: number; cover_url: string; grabbed?: boolean }
 export interface Wrapped {
   year: number; total_listens: number; grabber: { filed: number; plays: number; tracks: number; top_tracks?: number };

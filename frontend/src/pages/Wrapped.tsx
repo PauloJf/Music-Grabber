@@ -3,9 +3,11 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Banner, Cover, Empty, ErrorState, Pill, Skeleton } from "../components/ui";
 import { ApiError, errorText, get, patch, post } from "../lib/api";
-import { ago, useMe } from "../lib/hooks";
+import { ago, useMe, usePlayerOn } from "../lib/hooks";
+import { useMusic, type PlayTrack } from "../lib/music";
 import { useToast } from "../lib/toast";
-import type { Wrapped as W, WrappedMore, WrappedShare, WrappedTrack, WrappedYear, WrappedYears } from "../lib/types";
+import type { Wrapped as W, WrappedMore, WrappedShare, WrappedTop, WrappedTrack, WrappedYear, WrappedYears } from "../lib/types";
+import { PlayButtons } from "./LibraryBrowse";
 import WrappedStory, { GENRE_TYPE } from "./WrappedStory";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -140,6 +142,64 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
   );
 }
 
+const TOP_N = 50;
+const findIt = (t: { artist: string; title: string }) => `/discover?q=${encodeURIComponent(`${t.artist} ${t.title}`)}`;
+
+/** The year's most played tracks as a playlist from the library, and the ones that aren't there any more. */
+function TopPlaylist({ year }: { year: number }) {
+  const on = usePlayerOn();
+  const m = useMusic();
+  const q = useQuery({ queryKey: ["wrapped-top", year], queryFn: () => get<WrappedTop>(`/api/wrapped/${year}/top-tracks?n=${TOP_N}`) });
+  if (q.isLoading) return <Card eyebrow={`Your top ${TOP_N}`} wide><Skeleton rows={2} /></Card>;
+  if (q.isError) return <Card eyebrow={`Your top ${TOP_N}`} wide><ErrorState error={q.error} retry={() => q.refetch()} /></Card>;
+  const d = q.data!;
+  if (d.state !== "ready" || !d.tracks.length) return null;
+  const playable = d.tracks.filter((t) => t.play).map((t): PlayTrack => ({ ...t.play!, cover_url: t.play!.cover_url || t.cover_url || undefined }));
+  const missing = d.tracks.filter((t) => !t.play);
+  const total = d.tracks.length;
+  const playing = m.current?.path;
+  return (
+    <Card eyebrow={`Your top ${total}`} wide>
+      <p>{d.found === total ? <>All {total} of your most played {year} tracks are in your library.</>
+        : <><b>{n(d.found)}</b> of your {total} most played {year} tracks are in your library.</>}</p>
+      {d.found > 0 && (on ? <PlayButtons label={`your top ${total} of ${year}`} load={async () => playable} />
+        : <p className="wr-note">Playing them here needs a Navidrome server: add your login in <Link to="/account">Account</Link>.</p>)}
+      {missing.length > 0 && (
+        <>
+          <h3 style={{ margin: "14px 0 2px" }}>Not in your library ({missing.length})</h3>
+          <p className="wr-note">Deleted, never grabbed, or only ever streamed. Find them to queue them again.</p>
+          <ol className="list wr-list" aria-label="Missing from your library">
+            {missing.map((t) => (
+              <li key={t.rank} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+                <span className="ord">{t.rank}</span>
+                <Cover src={t.cover_url} name={t.title} />
+                <div className="wrap"><div className="t">{t.title}</div><div className="s">{t.artist} · {n(t.plays)}×</div></div>
+                <Link className="btn sm" to={findIt(t)} aria-label={`Find ${t.title}`}>Find it</Link>
+              </li>))}
+          </ol>
+        </>
+      )}
+      {d.found > 0 && (
+        <details style={{ marginTop: 12 }}>
+          <summary>All {total}</summary>
+          <ol className="list wr-list">
+            {d.tracks.map((t) => {
+              const at = t.play ? playable.findIndex((p) => p.path === t.play!.path) : -1;
+              const label = <div className="wrap"><div className="t" style={playing && playing === t.play?.path ? { color: "var(--signal)" } : undefined}>{t.title}</div><div className="s">{t.artist}</div></div>;
+              return (
+                <li key={t.rank} className="item" style={{ gridTemplateColumns: "28px 1fr auto" }}>
+                  <span className="ord">{t.rank}</span>
+                  {on && at >= 0 ? <button className="qjump" aria-label={`Play ${t.title}`} onClick={() => m.play(playable, at)}>{label}</button> : label}
+                  {t.play ? <span className="mono muted">{n(t.plays)}×</span> : <Pill kind="mute" title="Not in your library">missing</Pill>}
+                </li>);
+            })}
+          </ol>
+        </details>
+      )}
+    </Card>
+  );
+}
+
 const when = (range: string, year: number) => (range === "this_year" ? "this year" : range === "year" ? `in ${year}` : "of all time");
 
 function Social({ w }: { w: W }) {
@@ -215,6 +275,8 @@ function Story({ w }: { w: W }) {
       )}
 
       {!!w.top_tracks?.length && <Card eyebrow="Top tracks" wide><TrackList items={w.top_tracks} /></Card>}
+
+      {!!w.top_tracks?.length && <TopPlaylist year={w.year} />}
 
       {!!w.top_albums?.length && (
         <Card eyebrow="Top albums" wide>

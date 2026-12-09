@@ -354,7 +354,7 @@ The web UI can play your own library through your Subsonic server, Navidrome:
   `GET /api/status` says whether it is on for you (`player`; `server` is `account` with your own login).
   `GET`/`PUT`/`DELETE /api/me/navidrome` read (never the password: `password_set`), check and save
   `{url, username, password}` (an empty password keeps the saved one; `400 bad_login` when Navidrome refuses it), and
-  remove your login.
+  remove your login; `POST /api/me/navidrome/test` checks the same fields without saving them (the Test button).
 
 ## Wrapped
 
@@ -397,6 +397,10 @@ nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBr
   underneath (`/wrapped/<year>/story`). Built for a phone and the installed app: tap the right or left side to move,
   hold to pause, swipe down or press Escape to close; it keeps clear of the notch and the home bar, starts the sound
   from the tap that opens it, and pauses when you leave the app.
+- **Your top 50:** the year's 50 most played tracks, matched to your library the same way the grabber checks what you
+  have (ISRC, then a fuzzy score on artist, title, album and length). Play, shuffle or queue the ones you have with the
+  library player; the ones that aren't there (deleted, never grabbed, or only ever streamed) are listed with a link to
+  find them in Discover and queue them again.
 - **How:** the first visit to a year reads that year's listens into the database (`lb_listens`), 1000 per request and at
   most one request a second, as ListenBrainz asks. The numbers are computed from that copy on each visit. The current
   year is topped up at most every 30 minutes and re-read in full once a day (so a backfill of older plays shows up and
@@ -404,7 +408,8 @@ nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBr
   any year on demand.
 - **API:** `GET /api/wrapped` (the years you can open), `GET /api/wrapped/<year>` (`200` with `state: "ready"`, `202`
   while it is still reading), `GET /api/wrapped/<year>/media` (Deezer previews and covers for the top 5 tracks, photos for the top 5 artists,
-  kept six hours), `POST /api/wrapped/<year>/refresh`. The user name is the `listenbrainz_user` preference
+  kept six hours), `GET /api/wrapped/<year>/top-tracks?n=50` (the top `n` tracks, at most 100, each with `play`: the
+  library file to play, or `null` when it's missing; plus `found` and `missing` counts), `POST /api/wrapped/<year>/refresh`. The user name is the `listenbrainz_user` preference
   (`PATCH /api/me/prefs`).
 
 ## Library and the ledger
