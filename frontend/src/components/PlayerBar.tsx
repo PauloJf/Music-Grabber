@@ -1,25 +1,29 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { fmtDuration } from "../lib/hooks";
 import { useMusic } from "../lib/music";
-import { ListIcon, Next, Pause, Play, Prev, Shuffle, X } from "./icons";
+import { Expand, ListIcon, Next, Pause, Play, Prev, Shuffle, X } from "./icons";
+import NowPlaying from "./NowPlaying";
 import { Cover } from "./ui";
 
-/** The library player: a bar above the tab bar while something is queued, and the queue as a sheet. */
+/** The library player: a bar above the tab bar while something is queued, the queue as a sheet, and a full screen. */
 export default function PlayerBar() {
   const m = useMusic();
   const [open, setOpen] = useState(false);
+  const [full, setFull] = useState(false);
+  const closeFull = useCallback(() => setFull(false), []);
   const on = !!m.current;
   useEffect(() => {
     document.body.classList.toggle("has-player", on);
     return () => document.body.classList.remove("has-player");
   }, [on]);
-  useEffect(() => { if (!on) setOpen(false); }, [on]);
+  useEffect(() => { if (!on) { setOpen(false); setFull(false); } }, [on]);
   if (!m.current) return null;
   const t = m.current;
   const total = m.duration || (t.duration_ms ?? 0) / 1000;
 
   return (
     <>
+      {full && <NowPlaying onClose={closeFull} />}
       {open && (
         <section className="qsheet" role="dialog" aria-label="Play queue">
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
@@ -48,17 +52,20 @@ export default function PlayerBar() {
           aria-label="Seek" aria-valuetext={`${fmtDuration(m.time * 1000)} of ${fmtDuration(total * 1000)}`}
           onChange={(e) => m.seek(Number(e.target.value))} />
         <div className="playerbar">
-          <Cover src={t.cover_url} name={t.album || t.title} />
-          <div className="pinfo">
-            <div className="t clamp">{t.title}</div>
-            <div className="s clamp">{t.artist}{m.loading ? " · loading…" : ""}</div>
-          </div>
+          <button className="popen" aria-label="Open the full-screen player" onClick={() => { setOpen(false); setFull(true); }}>
+            <Cover src={t.cover_url} name={t.album || t.title} />
+            <span className="pinfo">
+              <span className="t clamp">{t.title}</span>
+              <span className="s clamp">{t.artist}{m.loading ? " · loading…" : ""}</span>
+            </span>
+          </button>
           <div className="pctl">
             <button className={`btn quiet icon sm pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle width={18} height={18} /></button>
             <button className="btn quiet icon sm" aria-label="Previous" onClick={m.prev}><Prev width={18} height={18} /></button>
             <button className="btn icon pplay" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause /> : <Play />}</button>
             <button className="btn quiet icon sm" aria-label="Next" disabled={m.index + 1 >= m.queue.length} onClick={m.next}><Next width={18} height={18} /></button>
             <button className="btn quiet icon sm" aria-label="Queue" aria-expanded={open} onClick={() => setOpen(!open)}><ListIcon width={18} height={18} /></button>
+            <button className="btn quiet icon sm pfull" aria-label="Full screen" onClick={() => { setOpen(false); setFull(true); }}><Expand width={18} height={18} /></button>
           </div>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { scrobbleAt, shuffled } from "../lib/music";
+import { activeLine, clock } from "./NowPlaying";
 import { ACTIVITY, STATUS, mockApi, renderApp, type Call } from "../test-utils";
 
 /** A stand-in <audio>: records what it was asked to play and lets a test fire its events. */
@@ -113,11 +114,67 @@ describe("library player", () => {
   });
 });
 
+const DETAILS = {
+  path: PATHS[0], title: "Future Nostalgia", artist: "Dua Lipa", album: "Future Nostalgia", album_artist: "Dua Lipa", duration_ms: 200000,
+  year: 2020, track_no: 1, disc_no: 1, artists: ["Dua Lipa", "Guest Star"],
+  lyrics: { synced: true, source: "server", lines: [{ t: 1, text: "first line" }, { t: 5, text: "second line" }, { t: 9, text: "third line" }] },
+};
+
+describe("full-screen player", () => {
+  const openFull = async (details: object = DETAILS) => {
+    const calls = await openAlbum({ "GET /api/player/track": details });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    return { calls, np: within(await screen.findByRole("dialog", { name: "Now playing" })) };
+  };
+
+  it("shows the cover, every artist, the album and synced lyrics that follow the song", async () => {
+    const { calls, np } = await openFull();
+    expect(calls.some((c) => c.path === `/api/player/track?path=${encodeURIComponent(PATHS[0])}`)).toBe(true);
+    expect(np.getByRole("heading", { name: "Future Nostalgia" })).toBeTruthy();
+    expect((await np.findByRole("link", { name: "Guest Star" })).getAttribute("href")).toBe("/library/artists/Guest%20Star");
+    expect(np.getByText("2020")).toBeTruthy();
+    await np.findByRole("button", { name: "second line" });
+    act(() => { audio().currentTime = 6; });
+    audio().fire("timeupdate");
+    expect(np.getByRole("button", { name: "second line" }).getAttribute("aria-current")).toBe("true");
+    fireEvent.click(np.getByRole("button", { name: "third line" }));
+    expect(audio().currentTime).toBe(9);
+  });
+
+  it("says when there are no lyrics, lists what plays next, and closes with Escape", async () => {
+    const { np } = await openFull({ ...DETAILS, lyrics: null });
+    expect(await np.findByText("No lyrics for this track.")).toBeTruthy();
+    fireEvent.click(np.getByRole("tab", { name: "Up next (2)" }));
+    fireEvent.click(np.getByRole("button", { name: "Play Cool" }));
+    await waitFor(() => expect(audio().src).toContain("id-2"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Now playing" })).toBeNull();
+  });
+
+  it("closes when you follow an artist link", async () => {
+    const { np } = await openFull();
+    await np.findByRole("link", { name: "Guest Star" });
+    mockApi({ ...routes(), "GET /api/player/track": DETAILS, "GET /api/library/artist": { name: "Dua Lipa", albums: [], appears_on: [], tracks: 0 } });
+    fireEvent.click(np.getByRole("link", { name: "Dua Lipa" }));
+    expect(screen.queryByRole("dialog", { name: "Now playing" })).toBeNull();
+  });
+});
+
 describe("player helpers", () => {
   it("shuffles without losing or adding tracks", () => {
     const xs = [1, 2, 3, 4, 5];
     expect([...shuffled(xs)].sort()).toEqual(xs);
     expect(shuffled(xs, () => 0)).toEqual([2, 3, 4, 5, 1]);
+  });
+  it("finds the lyric line being sung and formats times", () => {
+    const lines = [{ t: 1, text: "a" }, { t: 5, text: "b" }];
+    expect(activeLine(lines, 0)).toBe(-1);
+    expect(activeLine(lines, 4.8)).toBe(1);
+    expect(activeLine(lines, 99)).toBe(1);
+    expect(clock(0)).toBe("0:00");
+    expect(clock(125.7)).toBe("2:05");
   });
   it("counts a play at half the track, at most four minutes", () => {
     expect(scrobbleAt(200)).toBe(100);

@@ -546,6 +546,11 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         return Response(stream_with_context(body()), status=upstream.status_code, headers=headers,
                         direct_passthrough=True)
 
+    @app.get("/api/player/track")
+    def player_track():
+        """The full-screen player's details for one track: tags, credited artists, lyrics."""
+        return jsonify(ops.player_track(request.args.get("path", ""), uid()))
+
     @app.post("/api/player/scrobble")
     def player_scrobble():
         d = request.get_json(silent=True) or {}

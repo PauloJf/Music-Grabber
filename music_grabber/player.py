@@ -89,6 +89,28 @@ class SubsonicPlayer:
             raise SubsonicError(f"stream: the server sent no audio (HTTP {status})", status=status)
         return resp
 
+    def lyrics(self, song_id: str) -> Optional[dict]:
+        """The song's lyrics from the server (OpenSubsonic ``getLyricsBySongId``: embedded tags and .lrc files),
+        as ``{'synced': bool, 'lines': [{'t': seconds or None, 'text'}]}``, synced preferred; None when it has none
+        or does not offer the call. Raises SubsonicError only when the server cannot be reached."""
+        try:
+            got = self._api("getLyricsBySongId", id=song_id)
+        except SubsonicError as exc:
+            if exc.status is None and exc.code is None:
+                raise
+            return None                                 # not an OpenSubsonic server, or no such song
+        sets = [s for s in ((got.get("lyricsList") or {}).get("structuredLyrics") or []) if s.get("line")]
+        if not sets:
+            return None
+        best = next((s for s in sets if s.get("synced")), sets[0])
+        synced = bool(best.get("synced"))
+        shift = (best.get("offset") or 0) / 1000
+        lines = [{"t": round(max(0.0, (ln.get("start") or 0) / 1000 - shift), 3) if synced else None,
+                  "text": str(ln.get("value") or "").strip()} for ln in best["line"]]
+        if not any(ln["text"] for ln in lines):
+            return None
+        return {"synced": synced, "lines": lines}
+
     def scrobble(self, song_id: str, submission: bool) -> None:
         """``submission=False`` marks it as playing now; True records a play."""
         self._api("scrobble", id=song_id, submission="true" if submission else "false")
