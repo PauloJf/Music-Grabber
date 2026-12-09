@@ -42,11 +42,17 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
   const [username, setUsername] = useState(login.username);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const done = (text: string) => { setPassword(""); setError(""); qc.invalidateQueries({ queryKey: ["navidrome"] }); qc.invalidateQueries({ queryKey: ["status"] }); toast.push({ kind: "ok", text }); };
+  const [tested, setTested] = useState("");
+  const done = (text: string) => { setPassword(""); setError(""); setTested(""); qc.invalidateQueries({ queryKey: ["navidrome"] }); qc.invalidateQueries({ queryKey: ["status"] }); toast.push({ kind: "ok", text }); };
   const save = useMutation({
     mutationFn: () => put("/api/me/navidrome", { url: url.trim(), username: username.trim(), password }),
     onSuccess: () => done("Navidrome login saved"),
     onError: (e) => setError(errorText(e)),
+  });
+  const test = useMutation({
+    mutationFn: () => post<{ server: string; type: string; version: string }>("/api/me/navidrome/test", { url: url.trim(), username: username.trim(), password }),
+    onSuccess: (d) => { setError(""); setTested(`Signed in to ${d.server}${d.type || d.version ? ` (${[d.type, d.version].filter(Boolean).join(" ")})` : ""}. Not saved yet.`); },
+    onError: (e) => { setTested(""); setError(errorText(e)); },
   });
   const remove = useMutation({
     mutationFn: () => del("/api/me/navidrome"),
@@ -57,6 +63,7 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
   return (
     <form className="stack" onSubmit={submit} aria-label="Your Navidrome login">
       {error && <div className="banner err" role="alert">{error}</div>}
+      {tested && <div className="banner ok" role="status">{tested}</div>}
       <label className="field"><span>Server address</span>
         <input type="url" autoComplete="off" spellCheck={false} maxLength={500} value={url} onChange={(e) => setUrl(e.target.value)}
           placeholder={login.default_url || "https://navidrome.example"} required={!login.default_url} />
@@ -68,6 +75,8 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
           placeholder={login.password_set ? "saved: type to change it" : ""} required={!login.password_set} /></label>
       <div className="row">
         <button className="btn primary" disabled={save.isPending}>{save.isPending ? "Checking…" : "Save"}</button>
+        <button type="button" className="btn" disabled={test.isPending || !username.trim() || (!password && !login.password_set)}
+          onClick={() => { setError(""); setTested(""); test.mutate(); }}>{test.isPending ? "Testing…" : "Test"}</button>
         {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>}
       </div>
     </form>
@@ -131,7 +140,7 @@ function Users({ meId }: { meId: number | null }) {
     if (pw) update.mutate({ id: u.id as number, changes: { password: pw } });
   };
   return (
-    <Section title="People" hint="Everyone here can browse and queue music. Administrators can also change settings and manage accounts.">
+    <Section title="People" hint="Everyone here can browse and queue music. Administrators can also change settings and manage accounts. Only administrators see this section.">
       {q.isLoading && <Skeleton rows={2} />}
       {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
       <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0, gap: 10 }}>
@@ -182,7 +191,7 @@ function ApiKeys() {
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
   const toggle = (id: string) => setScopes(scopes.includes(id) ? scopes.filter((s) => s !== id) : [...scopes, id]);
   return (
-    <Section title="API keys" hint="Let another app (BPM Tagger, say) search and request music. A key only works on /api/v1, never on settings or accounts.">
+    <Section title="API keys" hint="Let another app (BPM Tagger, say) search and request music. A key only works on /api/v1, never on settings or accounts. Only administrators see this section.">
       {q.isLoading && <Skeleton rows={2} />}
       {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
       <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0, gap: 10 }}>

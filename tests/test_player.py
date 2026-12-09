@@ -242,6 +242,22 @@ def test_an_account_saves_its_own_navidrome_login_and_never_sees_the_password(ho
     assert client.delete("/api/me/navidrome", headers=ana).json["password_set"] is False
 
 
+def test_an_account_tests_a_navidrome_login_without_saving_it(household):
+    fake, srv, client, ops, ana, rui = household
+    bad = client.post("/api/me/navidrome/test", json={"username": "ana", "password": "nope"}, headers=ana)
+    assert bad.status_code == 400 and bad.json["error"] == "bad_login"
+    r = client.post("/api/me/navidrome/test", json={"username": "ana", "password": "ana-pw"}, headers=ana)
+    assert r.status_code == 200 and r.json["ok"] is True and r.json["server"] == srv.url
+    assert "ana-pw" not in r.get_data(as_text=True) and ops.db.get_user_subsonic(1) is None    # nothing saved
+    assert client.post("/api/me/navidrome/test", json={"username": "ana"}, headers=ana).json["error"] == "invalid_login"
+    client.put("/api/me/navidrome", json={"username": "ana", "password": "ana-pw"}, headers=ana)
+    # an empty password tests the saved one
+    assert client.post("/api/me/navidrome/test", json={"username": "ana", "password": ""}, headers=ana).json["ok"] is True
+    unreachable = client.post("/api/me/navidrome/test", json={"url": "http://127.0.0.1:9", "username": "ana", "password": "x"}, headers=ana)
+    assert unreachable.status_code == 502 and unreachable.json["error"] == "subsonic_unreachable"
+    assert client.post("/api/me/navidrome/test", json={}, headers=H).json["error"] == "no_account"
+
+
 def test_the_player_streams_and_scrobbles_as_the_signed_in_account(household):
     fake, srv, client, ops, ana, rui = household
     client.put("/api/me/navidrome", json={"username": "ana", "password": "ana-pw"}, headers=ana)

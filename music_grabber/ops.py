@@ -1310,8 +1310,9 @@ class Ops:
         return {"url": login.get("url", ""), "username": login.get("username", ""), "password_set": bool(login),
                 "default_url": default_subsonic_url(self.config), "updated_at": login.get("updated_at")}
 
-    def subsonic_login_set(self, user_id: int, url, username, password) -> dict:
-        """Save an account's Navidrome login once the server accepts it. An empty password keeps the saved one."""
+    def _subsonic_login_check(self, user_id: int, url, username, password) -> tuple[str, str, str, dict]:
+        """Validate a Navidrome login and ping the server with it; returns (url, username, password, ping reply).
+        An empty password stands for the saved one."""
         self._need_account(user_id)
         url = str(url or "").strip().rstrip("/")
         username = str(username or "").strip()
@@ -1329,11 +1330,22 @@ class Ops:
         if not server:
             raise OpsError("invalid_login", "enter the server address: this installation has no Navidrome set")
         try:
-            subsonic_call(server, "ping", timeout=10, user=username, password=password)
+            reply = subsonic_call(server, "ping", timeout=10, user=username, password=password)
         except SubsonicError as exc:
             if exc.code in (40, 41, 42, 43, 44) or exc.status in (401, 403):
                 raise OpsError("bad_login", "Navidrome rejected that user name or password", 400) from None
             raise OpsError("subsonic_unreachable", f"could not reach the server: {exc}", 502) from None
+        return url, username, password, reply
+
+    def subsonic_login_test(self, user_id: int, url, username, password) -> dict:
+        """Check a Navidrome login without saving it: what the Test button on the Account page does."""
+        url, _, _, reply = self._subsonic_login_check(user_id, url, username, password)
+        return {"ok": True, "server": url or default_subsonic_url(self.config),
+                "type": str(reply.get("type") or ""), "version": str(reply.get("serverVersion") or reply.get("version") or "")}
+
+    def subsonic_login_set(self, user_id: int, url, username, password) -> dict:
+        """Save an account's Navidrome login once the server accepts it. An empty password keeps the saved one."""
+        url, username, password, _ = self._subsonic_login_check(user_id, url, username, password)
         self.db.set_user_subsonic(user_id, url, username, password)
         self._players.pop(user_id, None)
         releases = getattr(self.svc, "releases", None)
