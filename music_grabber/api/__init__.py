@@ -280,6 +280,11 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         b = body()
         return jsonify(ops.subsonic_login_set(need_account(), b.get("url", ""), b.get("username", ""), b.get("password", "")))
 
+    @app.post("/api/me/navidrome/test")
+    def me_navidrome_test():
+        b = body()
+        return jsonify(ops.subsonic_login_test(need_account(), b.get("url", ""), b.get("username", ""), b.get("password", "")))
+
     @app.delete("/api/me/navidrome")
     def me_navidrome_remove():
         return jsonify(ops.subsonic_login_remove(need_account()))

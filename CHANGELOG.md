@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Test your Navidrome login** before saving it: a Test button on the Account page signs in with what you typed (or
+  the saved password) and says which server answered, without saving anything (`POST /api/me/navidrome/test`).
+- The Navidrome server address field now looks like the other fields (URL and email inputs had no styling).
+- The People and API keys sections on the Account page say that only administrators see them.
+
 ## 1.9.0 (2026-12-09)
 
 New table `user_subsonic`; `artist_taste` gains an account column (the old one, a cache of stars, is dropped and read

@@ -90,4 +90,19 @@ describe("account", () => {
     expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ url: "", username: "ana", password: "ana-pw" });
     expect((screen.getByLabelText("Navidrome password") as HTMLInputElement).value).toBe("");
   });
+
+  it("tests a Navidrome login without saving it", async () => {
+    const calls = mockApi({ ...base, "GET /api/me": user("user"),
+      "GET /api/me/navidrome": { url: "", username: "", password_set: false, default_url: "http://nd:4533", updated_at: null },
+      "POST /api/me/navidrome/test": { ok: true, server: "http://nd:4533", type: "navidrome", version: "0.53.3" } });
+    renderApp(<App />, { route: "/account" });
+    await screen.findByText(/this installation's server, http:\/\/nd:4533/);
+    const nd = () => within(screen.getByRole("form", { name: "Your Navidrome login" }));
+    expect((nd().getByRole("button", { name: "Test" }) as HTMLButtonElement).disabled).toBe(true);
+    fill("Navidrome user name", "ana"); fill("Navidrome password", "ana-pw");
+    fireEvent.click(nd().getByRole("button", { name: "Test" }));
+    await screen.findByText("Signed in to http://nd:4533 (navidrome 0.53.3). Not saved yet.");
+    expect(calls.find((c) => c.method === "POST" && c.path === "/api/me/navidrome/test")?.body).toEqual({ url: "", username: "ana", password: "ana-pw" });
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  });
 });
