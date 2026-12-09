@@ -57,6 +57,34 @@ def _top(counter: Counter, n: int) -> list:
     return sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0])))[:n]
 
 
+def track_key(r: dict) -> tuple:
+    """How a listen is counted as a track: the same artist and title, however they were spelled."""
+    title, artist = r.get("title") or "Untitled", r.get("artist") or "Unknown artist"
+    return ("t", normalize_artist(artist), normalize_title(title) or title.casefold())
+
+
+def rank_tracks(rows: list[dict], n: int) -> list[dict]:
+    """The ``n`` most played tracks, ranked as the Top tracks card ranks them, with what a library match needs:
+    the most common spelling, album, length and ISRC among their listens. Pure."""
+    plays, seen = Counter(), defaultdict(lambda: defaultdict(Counter))
+    covers: dict = {}
+    for r in rows:
+        k = track_key(r)
+        plays[k] += 1
+        f = seen[k]
+        f["title"][r.get("title") or "Untitled"] += 1
+        f["artist"][r.get("artist") or "Unknown artist"] += 1
+        for col in ("release", "isrc", "duration_ms"):
+            if r.get(col):
+                f[col][r[col]] += 1
+        if r.get("cover_url"):
+            covers.setdefault(k, r["cover_url"])
+    top = lambda f, col, empty="": f[col].most_common(1)[0][0] if f[col] else empty   # noqa: E731
+    return [{"title": top(seen[k], "title"), "artist": top(seen[k], "artist"), "plays": c,
+             "album": top(seen[k], "release"), "isrc": top(seen[k], "isrc"), "duration_ms": top(seen[k], "duration_ms", None),
+             "cover_url": covers.get(k, "")} for k, c in _top(plays, n)]
+
+
 def compute(rows: list[dict], year: int, tz=STATS_TZ, art: Optional[dict] = None,
             grabbed: tuple = (set(), set()), filed: int = 0) -> dict:
     """The year's numbers from cached listens (oldest first). Pure: no database, no network."""
@@ -91,7 +119,7 @@ def compute(rows: list[dict], year: int, tz=STATS_TZ, art: Optional[dict] = None
             artist_plays[key] += 1
             artist_ms[key] += ms
         title, artist = r.get("title") or "Untitled", r.get("artist") or "Unknown artist"
-        tkey = ("t", normalize_artist(artist), normalize_title(title) or title.casefold())
+        tkey = track_key(r)
         names[tkey][title] += 1
         track_artist[tkey][artist] += 1
         track_plays[tkey] += 1
@@ -437,6 +465,15 @@ class WrappedService:
             if theirs:
                 out.append({"account": account, **taste_match(mine, theirs, {**their_names, **names})})
         return sorted(out, key=lambda m: -m["similarity"])
+
+    def top_tracks(self, user: str, year: int, n: int) -> Optional[list[dict]]:
+        """The year's ``n`` most played tracks, or None while the year is still being read."""
+        self.ensure(user, year)
+        st = self.db.lb_year(user, year)
+        if not st or not st["complete"]:
+            return None
+        start_dt, end_dt = window(year, self.tz)
+        return rank_tracks(self.db.lb_listens(user, int(start_dt.timestamp()), int(end_dt.timestamp())), n)
 
     # ── the page ──────────────────────────────────────────────────────────────
     def year(self, user: str, year: int, force: bool = False, others=()) -> dict:

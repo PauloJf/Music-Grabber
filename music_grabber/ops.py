@@ -1219,6 +1219,13 @@ class Ops:
                            404 if exc.not_found else 502) from None
 
     def wrapped_year(self, user_id: int, year, refresh: bool = False) -> dict:
+        lb_user, year = self._wrapped_open(user_id, year)
+        others = [(u["username"], clean_user(u.get("prefs", {}).get("listenbrainz_user"))) for u in self.db.list_users()
+                  if u["id"] != user_id]
+        return {"year": year, "listenbrainz_user": lb_user, **self.wrapped.year(lb_user, year, force=refresh, others=others)}
+
+    def _wrapped_open(self, user_id: int, year) -> tuple[str, int]:
+        """The account's ListenBrainz name and the year, once that year's Wrapped may be opened."""
         from .wrapped import is_open, opens_on
         lb_user = self._lb_user(user_id)
         if not lb_user:
@@ -1233,9 +1240,28 @@ class Ops:
         if not is_open(year, now, tz):
             opens = opens_on(year, tz).date().isoformat()
             raise OpsError("not_yet", f"the {year} Wrapped opens on {opens}", 409, opens=opens)
-        others = [(u["username"], clean_user(u.get("prefs", {}).get("listenbrainz_user"))) for u in self.db.list_users()
-                  if u["id"] != user_id]
-        return {"year": year, "listenbrainz_user": lb_user, **self.wrapped.year(lb_user, year, force=refresh, others=others)}
+        return lb_user, year
+
+    def wrapped_top_tracks(self, user_id: int, year, n=50) -> dict:
+        """The year's most played tracks, each matched to the library: what the player can play, and what is
+        missing (deleted, never grabbed, or only ever streamed) so it can be found again."""
+        lb_user, year = self._wrapped_open(user_id, year)
+        try:
+            n = max(1, min(int(n), 100))
+        except (TypeError, ValueError):
+            raise OpsError("invalid_count", "n must be a number", 400) from None
+        ranked = self.wrapped.top_tracks(lb_user, year, n)
+        if ranked is None:
+            return {"state": "fetching", "year": year, "tracks": [], "found": 0, "missing": 0}
+        tracks = []
+        for i, t in enumerate(ranked, 1):
+            path = library_match({"title": t["title"], "artist": t["artist"], "album": t["album"],
+                                  "duration_ms": t["duration_ms"], "isrc": t["isrc"]}, self.svc.index, 0.88)
+            row = self.db.library_track(path) if path else None
+            tracks.append({"rank": i, "title": t["title"], "artist": t["artist"], "plays": t["plays"],
+                           "cover_url": t["cover_url"], "play": self._play_view(row) if row else None})
+        found = sum(1 for t in tracks if t["play"])
+        return {"state": "ready", "year": year, "tracks": tracks, "found": found, "missing": len(tracks) - found}
 
     def wrapped_media(self, user_id: int, year) -> dict:
         """Sound and pictures for the story: a Deezer preview and cover for the top tracks, a photo for the top

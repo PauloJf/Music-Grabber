@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Your top 50 on every Wrapped year**: the year's 50 most played tracks, matched to your library. Play, shuffle or
+  queue the ones you have with the library player. The ones you don't have any more are listed with a **Find it** link
+  to Discover, so you can track them down and queue them again (`GET /api/wrapped/<year>/top-tracks`).
+
 ## 1.9.1 (2026-12-09)
 
 No schema or configuration changes.

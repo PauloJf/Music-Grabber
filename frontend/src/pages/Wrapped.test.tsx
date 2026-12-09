@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { ACTIVITY, STATUS, mockApi, renderApp } from "../test-utils";
@@ -123,5 +123,44 @@ describe("Wrapped", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/wrapped/2025/refresh")).toBe(true));
     await screen.findByText("Updating from ListenBrainz…");
+  });
+
+  it("plays the year's top tracks from the library and lists the missing ones to find again", async () => {
+    class FakeAudio extends EventTarget {
+      static made: FakeAudio[] = [];
+      src = ""; currentTime = 0; duration = 200; paused = true;
+      constructor() { super(); FakeAudio.made.push(this); }
+      play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event("playing")); });
+      pause = vi.fn(() => { this.paused = true; });
+    }
+    vi.stubGlobal("Audio", FakeAudio);
+    const PATH = "Dua Lipa/RO/01 Houdini.flac";
+    const top = { state: "ready", year: 2026, found: 1, missing: 1, tracks: [
+      { rank: 1, title: "Houdini", artist: "Dua Lipa", plays: 30, cover_url: "", play: { path: PATH, title: "Houdini", artist: "Dua Lipa", album: "Radical Optimism", duration_ms: 185000 } },
+      { rank: 2, title: "Purple Rain", artist: "Prince", plays: 12, cover_url: "", play: null }] };
+    const calls = mockApi({ ...base, "GET /api/status": { ...STATUS, player: { enabled: true, server: "navidrome" } },
+      "GET /api/me": me("paulo_lb"), "GET /api/wrapped": years(), "GET /api/wrapped/2026/top-tracks": top,
+      "GET /api/wrapped/2026": { year: 2026, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: new Date().toISOString(), final: false, wrapped },
+      "POST /api/player/stream": { url: "/api/player/stream/id-1?exp=1&sig=s" }, "POST /api/player/scrobble": { ok: true } });
+    renderApp(<App />, { route: "/wrapped" });
+    await screen.findByText(/of your 2 most played 2026 tracks are in your library/);
+    const missing = within(screen.getByRole("list", { name: "Missing from your library" }));
+    expect(missing.getByText("Purple Rain")).toBeTruthy();
+    expect(missing.getByRole("link", { name: "Find Purple Rain" }).getAttribute("href")).toBe("/discover?q=Prince%20Purple%20Rain");
+    expect(calls.find((c) => c.path.startsWith("/api/wrapped/2026/top-tracks"))?.path).toBe("/api/wrapped/2026/top-tracks?n=50");
+    fireEvent.click(screen.getByRole("button", { name: "Play your top 2 of 2026" }));
+    await waitFor(() => expect(FakeAudio.made[0]?.src).toBe("/api/player/stream/id-1?exp=1&sig=s"));
+    expect(calls.filter((c) => c.method === "POST" && c.path === "/api/player/stream").map((c) => c.body)).toEqual([{ path: PATH }]);
+  });
+
+  it("says playing needs Navidrome when no player is set up", async () => {
+    mockApi({ ...base, "GET /api/me": me("paulo_lb"), "GET /api/wrapped": years(),
+      "GET /api/wrapped/2026": { year: 2026, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: new Date().toISOString(), final: false, wrapped },
+      "GET /api/wrapped/2026/top-tracks": { state: "ready", year: 2026, found: 1, missing: 0, tracks: [
+        { rank: 1, title: "Houdini", artist: "Dua Lipa", plays: 30, cover_url: "", play: { path: "x.flac", title: "Houdini", artist: "Dua Lipa", album: "", duration_ms: 1 } }] } });
+    renderApp(<App />, { route: "/wrapped" });
+    await screen.findByText(/All 1 of your most played 2026 tracks/);
+    expect(screen.getByText(/needs a Navidrome server/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Play your top/ })).toBeNull();
   });
 });
