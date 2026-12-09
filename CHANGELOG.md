@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-09)
 
 New table `user_subsonic`; `artist_taste` gains an account column (the old one, a cache of stars, is dropped and read
 again). Created on start; no configuration changes.
