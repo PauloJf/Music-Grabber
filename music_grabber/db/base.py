@@ -380,10 +380,29 @@ class _DBBase:
                 checked_at   TEXT
             )
         """)
+        # Stars per account (user_id 0: the installation's library login). The pre-1.9 table had no user_id;
+        # it is only a cache of the server's stars, so it is dropped and read again.
+        if (conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='artist_taste'").fetchone()
+                and "user_id" not in {r[1] for r in conn.execute("PRAGMA table_info(artist_taste)")}):
+            conn.execute("DROP TABLE artist_taste")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS artist_taste (
-                norm_name TEXT PRIMARY KEY,
-                starred   INTEGER NOT NULL
+                user_id   INTEGER NOT NULL DEFAULT 0,
+                norm_name TEXT NOT NULL,
+                starred   INTEGER NOT NULL,
+                PRIMARY KEY (user_id, norm_name)
+            )
+        """)
+        # An account's own Navidrome (Subsonic) login: the player streams and scrobbles as them, and their
+        # stars weigh their suggestions. The password is kept as typed (Subsonic's token auth needs it) and
+        # never leaves the server.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_subsonic (
+                user_id    INTEGER PRIMARY KEY,
+                url        TEXT NOT NULL DEFAULT '',
+                username   TEXT NOT NULL,
+                password   TEXT NOT NULL,
+                updated_at TEXT
             )
         """)
         # Which new releases the ntfy ping has already mentioned (so each is announced once).

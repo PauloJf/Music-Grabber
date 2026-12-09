@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+New table `user_subsonic`; `artist_taste` gains an account column (the old one, a cache of stars, is dropped and read
+again). Created on start; no configuration changes.
+
+- **Your own Navidrome user, per account**: add your Navidrome server address, user name and password on the Account
+  page. The library player then plays and scrobbles as you, so your plays count as yours in Navidrome and reach your
+  ListenBrainz and your Wrapped; your starred songs weigh your own "Artists you may like". Accounts without one keep
+  using the installation's `NAVIDROME_*` login (or the library server), which the playlist mirror and the rescan hook
+  still use. The login is checked with Navidrome before it is saved and the password is never shown again.
+
 ## 1.8.0 (2026-12-07)
 
 New tables `lb_recordings` and `mb_releases` (created on start). No configuration changes.

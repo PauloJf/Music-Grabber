@@ -245,15 +245,18 @@ class ReleasesMixin:
                     out.setdefault(r["norm_artist"], {})[r["album"]] = r["n"]
         return out
 
-    def replace_artist_taste(self, starred: dict) -> None:
+    def replace_artist_taste(self, starred: dict, user_id: int = 0) -> None:
+        """The stars read for one account (0: the installation's library login), replacing the last read."""
         with self._connect() as conn:
-            conn.execute("DELETE FROM artist_taste")
-            conn.executemany("INSERT INTO artist_taste (norm_name, starred) VALUES (?,?)", list(starred.items()))
+            conn.execute("DELETE FROM artist_taste WHERE user_id=?", (user_id,))
+            conn.executemany("INSERT INTO artist_taste (user_id, norm_name, starred) VALUES (?,?,?)",
+                             [(user_id, k, v) for k, v in starred.items()])
             conn.commit()
 
-    def artist_taste(self) -> dict:
+    def artist_taste(self, user_id: int = 0) -> dict:
         with self._connect() as conn:
-            return {r[0]: r[1] for r in conn.execute("SELECT norm_name, starred FROM artist_taste")}
+            return {r[0]: r[1] for r in conn.execute("SELECT norm_name, starred FROM artist_taste WHERE user_id=?",
+                                                     (user_id,))}
 
     def related_due(self, ids: list[str], stale_before: str) -> list[str]:
         """Those of ``ids`` whose related artists were never read, or not since ``stale_before``."""

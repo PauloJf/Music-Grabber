@@ -2,11 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Banner, ErrorState, Pill, Skeleton } from "../components/ui";
-import { del, errorText, get, patch, post } from "../lib/api";
+import { del, errorText, get, patch, post, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
-import type { ApiKey, User } from "../lib/types";
+import type { ApiKey, NavidromeLogin, User } from "../lib/types";
 import { ListenBrainzName } from "./Wrapped";
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -31,6 +31,56 @@ function Preferences({ user }: { user: User }) {
       <label className="field"><span>Preview volume · {vol}%</span>
         <input type="range" min={0} max={100} step={5} defaultValue={vol} onMouseUp={(e) => save.mutate({ preview_volume: Number(e.currentTarget.value) / 100 })}
           onKeyUp={(e) => save.mutate({ preview_volume: Number(e.currentTarget.value) / 100 })} onTouchEnd={(e) => save.mutate({ preview_volume: Number(e.currentTarget.value) / 100 })} /></label>
+    </Section>
+  );
+}
+
+function NavidromeForm({ login }: { login: NavidromeLogin }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [url, setUrl] = useState(login.url);
+  const [username, setUsername] = useState(login.username);
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const done = (text: string) => { setPassword(""); setError(""); qc.invalidateQueries({ queryKey: ["navidrome"] }); qc.invalidateQueries({ queryKey: ["status"] }); toast.push({ kind: "ok", text }); };
+  const save = useMutation({
+    mutationFn: () => put("/api/me/navidrome", { url: url.trim(), username: username.trim(), password }),
+    onSuccess: () => done("Navidrome login saved"),
+    onError: (e) => setError(errorText(e)),
+  });
+  const remove = useMutation({
+    mutationFn: () => del("/api/me/navidrome"),
+    onSuccess: () => { setUrl(""); setUsername(""); done("Navidrome login removed"); },
+    onError: (e) => setError(errorText(e)),
+  });
+  const submit = (e: FormEvent) => { e.preventDefault(); setError(""); save.mutate(); };
+  return (
+    <form className="stack" onSubmit={submit} aria-label="Your Navidrome login">
+      {error && <div className="banner err" role="alert">{error}</div>}
+      <label className="field"><span>Server address</span>
+        <input type="url" autoComplete="off" spellCheck={false} maxLength={500} value={url} onChange={(e) => setUrl(e.target.value)}
+          placeholder={login.default_url || "https://navidrome.example"} required={!login.default_url} />
+        {login.default_url && <small className="muted">Leave it empty to use this installation's server, {login.default_url}.</small>}</label>
+      <label className="field"><span>Navidrome user name</span>
+        <input autoComplete="username" autoCapitalize="off" spellCheck={false} maxLength={128} value={username} onChange={(e) => setUsername(e.target.value)} required /></label>
+      <label className="field"><span>Navidrome password</span>
+        <input type="password" autoComplete="current-password" maxLength={500} value={password} onChange={(e) => setPassword(e.target.value)}
+          placeholder={login.password_set ? "saved: type to change it" : ""} required={!login.password_set} /></label>
+      <div className="row">
+        <button className="btn primary" disabled={save.isPending}>{save.isPending ? "Checking…" : "Save"}</button>
+        {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>}
+      </div>
+    </form>
+  );
+}
+
+function Navidrome() {
+  const login = useQuery({ queryKey: ["navidrome"], queryFn: () => get<NavidromeLogin>("/api/me/navidrome") });
+  return (
+    <Section title="Navidrome" hint="Your own Navidrome user: the player here plays and scrobbles as you, and your starred songs weigh your suggestions. Without one, this installation's login is used. The password is checked with the server, kept on this server only and never shown again.">
+      {login.isLoading ? <Skeleton rows={2} />
+        : login.isError || !login.data ? <ErrorState error={login.error} retry={() => login.refetch()} />
+        : <NavidromeForm key={`${login.data.username}|${login.data.url}|${login.data.updated_at ?? ""}`} login={login.data} />}
     </Section>
   );
 }
@@ -176,6 +226,7 @@ export default function Account() {
             <ListenBrainzName key={user.prefs.listenbrainz_user ?? ""} current={user.prefs.listenbrainz_user} />
             <div><Link to="/wrapped">Open your Wrapped</Link></div>
           </Section>
+          <Navidrome />
           <ChangePassword /></>}
       {user.role === "admin" && <Users meId={user.id} />}
       {user.role === "admin" && <ApiKeys />}

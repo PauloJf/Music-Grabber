@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { ACTIVITY, STATUS, mockApi, renderApp } from "../test-utils";
@@ -70,5 +70,24 @@ describe("account", () => {
     renderApp(<App />, { route: "/account" });
     await screen.findByText(/no personal profile/i);
     expect(screen.queryByLabelText("Theme")).toBeNull();
+  });
+
+  it("saves a Navidrome login without ever showing the password back", async () => {
+    const saved = { url: "", username: "ana", password_set: true, default_url: "http://nd:4533", updated_at: "2026-12-09T10:00:00Z" };
+    const calls = mockApi({ ...base, "GET /api/me": user("user"),
+      "GET /api/me/navidrome": { url: "", username: "", password_set: false, default_url: "http://nd:4533", updated_at: null },
+      "PUT /api/me/navidrome": (c: { body?: { password?: string } }) => c.body?.password === "wrong" ? { status: 400, body: { error: "bad_login", message: "Navidrome rejected that user name or password" } } : { ok: true, ...saved },
+      "DELETE /api/me/navidrome": { ok: true, url: "", username: "", password_set: false, default_url: "http://nd:4533" } });
+    renderApp(<App />, { route: "/account" });
+    await screen.findByText(/this installation's server, http:\/\/nd:4533/);
+    fill("Navidrome user name", "ana"); fill("Navidrome password", "wrong");
+    const nd = () => within(screen.getByRole("form", { name: "Your Navidrome login" }));
+    fireEvent.click(nd().getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/rejected/);
+    fill("Navidrome password", "ana-pw");
+    fireEvent.click(nd().getByRole("button", { name: "Save" }));
+    await screen.findByText("Navidrome login saved");
+    expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ url: "", username: "ana", password: "ana-pw" });
+    expect((screen.getByLabelText("Navidrome password") as HTMLInputElement).value).toBe("");
   });
 });

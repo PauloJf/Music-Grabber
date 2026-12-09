@@ -27,9 +27,9 @@ from .providers.ytdlp import YtDlpProvider
 from .path_template import render
 from .text import normalize_artist, normalize_title
 from .spotify import SpotifyAuthError, SpotifyError, parse_playlist_id
-from .subsonic import SubsonicError
+from .subsonic import SubsonicError, call as subsonic_call
 from .transcode import PROFILES
-from .wiring import build_player
+from .wiring import build_player, default_subsonic_url
 
 log = logging.getLogger(__name__)
 
@@ -150,10 +150,11 @@ class Ops:
         self._media: dict = {}                           # (ListenBrainz user, year) -> (when, Deezer previews/photos)
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
+        self._players: dict = {}                         # user id -> (their login, their SubsonicPlayer)
         self._lock = threading.Lock()
 
     # ── status ────────────────────────────────────────────────────────────────
-    def status(self) -> dict:
+    def status(self, user_id: int = 0) -> dict:
         db = self.db
         playlists = db.list_playlists()
         pipe = self.svc.pool.pipeline
@@ -182,7 +183,7 @@ class Ops:
             },
             "dry_run": bool(self.config.get("grab_dry_run")),
             "releases_enabled": bool(self.config.get("releases_enabled")),
-            "player": self.player_info(),
+            "player": self.player_info(user_id),
         }
 
     def stats_summary(self) -> dict:
@@ -1276,15 +1277,75 @@ class Ops:
         return hits[0] if hits and kind == "track" and not strict else None
 
     # ── the web player (plays the library through the Subsonic server) ─────────
-    def player(self):
-        """The SubsonicPlayer, or None when no Subsonic server is configured (NAVIDROME_* or LIBRARY_*)."""
+    def player(self, user_id: int = 0):
+        """The SubsonicPlayer for an account: its own Navidrome login when it has one, else the installation's
+        (NAVIDROME_* or LIBRARY_*). None when there is neither."""
+        login = self.db.get_user_subsonic(user_id)
+        url = login and (login["url"] or default_subsonic_url(self.config))
+        if login and url:
+            key = (url, login["username"], login["password"])
+            cached = self._players.get(user_id)
+            if not cached or cached[0] != key:
+                from .player import SubsonicPlayer
+                cached = self._players[user_id] = (key, SubsonicPlayer(url, user=login["username"],
+                                                                       password=login["password"], label="account"))
+            return cached[1]
         if self._player is None:
             self._player = build_player(self.config) or False
         return self._player or None
 
-    def player_info(self) -> dict:
-        p = self.player()
+    def player_info(self, user_id: int = 0) -> dict:
+        p = self.player(user_id)
         return {"enabled": p is not None, "server": p.label if p else None}
+
+    # ── an account's own Navidrome login (the player and the stars use it) ────
+    def _need_account(self, user_id: int) -> None:
+        if not user_id:
+            raise OpsError("no_account", "the shared API token has no account; sign in with one", 409)
+
+    def subsonic_login(self, user_id: int) -> dict:
+        """What the Account page shows: never the password, only whether one is saved."""
+        self._need_account(user_id)
+        login = self.db.get_user_subsonic(user_id) or {}
+        return {"url": login.get("url", ""), "username": login.get("username", ""), "password_set": bool(login),
+                "default_url": default_subsonic_url(self.config), "updated_at": login.get("updated_at")}
+
+    def subsonic_login_set(self, user_id: int, url, username, password) -> dict:
+        """Save an account's Navidrome login once the server accepts it. An empty password keeps the saved one."""
+        self._need_account(user_id)
+        url = str(url or "").strip().rstrip("/")
+        username = str(username or "").strip()
+        password = password if isinstance(password, str) else ""
+        if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc):
+            raise OpsError("invalid_login", "the server address must start with http:// or https://")
+        if not username or len(username) > 128 or len(url) > 500 or len(password) > 500:
+            raise OpsError("invalid_login", "enter your Navidrome user name and password")
+        saved = self.db.get_user_subsonic(user_id)
+        if not password:
+            if not saved:
+                raise OpsError("invalid_login", "enter your Navidrome password")
+            password = saved["password"]
+        server = url or default_subsonic_url(self.config)
+        if not server:
+            raise OpsError("invalid_login", "enter the server address: this installation has no Navidrome set")
+        try:
+            subsonic_call(server, "ping", timeout=10, user=username, password=password)
+        except SubsonicError as exc:
+            if exc.code in (40, 41, 42, 43, 44) or exc.status in (401, 403):
+                raise OpsError("bad_login", "Navidrome rejected that user name or password", 400) from None
+            raise OpsError("subsonic_unreachable", f"could not reach the server: {exc}", 502) from None
+        self.db.set_user_subsonic(user_id, url, username, password)
+        self._players.pop(user_id, None)
+        releases = getattr(self.svc, "releases", None)
+        if releases:
+            releases.request()                           # read their stars soon
+        return {"ok": True, **self.subsonic_login(user_id)}
+
+    def subsonic_login_remove(self, user_id: int) -> dict:
+        self._need_account(user_id)
+        self.db.delete_user_subsonic(user_id)
+        self._players.pop(user_id, None)
+        return {"ok": True, **self.subsonic_login(user_id)}
 
     @staticmethod
     def _play_view(r: dict) -> dict:
@@ -1310,16 +1371,16 @@ class Ops:
             raise OpsError("invalid_count", "n must be a number", 400) from None
         return {"tracks": [self._play_view(r) for r in self.db.library_random(n)]}
 
-    def _need_player(self):
-        p = self.player()
+    def _need_player(self, user_id: int = 0):
+        p = self.player(user_id)
         if p is None:
-            raise OpsError("player_off", "the player needs a Subsonic server: set NAVIDROME_URL, NAVIDROME_USER and "
-                           "NAVIDROME_PASS (or LIBRARY_INDEX=opensubsonic)", 409)
+            raise OpsError("player_off", "the player needs a Subsonic server: add your Navidrome login in Account, or "
+                           "set NAVIDROME_URL, NAVIDROME_USER and NAVIDROME_PASS (or LIBRARY_INDEX=opensubsonic)", 409)
         return p
 
-    def player_song(self, path: str) -> dict:
+    def player_song(self, path: str, user_id: int = 0) -> dict:
         """The server's song id for one library file."""
-        p = self._need_player()
+        p = self._need_player(user_id)
         row = self.db.library_track(str(path or ""))
         if not row:
             raise _not_found("track")
@@ -1331,17 +1392,18 @@ class Ops:
             raise OpsError("not_on_server", "the Subsonic server has no song for this file (yet)", 404)
         return {"id": sid}
 
-    def player_open(self, song_id: str, range_header: str = ""):
+    def player_open(self, song_id: str, range_header: str = "", user_id: int = 0):
         """The server's audio response for a song id (the API relays it and closes it)."""
         try:
-            return self._need_player().open_stream(str(song_id), range_header)
+            return self._need_player(user_id).open_stream(str(song_id), range_header)
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
 
-    def player_scrobble(self, path: str, submission: bool) -> dict:
-        sid = self.player_song(path)["id"]
+    def player_scrobble(self, path: str, submission: bool, user_id: int = 0) -> dict:
+        """Records the play on the account's own Navidrome login when it has one, so it counts as theirs."""
+        sid = self.player_song(path, user_id)["id"]
         try:
-            self._need_player().scrobble(sid, bool(submission))
+            self._need_player(user_id).scrobble(sid, bool(submission))
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
         return {"ok": True}

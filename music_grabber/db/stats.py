@@ -45,5 +45,5 @@ class StatsMixin:
                 "releases_announced": one("SELECT COUNT(*) FROM release_notified"),
                 "releases_announced_week": one("SELECT COUNT(*) FROM release_notified WHERE notified_at >= ?", since_iso),
                 "dismissed": one("SELECT COUNT(*) FROM item_dismissals"),
-                "artists_starred": one("SELECT COUNT(*) FROM artist_taste WHERE starred > 0"),
+                "artists_starred": one("SELECT COUNT(DISTINCT norm_name) FROM artist_taste WHERE starred > 0"),
             }

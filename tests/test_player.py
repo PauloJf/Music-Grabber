@@ -1,6 +1,8 @@
 """The web player: song ids, the signed stream relay (Range included), scrobbles and the track lists,
 against a loopback fake of Navidrome. Nothing leaves the machine."""
 
+import hashlib
+
 import pytest
 from fake_servers import FakeServer, Reply
 from test_mirror import failed, ok
@@ -28,16 +30,26 @@ ROWS = [
 class FakeNav:
     """search3 (an empty query pages everything; a query filters titles), stream (with Range) and scrobble."""
 
-    def __init__(self, paths, user_ok=True):
+    def __init__(self, paths, user_ok=True, accounts=None):
         self.songs = [{"id": f"nd-{i}", "path": p, "title": p.rsplit(" - ", 1)[-1].rsplit(".", 1)[0], "artist": "Band"}
                       for i, p in enumerate(paths)]
         self.user_ok = user_ok
+        self.accounts = accounts            # {user: password}: checked against the salted token when set
         self.scrobbles: list = []
+        self.starred: dict = {}             # user -> starred songs
 
     def handler(self, req):
+        q, name = req.query, req.path.rsplit("/", 1)[-1]
+        if self.accounts is not None:
+            pw = self.accounts.get(q.get("u", ""))
+            if pw is None or hashlib.md5((pw + q.get("s", "")).encode()).hexdigest() != q.get("t"):
+                return Reply(200, failed(40, "Wrong username or password"))
         if not self.user_ok:
             return Reply(200, failed(40, "Wrong username or password"))
-        q, name = req.query, req.path.rsplit("/", 1)[-1]
+        if name == "ping":
+            return ok()
+        if name == "getStarred2":
+            return ok(starred2={"song": self.starred.get(q.get("u"), [])})
         if name == "search3":
             hits = [s for s in self.songs if q.get("query", "").casefold() in s["title"].casefold()]
             off, n = int(q.get("songOffset", 0)), int(q.get("songCount", 20))
@@ -53,7 +65,7 @@ class FakeNav:
                                                               "Content-Range": f"bytes {a}-{b}/{len(AUDIO)}"})
             return Reply(200, raw=AUDIO, headers={"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes"})
         if name == "scrobble":
-            self.scrobbles.append((q["id"], q["submission"]))
+            self.scrobbles.append((q["id"], q["submission"]) if self.accounts is None else (q.get("u"), q["id"], q["submission"]))
             return ok()
         return Reply(404, {})
 
@@ -134,7 +146,7 @@ def test_a_search_miss_walks_the_library_but_not_on_every_request(nav):
 def test_the_stream_link_is_signed_and_relays_audio_with_ranges(client, nav):
     fake, srv = nav
     r = client.post("/api/player/stream", json={"path": "Band/LP/01 - One.mp3"}, headers=H)
-    assert r.status_code == 200 and r.json["url"].startswith("/api/player/stream/nd-0?exp=")
+    assert r.status_code == 200 and r.json["url"].startswith("/api/player/stream/0/nd-0?exp=")
     assert "s3cret" not in r.get_data(as_text=True)
     url = r.json["url"]
     full = client.get(url)                                                                       # no bearer: signed
@@ -145,7 +157,8 @@ def test_the_stream_link_is_signed_and_relays_audio_with_ranges(client, nav):
     assert srv.calls("/rest/stream")[-1].headers["Range"] == "bytes=10-19"
     assert client.get(url.replace("sig=", "sig=0")).status_code == 404                           # tampered
     assert client.get(url.replace("nd-0", "nd-1")).status_code == 404                            # another song
-    assert client.get("/api/player/stream/nd-0").status_code == 404                              # unsigned
+    assert client.get("/api/player/stream/0/nd-0").status_code == 404                            # unsigned
+    assert client.get(url.replace("/0/nd-0", "/1/nd-0")).status_code == 404                     # another account
     assert client.get("/api/player/artist?name=Band").status_code == 401                         # the rest needs a login
 
 
@@ -187,3 +200,76 @@ def test_shuffle_all_returns_random_library_tracks(client):
     assert {t["path"] for t in r.json["tracks"]} <= {row["path"] for row in ROWS}
     assert len(client.get("/api/player/random?n=9999", headers=H).json["tracks"]) == len(ROWS)
     assert client.get("/api/player/random?n=x", headers=H).status_code == 400
+
+
+# ── each account's own Navidrome login ─────────────────────────────────────────────────
+def _sign_in(client, name):
+    r = client.post("/api/auth/login", json={"username": name, "password": "correct-horse-battery"})
+    assert r.status_code == 200, r.json
+    return {"Authorization": f"Bearer {r.json['token']}"}
+
+
+@pytest.fixture
+def household(tmp_path):
+    """The installation plays as "house"; ana and rui are accounts here with their own Navidrome users."""
+    fake = FakeNav(PATHS, accounts={"house": "house-pw", "ana": "ana-pw", "rui": "rui-pw"})
+    with FakeServer(fake.handler) as srv:
+        client, ops = make_app(tmp_path, navidrome_url=srv.url, navidrome_user="house", navidrome_pass="house-pw")
+        r = client.post("/api/auth/setup", json={"username": "ana", "password": "correct-horse-battery", "api_token": TOKEN})
+        assert r.status_code == 201, r.json
+        ana = {"Authorization": f"Bearer {r.json['token']}"}
+        assert client.post("/api/users", json={"username": "rui", "password": "correct-horse-battery"}, headers=ana).status_code == 201
+        yield fake, srv, client, ops, ana, _sign_in(client, "rui")
+
+
+def test_an_account_saves_its_own_navidrome_login_and_never_sees_the_password(household):
+    fake, srv, client, ops, ana, rui = household
+    r = client.get("/api/me/navidrome", headers=ana)
+    assert r.json == {"url": "", "username": "", "password_set": False, "default_url": srv.url, "updated_at": None}
+    bad = client.put("/api/me/navidrome", json={"username": "ana", "password": "nope"}, headers=ana)
+    assert bad.status_code == 400 and bad.json["error"] == "bad_login" and ops.db.get_user_subsonic(1) is None
+    assert client.put("/api/me/navidrome", json={"url": "ftp://x", "username": "ana", "password": "ana-pw"},
+                      headers=ana).json["error"] == "invalid_login"
+    assert client.put("/api/me/navidrome", json={"username": "ana"}, headers=ana).json["error"] == "invalid_login"
+    r = client.put("/api/me/navidrome", json={"username": " ana ", "password": "ana-pw"}, headers=ana)
+    assert r.status_code == 200 and r.json["username"] == "ana" and r.json["password_set"] is True
+    assert "ana-pw" not in r.get_data(as_text=True) and "ana-pw" not in client.get("/api/me/navidrome", headers=ana).get_data(as_text=True)
+    # an empty password keeps the saved one (the form never shows it)
+    r = client.put("/api/me/navidrome", json={"url": srv.url + "/", "username": "ana", "password": ""}, headers=ana)
+    assert r.status_code == 200 and r.json["url"] == srv.url and ops.db.get_user_subsonic(1)["password"] == "ana-pw"
+    assert client.get("/api/me/navidrome", headers=rui).json["password_set"] is False         # rui's is separate
+    assert client.get("/api/me/navidrome", headers=H).json["error"] == "no_account"            # the API token has none
+    assert client.delete("/api/me/navidrome", headers=ana).json["password_set"] is False
+
+
+def test_the_player_streams_and_scrobbles_as_the_signed_in_account(household):
+    fake, srv, client, ops, ana, rui = household
+    client.put("/api/me/navidrome", json={"username": "ana", "password": "ana-pw"}, headers=ana)
+    assert client.get("/api/status", headers=ana).json["player"] == {"enabled": True, "server": "account"}
+    assert client.get("/api/status", headers=rui).json["player"] == {"enabled": True, "server": "navidrome"}
+    for h in (ana, rui, H):
+        client.post("/api/player/scrobble", json={"path": ROWS[1]["path"], "submission": True}, headers=h)
+    assert fake.scrobbles == [("ana", "nd-1", "true"), ("house", "nd-1", "true"), ("house", "nd-1", "true")]
+    url = client.post("/api/player/stream", json={"path": ROWS[0]["path"]}, headers=ana).json["url"]
+    assert url.startswith("/api/player/stream/1/nd-0?") and client.get(url).data == AUDIO
+    assert srv.calls("/rest/stream")[-1].query["u"] == "ana"
+    # a changed password is picked up; a removed login falls back to the installation's
+    fake.accounts["ana"] = "new-pw"
+    client.put("/api/me/navidrome", json={"username": "ana", "password": "new-pw"}, headers=ana)
+    assert client.get(url).status_code == 200 and srv.calls("/rest/stream")[-1].query["u"] == "ana"
+    client.delete("/api/me/navidrome", headers=ana)
+    assert client.get(url).status_code == 200 and srv.calls("/rest/stream")[-1].query["u"] == "house"
+
+
+def test_stars_are_read_per_account_and_weigh_only_that_accounts_suggestions(household):
+    from music_grabber.releases import ReleaseTracker
+    from music_grabber.suggest import taste
+    fake, srv, client, ops, ana, rui = household
+    ops.config.update(library_index="opensubsonic", library_url=srv.url, library_user="house", library_pass="house-pw")
+    fake.starred = {"house": [{"artist": "Band"}], "ana": [{"artist": "Solo"}] * 3}
+    client.put("/api/me/navidrome", json={"username": "ana", "password": "ana-pw"}, headers=ana)
+    ReleaseTracker(ops.config, ops.db)._read_stars()
+    assert taste(ops.db, 1) == {"solo": 3}                       # ana: her own stars
+    assert taste(ops.db, 2) == {"band": 1} == taste(ops.db, 0)   # rui has no login: the installation's
+    client.delete("/api/me/navidrome", headers=ana)
+    assert ops.db.artist_taste(1) == {} and taste(ops.db, 1) == {"band": 1}
