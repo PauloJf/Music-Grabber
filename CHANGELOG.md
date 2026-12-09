@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.9.1 (2026-12-09)
+
+No schema or configuration changes.
 
 - **Test your Navidrome login** before saving it: a Test button on the Account page signs in with what you typed (or
   the saved password) and says which server answered, without saving anything (`POST /api/me/navidrome/test`).
