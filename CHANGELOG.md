@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.10.0 (2026-12-09)
+
+No schema or configuration changes.
 
 - **Your top 50 on every Wrapped year**: the year's 50 most played tracks, matched to your library. Play, shuffle or
   queue the ones you have with the library player. The ones you don't have any more are listed with a **Find it** link
