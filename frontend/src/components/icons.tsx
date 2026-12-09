@@ -23,3 +23,5 @@ export const Next = (p: SVGProps<SVGSVGElement>) => <svg {...base} fill="current
 export const Prev = (p: SVGProps<SVGSVGElement>) => <svg {...base} fill="currentColor" stroke="none" {...p}><path d="M18 5v14l-9-7zM5 5h3v14H5z" /></svg>;
 export const Shuffle = I("M3 7h4l10 10h4M3 17h4l3-3m4-4l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3");
 export const ListIcon = I("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01");
+export const ChevronDown = I("M6 9l6 6 6-6");
+export const Expand = I("M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7");

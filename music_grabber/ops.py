@@ -10,11 +10,12 @@ import os
 import secrets
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import accounts, deezer_catalog, library_browse, library_covers, suggest
+from . import accounts, deezer_catalog, library_browse, library_covers, lrclib, suggest
 from .config import SECRET_KEYS, __version__, masked, save_settings, settings_file_path
 from .db import GRAB_TERMINAL
 from .library_covers import CoverCache
@@ -151,6 +152,7 @@ class Ops:
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
         self._players: dict = {}                         # user id -> (their login, their SubsonicPlayer)
+        self._lyrics: OrderedDict = OrderedDict()        # library path -> lyrics (or None), the last few looked up
         self._lock = threading.Lock()
 
     # ── status ────────────────────────────────────────────────────────────────
@@ -1436,6 +1438,46 @@ class Ops:
             return self._need_player(user_id).open_stream(str(song_id), range_header)
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
+
+    def player_track(self, path: str, user_id: int = 0) -> dict:
+        """What the full-screen player shows for one library track: its tags, every artist it credits and its
+        lyrics (the Subsonic server's first, LRCLIB's otherwise; ``None`` when neither has them)."""
+        row = self.db.library_track(str(path or ""))
+        if not row:
+            raise _not_found("track")
+        return {**self._play_view(row), "album_artist": library_browse.owner_of(row), "year": row.get("year"),
+                "track_no": row.get("track_no"), "disc_no": row.get("disc_no"),
+                "artists": library_browse.credited(row), "lyrics": self._track_lyrics(row, user_id)}
+
+    def _track_lyrics(self, row: dict, user_id: int = 0) -> Optional[dict]:
+        path = row["path"]
+        if path in self._lyrics:
+            self._lyrics.move_to_end(path)
+            return self._lyrics[path]
+        found, reached = None, True
+        if self.player(user_id) is not None:
+            try:
+                sid = self.player_song(path, user_id)["id"]
+                found = self.player(user_id).lyrics(sid)
+                if found:
+                    found["source"] = "server"
+            except (OpsError, SubsonicError):
+                reached = False                          # try LRCLIB now; ask the server again next time
+        if not found:
+            got = lrclib.fetch_lyrics(row.get("artist") or row.get("album_artist") or "", row.get("title") or "",
+                                      row.get("album") or "", row.get("duration_ms"))
+            if got and got.get("instrumental"):
+                found = {"synced": False, "lines": [], "instrumental": True, "source": "lrclib"}
+            elif got:
+                lines = lrclib.parse_lrc(got["synced"]) if got.get("synced") else []
+                found = ({"synced": True, "lines": lines} if lines else
+                         {"synced": False, "lines": [{"t": None, "text": t.strip()} for t in got["plain"].splitlines()]})
+                found["source"] = "lrclib"
+        if found or reached:
+            self._lyrics[path] = found
+            while len(self._lyrics) > 200:
+                self._lyrics.popitem(last=False)
+        return found
 
     def player_scrobble(self, path: str, submission: bool, user_id: int = 0) -> dict:
         """Records the play on the account's own Navidrome login when it has one, so it counts as theirs."""

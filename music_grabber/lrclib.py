@@ -8,6 +8,7 @@ best-effort and must never fail a caller's pipeline.
 """
 
 import logging
+import re
 
 import requests
 
@@ -86,3 +87,27 @@ def fetch_lyrics(artist: str, title: str, album: str = "",
     except Exception as exc:
         log.warning("LRCLIB lookup failed for %s – %s: %s", artist, title, exc)
         return None
+
+
+_LRC_LINE_TS = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
+_LRC_TAG = re.compile(r"^\[(offset):\s*([+-]?\d+)\]\s*$", re.IGNORECASE)
+
+
+def parse_lrc(text: str) -> list[dict]:
+    """LRC text as ``[{'t': seconds, 'text': str}]`` in time order. A line with several timestamps repeats; an
+    ``[offset:ms]`` tag shifts every line (positive: sooner); metadata tags ([ar:], [ti:]...) and untimed lines are dropped."""
+    offset, out = 0.0, []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        tag = _LRC_TAG.match(line)
+        if tag:
+            offset = int(tag.group(2)) / 1000
+            continue
+        stamps, pos = [], 0
+        while (m := _LRC_LINE_TS.match(line, pos)):
+            stamps.append(int(m.group(1)) * 60 + float(m.group(2).replace(":", ".")))
+            pos = m.end()
+        words = line[pos:].strip()
+        out += [{"t": round(max(0.0, s - offset), 3), "text": words} for s in stamps]
+    out.sort(key=lambda x: x["t"])
+    return out

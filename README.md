@@ -332,6 +332,9 @@ The web UI can play your own library through your Subsonic server, Navidrome:
   **Add to queue**, tap a track to play from there, or **Shuffle all** (next to the Library tabs) for the whole
   library in random order, fetched 100 at a time as it plays. A player bar sits above the tabs with the queue
   (jump, remove, clear), and the lock screen and headphone buttons work on a phone.
+- **Full screen**: tap the track in the player bar for a large cover, the credited artists, album and year (links into
+  the library), and the lyrics (synced ones follow the song; tap a line to jump there) or what plays next. Lyrics come
+  from Navidrome (embedded or `.lrc`), else from LRCLIB, which is then sent the artist, title, album and duration.
 - **Through Navidrome, not the disk**: Music Grabber finds each file's Navidrome song (by path, then ISRC, then artist
   and title, like the playlist mirror; never a guess) and relays Navidrome's `stream` from a signed link that lasts 12
   hours, Range requests included, so seeking works. The browser never sees the Navidrome credentials.
@@ -350,7 +353,8 @@ The web UI can play your own library through your Subsonic server, Navidrome:
 - **API:** `POST /api/player/stream` `{path}` (a signed stream link; `404 not_on_server` when Navidrome has no song for
   the file, `409 player_off` without a server), `GET /api/player/stream/<account>/<id>?exp=&sig=` (open, like covers
   and clips: the signature is the key, and it plays through that account's login), `POST /api/player/scrobble`
-  `{path, submission}`, `GET /api/player/artist?name=` and `GET /api/player/random?n=` (at most 500).
+  `{path, submission}`, `GET /api/player/artist?name=`, `GET /api/player/random?n=` (at most 500) and
+  `GET /api/player/track?path=` (the full-screen details: credited artists, year, lyrics).
   `GET /api/status` says whether it is on for you (`player`; `server` is `account` with your own login).
   `GET`/`PUT`/`DELETE /api/me/navidrome` read (never the password: `password_set`), check and save
   `{url, username, password}` (an empty password keeps the saved one; `400 bad_login` when Navidrome refuses it), and

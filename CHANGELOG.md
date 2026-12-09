@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+No schema or configuration changes.
+
+- **A full-screen player**: tap the track in the player bar (or the full-screen button) for the cover large, every
+  artist the track credits and its album and year (each a link into the library), the controls with times, and the
+  lyrics beside them, or what plays next. Synced lyrics follow the song and a tap on a line jumps there. Lyrics come
+  from Navidrome (embedded tags and `.lrc` files, through OpenSubsonic `getLyricsBySongId`), or from LRCLIB when the
+  server has none (`GET /api/player/track?path=`).
+
 ## 1.10.0 (2026-12-09)
 
 No schema or configuration changes.

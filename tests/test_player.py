@@ -37,6 +37,8 @@ class FakeNav:
         self.accounts = accounts            # {user: password}: checked against the salted token when set
         self.scrobbles: list = []
         self.starred: dict = {}             # user -> starred songs
+        self.lyrics: dict = {}              # song id -> structuredLyrics; None: the call is not offered
+        self.lyric_calls = 0
 
     def handler(self, req):
         q, name = req.query, req.path.rsplit("/", 1)[-1]
@@ -64,6 +66,11 @@ class FakeNav:
                 return Reply(206, raw=AUDIO[a:b + 1], headers={"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes",
                                                               "Content-Range": f"bytes {a}-{b}/{len(AUDIO)}"})
             return Reply(200, raw=AUDIO, headers={"Content-Type": "audio/mpeg", "Accept-Ranges": "bytes"})
+        if name == "getLyricsBySongId":
+            self.lyric_calls += 1
+            if self.lyrics is None:
+                return Reply(200, failed(0, "unknown endpoint"))
+            return ok(lyricsList={"structuredLyrics": self.lyrics.get(q.get("id"), [])})
         if name == "scrobble":
             self.scrobbles.append((q["id"], q["submission"]) if self.accounts is None else (q.get("u"), q["id"], q["submission"]))
             return ok()
@@ -183,6 +190,52 @@ def test_scrobbles_mark_now_playing_and_record_plays(client, nav):
     assert client.post("/api/player/scrobble", json={"path": ROWS[1]["path"]}, headers=H).json == {"ok": True}
     client.post("/api/player/scrobble", json={"path": ROWS[1]["path"], "submission": True}, headers=H)
     assert nav[0].scrobbles == [("nd-1", "false"), ("nd-1", "true")]
+
+
+# ── the full-screen player: details and lyrics ──────────────────────────────────────────
+@pytest.fixture
+def no_lrclib(monkeypatch):
+    asked = []
+    monkeypatch.setattr("music_grabber.lrclib.fetch_lyrics", lambda *a: asked.append(a) or None)
+    return asked
+
+
+def test_track_details_name_every_credited_artist(client, no_lrclib):
+    r = client.get("/api/player/track", query_string={"path": ROWS[3]["path"]}, headers=H)
+    assert r.status_code == 200
+    j = r.json
+    assert (j["title"], j["album"], j["album_artist"], j["year"]) == ("Guest", "Comp", "Other", 2030)
+    assert j["artists"] == ["Other", "Band"] and j["lyrics"] is None
+    assert client.get("/api/player/track?path=nope.mp3", headers=H).status_code == 404
+
+
+def test_synced_lyrics_come_from_the_server_with_its_offset_and_are_remembered(client, nav, no_lrclib):
+    nav[0].lyrics = {"nd-0": [
+        {"lang": "eng", "synced": False, "line": [{"value": "plain one"}]},
+        {"lang": "eng", "synced": True, "offset": 500, "line": [{"start": 1000, "value": "first"}, {"start": 4200, "value": "second"}]},
+    ]}
+    for _ in range(2):
+        j = client.get("/api/player/track", query_string={"path": ROWS[0]["path"]}, headers=H).json
+        assert j["lyrics"] == {"synced": True, "source": "server", "lines": [{"t": 0.5, "text": "first"}, {"t": 3.7, "text": "second"}]}
+    assert nav[0].lyric_calls == 1 and no_lrclib == []
+
+
+def test_lrclib_fills_in_when_the_server_has_no_lyrics(client, nav, monkeypatch):
+    nav[0].lyrics = None                                                     # a plain Subsonic server
+    monkeypatch.setattr("music_grabber.lrclib.fetch_lyrics", lambda *a: {
+        "plain": "a\nb", "synced": "[ti:Two]\n[00:01.50]a\n[00:03.00][00:09.00]b\n", "instrumental": False})
+    j = client.get("/api/player/track", query_string={"path": ROWS[1]["path"]}, headers=H).json
+    assert j["lyrics"] == {"synced": True, "source": "lrclib",
+                           "lines": [{"t": 1.5, "text": "a"}, {"t": 3.0, "text": "b"}, {"t": 9.0, "text": "b"}]}
+    monkeypatch.setattr("music_grabber.lrclib.fetch_lyrics", lambda *a: {"plain": "x\ny", "synced": "", "instrumental": False})
+    j = client.get("/api/player/track", query_string={"path": ROWS[2]["path"]}, headers=H).json
+    assert j["lyrics"] == {"synced": False, "source": "lrclib", "lines": [{"t": None, "text": "x"}, {"t": None, "text": "y"}]}
+
+
+def test_lrc_parsing_handles_offsets_tags_and_repeats():
+    from music_grabber.lrclib import parse_lrc
+    assert parse_lrc("[ar:X]\n[offset:+1000]\n[00:02.00]hi\n[01:00.5][00:01]\nno time") == [
+        {"t": 0.0, "text": ""}, {"t": 1.0, "text": "hi"}, {"t": 59.5, "text": ""}]
 
 
 # ── what to play ────────────────────────────────────────────────────────────────────────

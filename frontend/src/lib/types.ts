@@ -198,3 +198,11 @@ export interface WrappedYear {
   year: number; listenbrainz_user: string; state: "ready" | "fetching" | "error"; fetched?: number; error: string;
   refreshing?: boolean; updated_at?: string; final?: boolean; wrapped?: Wrapped;
 }
+
+/** The full-screen player's details for one library track. ``t`` is in seconds, null in unsynced lyrics. */
+export interface LyricLine { t: number | null; text: string }
+export interface Lyrics { synced: boolean; lines: LyricLine[]; source: "server" | "lrclib"; instrumental?: boolean }
+export interface TrackDetails {
+  path: string; title: string; artist: string; album: string; album_artist: string; duration_ms: number | null;
+  year: number | null; track_no: number | null; disc_no: number | null; artists: string[]; lyrics: Lyrics | null;
+}
