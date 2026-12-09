@@ -78,6 +78,16 @@ def validate_api(config: dict) -> None:
                           "(python -c \"import secrets; print(secrets.token_urlsafe(32))\")")
 
 
+def default_subsonic_url(config: dict) -> str:
+    """The server an account's own Navidrome login points at when it names none: NAVIDROME_URL, else the
+    library index's server (LIBRARY_INDEX=opensubsonic). Empty when neither is set."""
+    if config.get("navidrome_url"):
+        return config["navidrome_url"]
+    if (config.get("library_index") or "").lower() == "opensubsonic":
+        return config.get("library_url") or ""
+    return ""
+
+
 def build_player(config: dict):
     """The Subsonic server the web player streams from: Navidrome (NAVIDROME_*) when it is set up, else the
     library index's server (LIBRARY_INDEX=opensubsonic). None when neither is: the player is then off."""

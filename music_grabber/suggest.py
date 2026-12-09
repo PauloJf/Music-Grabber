@@ -30,9 +30,15 @@ def same_album(a: str, b: str) -> bool:
     return a == b or (min(len(a), len(b)) >= 5 and (a in b or b in a))
 
 
-def seeds(db, limit: int = SEEDS) -> list[dict]:
+def taste(db, user_id: int = 0) -> dict:
+    """Starred songs per artist: the account's own Navidrome stars when it has a login there, else the
+    installation's (the library login)."""
+    return db.artist_taste(user_id if user_id and db.get_user_subsonic(user_id) else 0)
+
+
+def seeds(db, limit: int = SEEDS, user_id: int = 0) -> list[dict]:
     """Your top artists as [{norm, name, dz_id, weight}]: tracks owned and tracks starred, damped by log."""
-    owned, starred = db.library_artist_counts(), db.artist_taste()
+    owned, starred = db.library_artist_counts(), taste(db, user_id)
     out = []
     for a in db.active_mapped():
         w = math.log2(1 + owned.get(a["norm"], 0)) + 2 * math.log2(1 + starred.get(a["norm"], 0))
@@ -73,7 +79,7 @@ def gaps(db, user_id: int, per_artist: int = GAPS_PER_ARTIST, limit: int = 60) -
 
 
 def artists(db, user_id: int, limit: int = 24) -> list[dict]:
-    seed = {s["dz_id"]: s for s in seeds(db)}
+    seed = {s["dz_id"]: s for s in seeds(db, user_id=user_id)}
     have = {a["dz_id"] for a in db.active_mapped()}
     hidden, dismissed = _hidden(db, user_id), db.dismissed_refs(user_id, "artist")
     followed = {p["dz_artist_id"] for p in db.get_artist_prefs(user_id) if p["follow"]}

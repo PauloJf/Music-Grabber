@@ -308,8 +308,9 @@ out in the last 90 days, newest first. Queue a whole album from its page as usua
   that you own at most half of when Deezer gives the album's length ("you have 2 of 10"). A deluxe edition
   counts as the album; singles and EPs are not suggested. Up to 5 per artist, newest first.
 - **Artists you may like**: Deezer's "fans also like" lists for your top 30 artists, weighted by how many
-  tracks you own and, with `LIBRARY_INDEX=opensubsonic`, how many you **starred** (read from BPM Tagger or
-  Navidrome with the library key: that is that library user's taste, not each Grabber account's). Artists
+  tracks you own and how many you **starred**: your own Navidrome stars when your account has a Navidrome login
+  (Account page), else those of the installation's library login (`LIBRARY_INDEX=opensubsonic`, BPM Tagger or
+  Navidrome). Artists
   you own, follow, hid or dismissed never appear; each tile says who it is "because" of.
 - **Switches**, all in Settings (*New releases and suggestions*) and applied at once, no restart: the
   master switch (`RELEASES_ENABLED`), `SUGGEST_GAPS`, `SUGGEST_ARTISTS`, `SUGGEST_STARS`. Switching a part off
@@ -336,13 +337,24 @@ The web UI can play your own library through your Subsonic server, Navidrome:
   hours, Range requests included, so seeking works. The browser never sees the Navidrome credentials.
 - **Plays count**: it scrobbles to Navidrome (now playing at the start; a play at half the track, at most four
   minutes in), so plays reach ListenBrainz or Last.fm if Navidrome forwards them.
-- **Setup**: nothing new. It uses `NAVIDROME_URL`, `NAVIDROME_USER` and `NAVIDROME_PASS`, else the library server of
-  `LIBRARY_INDEX=opensubsonic`. With neither, the buttons are not shown. A file Navidrome has not scanned yet is
-  skipped with a note.
+- **Your own Navidrome user**: each account can add its Navidrome login on the Account page (server address, user
+  name, password). The player then streams and scrobbles as that user, so plays count as theirs (and reach *their*
+  ListenBrainz, and so their Wrapped), and their stars weigh their suggestions. The address can be left empty to use
+  the installation's server (`NAVIDROME_URL`, else `LIBRARY_URL`). The login is checked with a `ping` before it is
+  saved; the password is kept in the database as typed (Subsonic's token login needs it), is never sent back to the
+  browser and never logged. Deleting the account or the login removes it.
+- **Setup**: an account without its own login plays through the installation's: `NAVIDROME_URL`, `NAVIDROME_USER` and
+  `NAVIDROME_PASS`, else the library server of `LIBRARY_INDEX=opensubsonic`. With none of these, the buttons are not
+  shown. A file Navidrome has not scanned yet is skipped with a note. The playlist mirror and the rescan hook always
+  use the installation's login: the watched playlists belong to the installation, not to one account.
 - **API:** `POST /api/player/stream` `{path}` (a signed stream link; `404 not_on_server` when Navidrome has no song for
-  the file, `409 player_off` without a server), `GET /api/player/stream/<id>?exp=&sig=` (open, like covers and clips:
-  the signature is the key), `POST /api/player/scrobble` `{path, submission}`, `GET /api/player/artist?name=` and
-  `GET /api/player/random?n=` (at most 500). `GET /api/status` says whether it is on (`player`).
+  the file, `409 player_off` without a server), `GET /api/player/stream/<account>/<id>?exp=&sig=` (open, like covers
+  and clips: the signature is the key, and it plays through that account's login), `POST /api/player/scrobble`
+  `{path, submission}`, `GET /api/player/artist?name=` and `GET /api/player/random?n=` (at most 500).
+  `GET /api/status` says whether it is on for you (`player`; `server` is `account` with your own login).
+  `GET`/`PUT`/`DELETE /api/me/navidrome` read (never the password: `password_set`), check and save
+  `{url, username, password}` (an empty password keeps the saved one; `400 bad_login` when Navidrome refuses it), and
+  remove your login.
 
 ## Wrapped
 
@@ -538,14 +550,14 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `BPM_TAGGER_URL`, `BPM_TAGGER_USERNAME`, `BPM_TAGGER_PASSWORD` | | for `api`: BPM Tagger's admin login |
 | `POST_IMPORT_HOOKS` | | comma list: `mediarium`, `navidrome` |
 | `MEDIARIUM_URL`, `MEDIARIUM_API_KEY`, `MEDIARIUM_API_KEY_HEADER` | `` / `` / `X-Api-Key` | |
-| `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | for the `navidrome` hook, the playlist mirror and the library player |
+| `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | the installation's login: the `navidrome` hook, the playlist mirror, and the library player for accounts without their own login (Account page) |
 | `PLAYLIST_MIRROR` | | `navidrome` writes watched playlists to Navidrome (off when empty); see [the mirror](#spotify-playlists-in-navidrome-the-mirror) |
 | `MIRROR_PREFIX` | `Spotify: ` | prefix of the mirrored playlists' names |
 | `RELEASES_ENABLED` | `false` | turns on [New releases and suggestions](#new-releases-and-suggestions) (reads Deezer's public catalogue in the background); also a switch in Settings |
 | `SUGGEST_GAPS` | `true` | suggestions: albums you are missing from artists you own (needs `RELEASES_ENABLED`; also in Settings) |
 | `SUGGEST_ARTISTS` | `true` | suggestions: artists you may like (needs `RELEASES_ENABLED`; also in Settings) |
 | `RELEASES_NOTIFY` | `false` | one ntfy ping when new releases from your artists turn up (needs `RELEASES_ENABLED` and ntfy; also in Settings) |
-| `SUGGEST_STARS` | `true` | use the songs you starred in BPM Tagger or Navidrome to weight your taste (`LIBRARY_INDEX=opensubsonic` only; also in Settings) |
+| `SUGGEST_STARS` | `true` | use the songs you starred in Navidrome (your account's own login) or BPM Tagger/Navidrome (`LIBRARY_INDEX=opensubsonic`) to weight your taste; also in Settings |
 | `RELEASES_REFRESH_HOURS` | `24` | how often each artist's releases are re-read |
 | `HOOK_DEBOUNCE_SECONDS` / `HOOK_MAX_WAIT_SECONDS` / `HOOK_MIN_INTERVAL_SECONDS` | `45` / `600` / `60` | hook coalescing |
 | `NTFY_URL`, `NTFY_TOPIC` | | an empty topic disables ntfy |

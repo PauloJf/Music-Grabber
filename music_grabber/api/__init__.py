@@ -271,6 +271,19 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def me_prefs():
         return jsonify(ops.prefs_update(need_account(), body()))
 
+    @app.get("/api/me/navidrome")
+    def me_navidrome():
+        return jsonify(ops.subsonic_login(need_account()))
+
+    @app.put("/api/me/navidrome")
+    def me_navidrome_set():
+        b = body()
+        return jsonify(ops.subsonic_login_set(need_account(), b.get("url", ""), b.get("username", ""), b.get("password", "")))
+
+    @app.delete("/api/me/navidrome")
+    def me_navidrome_remove():
+        return jsonify(ops.subsonic_login_remove(need_account()))
+
     @app.get("/api/users")
     def users_list():
         return jsonify(ops.users_list())
@@ -426,7 +439,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     # ── status / library / settings ───────────────────────────────────────────
     @app.get("/api/status")
     def status():
-        return jsonify(ops.status())
+        return jsonify(ops.status(uid()))
 
     @app.get("/api/library")
     def library_list():
@@ -502,15 +515,17 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.post("/api/player/stream")
     def player_stream_url():
         """A signed, short-lived link to one track's audio (an <audio> element cannot send our login)."""
-        sid = ops.player_song((request.get_json(silent=True) or {}).get("path", ""))["id"]
+        owner = uid()                                 # the link plays through this account's own login
+        sid = ops.player_song((request.get_json(silent=True) or {}).get("path", ""), owner)["id"]
         name = quote(str(sid), safe="")
-        return jsonify(url=f"/api/player/stream/{name}?{library_covers.query(stream_secret, str(sid), ttl=STREAM_TTL)}")
+        signed = library_covers.query(stream_secret, f"{owner}/{sid}", ttl=STREAM_TTL)
+        return jsonify(url=f"/api/player/stream/{owner}/{name}?{signed}")
 
-    @app.get("/api/player/stream/<path:sid>")
-    def player_stream(sid):
-        if not library_covers.valid(stream_secret, sid, request.args.get("exp", ""), request.args.get("sig", "")):
+    @app.get("/api/player/stream/<int:owner>/<path:sid>")
+    def player_stream(owner, sid):
+        if not library_covers.valid(stream_secret, f"{owner}/{sid}", request.args.get("exp", ""), request.args.get("sig", "")):
             return jsonify(error="not_found", message="no such stream"), 404
-        upstream = ops.player_open(sid, request.headers.get("Range", ""))
+        upstream = ops.player_open(sid, request.headers.get("Range", ""), owner)
 
         def body():
             try:
@@ -525,7 +540,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.post("/api/player/scrobble")
     def player_scrobble():
         d = request.get_json(silent=True) or {}
-        return jsonify(ops.player_scrobble(d.get("path", ""), bool(d.get("submission"))))
+        return jsonify(ops.player_scrobble(d.get("path", ""), bool(d.get("submission")), uid()))
 
     @app.post("/api/library/refresh")
     def library_refresh():

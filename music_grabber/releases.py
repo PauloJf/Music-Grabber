@@ -19,6 +19,7 @@ from .notify import Notifier
 from .subsonic import SubsonicError, call
 from .suggest import seeds
 from .text import normalize_artist
+from .wiring import default_subsonic_url
 
 log = logging.getLogger(__name__)
 
@@ -232,7 +233,8 @@ class ReleaseTracker:
             stats["photos"] = stats.get("photos", 0) + 1
 
     def _read_related(self, stats: dict, force: bool) -> None:
-        ids = [s["dz_id"] for s in seeds(self.db)]
+        ids = list(dict.fromkeys(s["dz_id"] for uid in [0, *(r["user_id"] for r in self.db.list_user_subsonic())]
+                                 for s in seeds(self.db, user_id=uid)))
         due = self.db.related_due(ids, _stamp(0) if force else _stamp(RELATED_DAYS))
         self.more_to_do = self.more_to_do or len(due) > RELATED_BATCH
         failures = 0
@@ -250,23 +252,30 @@ class ReleaseTracker:
             stats["related"] += 1
 
     def _read_stars(self) -> None:
-        """Stars from the library server (BPM Tagger or Navidrome), counted per artist. One call; the
-        key belongs to one library user, so this is that user's taste. A failure keeps the last counts."""
+        """Stars counted per artist: the installation's library login (BPM Tagger or Navidrome) and each account's
+        own Navidrome login, one call each. A failure keeps that login's last counts."""
         cfg = self.config
-        if cfg.get("library_index") != "opensubsonic" or not cfg.get("library_url"):
-            return
+        if cfg.get("library_index") == "opensubsonic" and cfg.get("library_url"):
+            self._stars_of(0, cfg["library_url"], user=cfg.get("library_user", ""),
+                           password=cfg.get("library_pass", ""), api_key=cfg.get("library_api_key", ""))
+        fallback = default_subsonic_url(cfg)
+        for login in self.db.list_user_subsonic():
+            url = login["url"] or fallback
+            if url:
+                self._stars_of(login["user_id"], url, user=login["username"], password=login["password"])
+
+    def _stars_of(self, user_id: int, url: str, **auth) -> None:
         try:
-            inner = call(cfg["library_url"], "getStarred2", {}, user=cfg.get("library_user", ""),
-                         password=cfg.get("library_pass", ""), api_key=cfg.get("library_api_key", ""))
+            inner = call(url, "getStarred2", {}, **auth)
         except SubsonicError as exc:
-            log.warning("Could not read starred songs: %s", exc)
+            log.warning("Could not read starred songs%s: %s", f" for account {user_id}" if user_id else "", exc)
             return
         counts: dict[str, int] = {}
         for song in (inner.get("starred2") or {}).get("song") or []:
             n = normalize_artist(song.get("artist"))
             if n:
                 counts[n] = counts.get(n, 0) + 1
-        self.db.replace_artist_taste(counts)
+        self.db.replace_artist_taste(counts, user_id)
 
     def _needs_mapping(self, cand: dict, retry_before: str) -> bool:
         row = self.db.get_artist_map(cand["norm"])

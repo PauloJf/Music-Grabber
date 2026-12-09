@@ -86,7 +86,39 @@ class UsersMixin:
     def delete_user(self, user_id: int) -> bool:
         with self._connect() as conn:
             conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM user_subsonic WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM artist_taste WHERE user_id=?", (user_id,))
             cur = conn.execute("DELETE FROM users WHERE id=?", (user_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
+    # ── an account's own Navidrome (Subsonic) login ───────────────────────────
+    def get_user_subsonic(self, user_id: int) -> Optional[dict]:
+        """``{url, username, password}`` or None. The password is for the server calls only: never return it."""
+        if not user_id:
+            return None
+        with self._connect() as conn:
+            row = conn.execute("SELECT url, username, password, updated_at FROM user_subsonic WHERE user_id=?",
+                               (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_user_subsonic(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT user_id, url, username, password FROM user_subsonic ORDER BY user_id").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_user_subsonic(self, user_id: int, url: str, username: str, password: str) -> None:
+        with self._connect() as conn:
+            conn.execute("INSERT INTO user_subsonic (user_id, url, username, password, updated_at) VALUES (?,?,?,?,?) "
+                         "ON CONFLICT(user_id) DO UPDATE SET url=excluded.url, username=excluded.username, "
+                         "password=excluded.password, updated_at=excluded.updated_at",
+                         (user_id, url, username, password, _iso(_now())))
+            conn.commit()
+
+    def delete_user_subsonic(self, user_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM user_subsonic WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM artist_taste WHERE user_id=?", (user_id,))
             conn.commit()
             return cur.rowcount > 0
 
