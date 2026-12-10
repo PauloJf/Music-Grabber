@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.15.0 (2026-12-10)
 
 New table `tagger_claims`; new variable `BPM_TAGGER_API_KEY`; new route `GET /api/users/tagger-accounts`;
 `PATCH /api/users/<id>` takes `tagger_account`, and `/api/users` returns `tagger_account` and `tagger_source`.
 
 - **Each person's music in their BPM Tagger library.** With `BPM_TAGGER_URL` and `BPM_TAGGER_API_KEY` (a
-  BPM Tagger key with the `ingest` scope; needs the next BPM Tagger release), what a person queues from Browse,
+  BPM Tagger key with the `ingest` scope; needs BPM Tagger 2.24.0 or later), what a person queues from Browse,
   Discover or new releases also joins their library on BPM Tagger, songs it already had included. Their BPM
   Tagger account is the one an administrator picks on **Account → People**, else the one their own library
   login proves when it points at BPM Tagger. Queue items show it ("requested by ana for anabela"). Claims

@@ -504,7 +504,7 @@ two-factor; prefer `intake` with the watcher.
 **Each person's music in their BPM Tagger library.** BPM Tagger keeps one shared pool plus a library per
 account, and a file Music Grabber drops in has no owner there. Set `BPM_TAGGER_URL` and
 `BPM_TAGGER_API_KEY` (a BPM Tagger API key with the `ingest` scope, made in its Settings → Integrations →
-API keys; a BPM Tagger with `/api/v1/library-items`, from its next release on) and what a person queues (Browse, Discover, new releases) also joins
+API keys; BPM Tagger 2.24.0 or later) and what a person queues (Browse, Discover, new releases) also joins
 their library on BPM Tagger, including songs the library already had. Which BPM Tagger account is theirs:
 
 - the one an administrator picks for them on **Account → People** (*BPM Tagger account*), else
