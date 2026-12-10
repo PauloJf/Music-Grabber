@@ -39,6 +39,9 @@ class FakeNav:
         self.starred: dict = {}             # user -> starred songs
         self.lyrics: dict = {}              # song id -> structuredLyrics; None: the call is not offered
         self.lyric_calls = 0
+        self.gains: dict = {}               # song id -> OpenSubsonic replayGain
+        self.stars: set = set()
+        self.ratings: dict = {}
 
     def handler(self, req):
         q, name = req.query, req.path.rsplit("/", 1)[-1]
@@ -71,6 +74,19 @@ class FakeNav:
             if self.lyrics is None:
                 return Reply(200, failed(0, "unknown endpoint"))
             return ok(lyricsList={"structuredLyrics": self.lyrics.get(q.get("id"), [])})
+        if name == "getSong":
+            song = {"id": q["id"], "replayGain": self.gains.get(q["id"], {})}
+            if q["id"] in self.stars:
+                song["starred"] = "2026-12-10T00:00:00Z"
+            if q["id"] in self.ratings:
+                song["userRating"] = self.ratings[q["id"]]
+            return ok(song=song)
+        if name in ("star", "unstar"):
+            (self.stars.add if name == "star" else self.stars.discard)(q["id"])
+            return ok()
+        if name == "setRating":
+            self.ratings[q["id"]] = int(q["rating"])
+            return ok()
         if name == "scrobble":
             self.scrobbles.append((q["id"], q["submission"]) if self.accounts is None else (q.get("u"), q["id"], q["submission"]))
             return ok()
@@ -342,3 +358,41 @@ def test_stars_are_read_per_account_and_weigh_only_that_accounts_suggestions(hou
     assert taste(ops.db, 2) == {"band": 1} == taste(ops.db, 0)   # rui has no login: the installation's
     client.delete("/api/me/navidrome", headers=ana)
     assert ops.db.artist_taste(1) == {} and taste(ops.db, 1) == {"band": 1}
+
+
+# ── loudness, stars and ratings ─────────────────────────────────────────────────────────
+def test_the_stream_link_carries_the_servers_replaygain(client, nav):
+    fake, _ = nav
+    fake.gains["nd-0"] = {"trackGain": -8.5, "albumGain": -7.0, "trackPeak": 0.98}
+    r = client.post("/api/player/stream", json={"path": PATHS[0]}, headers=H)
+    assert r.json["replay_gain"] == {"track_gain": -8.5, "album_gain": -7.0, "track_peak": 0.98}
+    assert client.post("/api/player/stream", json={"path": PATHS[1]}, headers=H).json["replay_gain"] is None
+
+
+def test_without_the_servers_replaygain_the_files_own_tags_are_read(tmp_path, nav, monkeypatch):
+    _, srv = nav
+    c, ops = make_app(tmp_path, navidrome_url=srv.url, navidrome_user="me", navidrome_pass="s3cret-pw")
+    f = tmp_path / "music" / PATHS[0]
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"x")
+    monkeypatch.setattr("music_grabber.analysis.read_analysis", lambda p: {"gain_db": -6.0, "peak": 0.9})
+    assert c.post("/api/player/stream", json={"path": PATHS[0]}, headers=H).json["replay_gain"] == {"track_gain": -6.0, "track_peak": 0.9}
+    assert ops._file_gain("../../etc/passwd") is None                    # never outside the library
+
+
+def test_star_and_rate_a_track_and_see_it_in_the_details(client, nav, no_lrclib):
+    fake, _ = nav
+    assert client.get(f"/api/player/track?path={PATHS[0]}", headers=H).json["starred"] is False
+    assert client.post("/api/player/star", json={"path": PATHS[0], "starred": True}, headers=H).json == {"ok": True, "starred": True}
+    assert client.post("/api/player/rate", json={"path": PATHS[0], "rating": 4}, headers=H).json["rating"] == 4
+    d = client.get(f"/api/player/track?path={PATHS[0]}", headers=H).json
+    assert d["starred"] is True and d["rating"] == 4 and fake.stars == {"nd-0"}
+    client.post("/api/player/star", json={"path": PATHS[0], "starred": False}, headers=H)
+    assert fake.stars == set()
+    assert client.post("/api/player/rate", json={"path": PATHS[0], "rating": 9}, headers=H).status_code == 400
+    assert client.post("/api/player/rate", json={"path": PATHS[0], "rating": "x"}, headers=H).status_code == 400
+
+
+def test_details_of_a_track_the_server_lacks_have_no_star(client, no_lrclib):
+    d = client.get(f"/api/player/track?path={ROWS[4]['path']}", headers=H).json
+    assert d["starred"] is None and d["rating"] is None

@@ -111,6 +111,30 @@ class SubsonicPlayer:
             return None
         return {"synced": synced, "lines": lines}
 
+    def song_state(self, song_id: str) -> dict:
+        """The account's star and rating for a song, and its loudness: ``{starred, rating (0-5), replay_gain}``,
+        where ``replay_gain`` is OpenSubsonic's ``{track_gain, album_gain, track_peak, album_peak}`` (whichever the
+        server knows) or None. Raises SubsonicError when the server fails."""
+        s = self._api("getSong", id=song_id).get("song") or {}
+        rg = s.get("replayGain") or {}
+        gain = {k: float(rg[src]) for k, src in (("track_gain", "trackGain"), ("album_gain", "albumGain"),
+                                                ("track_peak", "trackPeak"), ("album_peak", "albumPeak"))
+                if isinstance(rg.get(src), (int, float)) and not isinstance(rg.get(src), bool)}
+        if not any(k.endswith("_gain") for k in gain):
+            gain = {}
+        try:
+            rating = max(0, min(5, int(s.get("userRating") or 0)))
+        except (TypeError, ValueError):
+            rating = 0
+        return {"starred": bool(s.get("starred")), "rating": rating, "replay_gain": gain or None}
+
+    def star(self, song_id: str, on: bool) -> None:
+        self._api("star" if on else "unstar", id=song_id)
+
+    def rate(self, song_id: str, rating: int) -> None:
+        """0 clears the rating."""
+        self._api("setRating", id=song_id, rating=int(rating))
+
     def scrobble(self, song_id: str, submission: bool) -> None:
         """``submission=False`` marks it as playing now; True records a play."""
         self._api("scrobble", id=song_id, submission="true" if submission else "false")

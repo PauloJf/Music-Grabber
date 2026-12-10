@@ -122,3 +122,20 @@ def test_the_route_and_keys(env):
     assert client.get("/api/library/related", headers=H).status_code == 404
     key = client.post("/api/keys", json={"name": "k", "scopes": ["browse"]}, headers=H).json["token"]
     assert client.get("/api/library/related?path=a/1.mp3", headers={"Authorization": f"Bearer {key}"}).status_code == 403
+
+
+def test_similar_marks_related_artists_in_the_library_and_mixes_their_tracks(env):
+    svc, ops, client = env
+    svc.db.library_upsert([row(f"d/{i}.mp3", "Dojja", f"Song {i}") for i in range(5)])
+    d = ops.player_similar("a/1.mp3")
+    assert [(r["name"], r["in_library"], r["tracks"]) for r in d["related"]] == [("Dojja", True, 5), ("Third", False, 0)]
+    assert len(d["tracks"]) == 3 and all(t["path"].startswith("d/") and t["artist"] == "Dojja" for t in d["tracks"])
+    assert len(ops.player_similar("a/1.mp3", n=1)["tracks"]) == 1
+    r = client.get("/api/player/similar?path=a/1.mp3", headers=H)
+    assert r.status_code == 200 and r.json["tracks"][0]["cover_url"].startswith("/api/library/cover/")
+    assert client.get("/api/player/similar?path=a/1.mp3&n=x", headers=H).status_code == 400
+
+
+def test_similar_with_nothing_found_is_empty_not_an_error(env):
+    _, ops, _ = env
+    assert ops.player_similar("x/1.mp3") == {"found": False, "artist": None, "related": [], "tracks": []}

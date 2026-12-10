@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fmtDuration } from "../lib/hooks";
 import { useMusic } from "../lib/music";
 import { Expand, ListIcon, Next, Pause, Play, Prev, Shuffle, X } from "./icons";
 import NowPlaying from "./NowPlaying";
-import { Cover, Eq } from "./ui";
+import { VolumeControl } from "./Sound";
+import QueueList from "./QueueList";
+import { Cover } from "./ui";
 
 /** The library player: a bar above the tab bar while something is queued, the queue as a sheet, and a full screen. */
 export default function PlayerBar() {
@@ -17,6 +19,29 @@ export default function PlayerBar() {
     return () => document.body.classList.remove("has-player");
   }, [on]);
   useEffect(() => { if (!on) { setOpen(false); setFull(false); } }, [on]);
+
+  // Keys, while something is queued and no field has the focus: Space plays or pauses, ←/→ skip 5 s back or on,
+  // Shift+←/→ the previous or next track, ↑/↓ the volume (Shift held: the page scrolls as usual), M mutes.
+  const keys = useRef(m);
+  keys.current = m;
+  useEffect(() => {
+    if (!on) return;
+    const key = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      const k = keys.current, s = k.sound;
+      const act = (fn: () => void) => { e.preventDefault(); fn(); };
+      if (e.key === " " && !(el && /^(BUTTON|A)$/.test(el.tagName))) act(k.toggle);
+      else if (e.key === "ArrowRight") act(e.shiftKey ? k.next : () => k.seek(k.time + 5));
+      else if (e.key === "ArrowLeft") act(e.shiftKey ? k.prev : () => k.seek(Math.max(0, k.time - 5)));
+      else if (e.key === "ArrowUp" && !e.shiftKey && document.documentElement.classList.contains("np-open")) act(() => k.setSound({ volume: Math.min(1, s.volume + 0.05), muted: false }));
+      else if (e.key === "ArrowDown" && !e.shiftKey && document.documentElement.classList.contains("np-open")) act(() => k.setSound({ volume: Math.max(0, s.volume - 0.05) }));
+      else if (e.key === "m" || e.key === "M") act(() => k.setSound({ muted: !s.muted }));
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [on]);
   if (!m.current) return null;
   const t = m.current;
   const total = m.duration || (t.duration_ms ?? 0) / 1000;
@@ -33,18 +58,7 @@ export default function PlayerBar() {
               <button className="btn quiet icon sm" aria-label="Close the queue" onClick={() => setOpen(false)}><X width={16} height={16} /></button>
             </div>
           </div>
-          <ol className="list">
-            {m.queue.map((q, i) => (
-              <li key={`${i}:${q.path}`} className={`item qitem ${i === m.index ? "now" : ""}`}>
-                <span className="ord">{i === m.index ? <Eq playing={m.playing} /> : i + 1}</span>
-                <button className="qjump" aria-label={`Play ${q.title}`} aria-current={i === m.index ? "true" : undefined} onClick={() => m.jump(i)}>
-                  <span className="t clamp">{q.title}</span>
-                  <span className="s clamp">{[q.artist, q.album].filter(Boolean).join(" · ")}</span>
-                </button>
-                <button className="btn quiet icon sm" aria-label={`Remove ${q.title} from the queue`} onClick={() => m.remove(i)}><X width={14} height={14} /></button>
-              </li>
-            ))}
-          </ol>
+          <QueueList />
         </section>
       )}
       <div className="pbar-wrap" role="region" aria-label="Player">
@@ -63,7 +77,8 @@ export default function PlayerBar() {
             <button className={`btn quiet icon sm pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle width={18} height={18} /></button>
             <button className="btn quiet icon sm" aria-label="Previous" onClick={m.prev}><Prev width={18} height={18} /></button>
             <button className="btn icon pplay" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause key="pause" className="pop" /> : <Play key="play" className="pop" />}</button>
-            <button className="btn quiet icon sm" aria-label="Next" disabled={m.index + 1 >= m.queue.length} onClick={m.next}><Next width={18} height={18} /></button>
+            <button className="btn quiet icon sm" aria-label="Next" disabled={!m.hasNext} onClick={m.next}><Next width={18} height={18} /></button>
+            <span className="pbar-vol"><VolumeControl compact /></span>
             <button className="btn quiet icon sm" aria-label="Queue" aria-expanded={open} onClick={() => setOpen(!open)}><ListIcon width={18} height={18} /></button>
             <button className="btn quiet icon sm pfull" aria-label="Full screen" onClick={() => { setOpen(false); setFull(true); }}><Expand width={18} height={18} /></button>
           </div>

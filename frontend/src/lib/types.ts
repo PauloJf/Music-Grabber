@@ -205,4 +205,6 @@ export interface Lyrics { synced: boolean; lines: LyricLine[]; source: "server" 
 export interface TrackDetails {
   path: string; title: string; artist: string; album: string; album_artist: string; duration_ms: number | null;
   year: number | null; track_no: number | null; disc_no: number | null; artists: string[]; lyrics: Lyrics | null;
+  /** The account's star and 0-5 rating on its music server; null when the server doesn't have the track. */
+  starred?: boolean | null; rating?: number | null;
 }

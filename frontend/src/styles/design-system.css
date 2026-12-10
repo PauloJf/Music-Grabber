@@ -330,7 +330,8 @@ html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never
 .np-side .seg { align-self: flex-start; flex: none; }
 .np-lyrics, .np-next { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
 .np-lyrics::-webkit-scrollbar, .np-next::-webkit-scrollbar { display: none; }
-.np-lyrics { padding: 8px 2px 40%; mask-image: linear-gradient(transparent, #000 8%, #000 85%, transparent); }
+/* The top fade is a fixed 40px and the first line starts below it, so it is never dimmed before the lyrics scroll. */
+.np-lyrics { padding: 52px 2px 40%; mask-image: linear-gradient(transparent, #000 40px, #000 85%, transparent); }
 .np-line { display: block; width: 100%; margin: 0; padding: 4px 0; border: 0; background: transparent; text-align: left; color: var(--ink-2);
   font: 600 19px/1.4 var(--serif); }
 .np-lyrics.synced .np-line { cursor: pointer; color: var(--ink-3); font-size: 22px; transition: color .2s, transform .2s; transform-origin: left center; }
@@ -338,15 +339,62 @@ html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never
 .np-lyrics.synced .np-line.now { color: var(--ink); transform: scale(1.04); }
 .np-lyrics.synced .np-line:hover { color: var(--signal); }
 .np-src { font-size: 12px; margin-top: 18px; }
+.np-ctl .prep.on, .np-top .btn.on { color: var(--signal); }
+/* Volume: a mute button and a slider. */
+.pvol { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pvol .pseek { flex: 1; min-width: 60px; height: 4px; border-radius: 2px; }
+.pvol.compact .pseek { width: 90px; flex: none; }
+.pbar-vol { display: none; }
+@media (min-width: 760px) { .pbar-vol { display: flex; } }
+/* The visualizer: a strip between the cover and the title, in the signal colour. */
+.np-viz { display: block; width: 100%; height: 48px; color: var(--signal); opacity: .85; }
+.np-viz.wave { height: 40px; }
+/* The sound sheet: over the player, from the top right. */
+.np-sound { position: absolute; z-index: 2; top: 56px; right: 12px; width: min(440px, calc(100% - 24px)); max-height: calc(100% - 72px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 14px; padding: 14px 16px; background: var(--paper); border: 2px solid var(--ink);
+  box-shadow: 6px 6px 0 color-mix(in srgb, var(--ink) 25%, transparent); }
+.np-sound .lbl { font-weight: 600; }
+.np-sound-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.np-sound-row .pvol { grid-column: 2 / 4; } .np-sound-row .pvol.compact .pseek { width: auto; flex: 1; }
+.np-sound-row .seg { grid-column: 2 / 4; justify-self: start; }
+.np-sound-row .val { font-size: 13px; color: var(--ink-3); min-width: 34px; text-align: right; }
+.np-sound-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.np-eq { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 2px; padding: 4px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.np-eq.off { opacity: .45; }
+.np-band { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.np-band input { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 120px; margin: 0; cursor: pointer; }
+.np-band .db, .np-band .hz { font-size: 11px; color: var(--ink-3); }
+/* Your star and rating, above the seek bar. */
+.np-mine { display: flex; align-items: center; justify-content: space-between; }
+.np-heart.on { color: var(--signal); } .np-heart.on svg { fill: currentColor; }
+.np-stars { display: flex; }
+.np-stars button { border: 0; background: transparent; padding: 6px 3px; cursor: pointer; color: var(--ink-3); display: grid; }
+.np-stars button.on { color: var(--signal); } .np-stars button.on svg { fill: currentColor; }
+.np-stars button:hover { color: var(--signal); }
+/* The queue: a grip to drag a track by, the rows making room as it moves. */
+.qlist .qitem { grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 8px; transition: transform var(--t2) var(--ease); background: var(--paper); }
+.qlist .qitem.lifted { transition: none; position: relative; z-index: 1; box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 22%, transparent); }
+.qlist.dragging { user-select: none; }
+.qgrip { border: 0; background: transparent; padding: 8px 2px; color: var(--ink-3); cursor: grab; touch-action: none; display: grid; }
+.qgrip:active { cursor: grabbing; } .qgrip:hover, .qgrip:focus-visible { color: var(--ink); }
+/* Similar artists. */
+.np-similar { display: flex; flex-direction: column; gap: 10px; }
+.np-similar .eyebrow { margin: 8px 0 0; }
+.np-sim { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 2px; }
+.np-sim .cover { width: 40px; height: 40px; }
+.np-sim a { font-weight: 600; text-decoration: none; } .np-sim a:hover { color: var(--signal); text-decoration: underline; }
+.np-sim .num { font-size: 13px; flex: none; }
 .np-empty { padding: 18px 0; }
 
 /* A phone: the cover view, or a small cover over the lyrics or the queue; the controls stay at the bottom. */
 @media (max-width: 899px) {
-  .np-v-lyrics .np-main, .np-v-next .np-main { display: none; }
-  .np-v-lyrics .np-mini, .np-v-next .np-mini, .np-v-lyrics .np-side, .np-v-next .np-side { display: flex; }
+  .np-v-lyrics .np-main, .np-v-next .np-main, .np-v-similar .np-main { display: none; }
+  .np-v-lyrics .np-mini, .np-v-next .np-mini, .np-v-similar .np-mini,
+  .np-v-lyrics .np-side, .np-v-next .np-side, .np-v-similar .np-side { display: flex; }
   .np-side .seg { display: none; }
   .np-v-lyrics .np-line, .np-v-lyrics .np-lyrics.synced .np-line { font-size: 21px; }
-  .np-v-lyrics .btn.icon.np-play, .np-v-next .btn.icon.np-play { width: 52px; height: 52px; min-height: 52px; }
+  .np-v-lyrics .btn.icon.np-play, .np-v-next .btn.icon.np-play, .np-v-similar .btn.icon.np-play { width: 52px; height: 52px; min-height: 52px; }
+  .np-v-lyrics .np-controls .pvol, .np-v-next .np-controls .pvol, .np-v-similar .np-controls .pvol { display: none; }
 }
 /* A desktop: the cover and the controls on the left, the lyrics or the queue on the right. */
 @media (min-width: 900px) {

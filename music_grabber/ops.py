@@ -7,6 +7,7 @@ are ``OpsError`` with a stable ``code`` (the API maps it to an HTTP status).
 
 import logging
 import os
+import random
 import secrets
 import threading
 import time
@@ -1424,6 +1425,32 @@ class Ops:
             raise OpsError("invalid_count", "n must be a number", 400) from None
         return {"tracks": [self._play_view(r) for r in self.db.library_random(n)]}
 
+    def player_similar(self, path: str, n=40) -> dict:
+        """Artists like this track's (Deezer's "fans also like"), each marked as in your library or not, and a mix of
+        your own tracks by those you have: up to three each, one artist after another, for a radio after this track."""
+        try:
+            n = max(1, min(int(n), 200))
+        except (TypeError, ValueError):
+            raise OpsError("invalid_count", "n must be a number", 400) from None
+        rel = self.library_related(path)
+        by_artist: dict[str, list[dict]] = {}
+        for r in self.db.browse_rows():
+            for name in library_browse.credited(r):
+                by_artist.setdefault(library_browse.akey(name), []).append(r)
+        related, pools = [], []
+        for a in rel["related"]:
+            mine = by_artist.get(library_browse.akey(a["name"]), [])
+            related.append({**a, "in_library": bool(mine), "tracks": len(mine)})
+            if mine:
+                pools.append(random.sample(mine, min(3, len(mine))))
+        out, seen = [], {str(path)}
+        for turn in range(3):
+            for pool in pools:
+                if turn < len(pool) and pool[turn]["path"] not in seen:
+                    seen.add(pool[turn]["path"])
+                    out.append(self._play_view(pool[turn]))
+        return {"found": rel["found"], "artist": rel["artist"], "related": related, "tracks": out[:n]}
+
     def _need_player(self, user_id: int = 0):
         p = self.player(user_id)
         if p is None:
@@ -1445,6 +1472,53 @@ class Ops:
             raise OpsError("not_on_server", "the Subsonic server has no song for this file (yet)", 404)
         return {"id": sid}
 
+    def player_song_state(self, path: str, user_id: int = 0) -> dict:
+        """A track's song id, the account's star and rating (None when the server can't say) and its loudness:
+        the server's ReplayGain, else the file's own ReplayGain tags (track gain and peak), else None."""
+        sid = self.player_song(path, user_id)["id"]
+        try:
+            st = self._need_player(user_id).song_state(sid)
+        except SubsonicError:
+            st = {"starred": None, "rating": None, "replay_gain": None}
+        if not st.get("replay_gain"):
+            st["replay_gain"] = self._file_gain(str(path or ""))
+        return {"id": sid, **st}
+
+    def _file_gain(self, path: str) -> Optional[dict]:
+        root = self.config.get("library_dir") or self.config.get("music_dir") or ""
+        full = os.path.realpath(os.path.join(root, path)) if root and path else ""
+        if not full or not full.startswith(os.path.realpath(root) + os.sep) or not os.path.isfile(full):
+            return None
+        from .analysis import read_analysis
+        got = read_analysis(full)
+        if "gain_db" not in got:
+            return None
+        return {"track_gain": got["gain_db"], **({"track_peak": got["peak"]} if "peak" in got else {})}
+
+    def player_star(self, path: str, starred: bool, user_id: int = 0) -> dict:
+        """Star or unstar a track on the account's own Subsonic login (stars shape its suggestions)."""
+        sid = self.player_song(path, user_id)["id"]
+        try:
+            self._need_player(user_id).star(sid, bool(starred))
+        except SubsonicError as exc:
+            raise OpsError("subsonic_error", str(exc), 502) from None
+        return {"ok": True, "starred": bool(starred)}
+
+    def player_rate(self, path: str, rating, user_id: int = 0) -> dict:
+        """Rate a track 1 to 5 stars on the account's Subsonic login; 0 clears it."""
+        try:
+            rating = int(rating)
+        except (TypeError, ValueError):
+            rating = -1
+        if not 0 <= rating <= 5:
+            raise OpsError("invalid_rating", "rating must be 0 to 5", 400)
+        sid = self.player_song(path, user_id)["id"]
+        try:
+            self._need_player(user_id).rate(sid, rating)
+        except SubsonicError as exc:
+            raise OpsError("subsonic_error", str(exc), 502) from None
+        return {"ok": True, "rating": rating}
+
     def player_open(self, song_id: str, range_header: str = "", user_id: int = 0):
         """The server's audio response for a song id (the API relays it and closes it)."""
         try:
@@ -1458,9 +1532,14 @@ class Ops:
         row = self.db.library_track(str(path or ""))
         if not row:
             raise _not_found("track")
+        try:
+            st = self.player_song_state(row["path"], user_id)
+            mine = {"starred": st["starred"], "rating": st["rating"]}
+        except OpsError:
+            mine = {"starred": None, "rating": None}                 # not on the server (yet): nothing to star
         return {**self._play_view(row), "album_artist": library_browse.owner_of(row), "year": row.get("year"),
                 "track_no": row.get("track_no"), "disc_no": row.get("disc_no"),
-                "artists": library_browse.credited(row), "lyrics": self._track_lyrics(row, user_id)}
+                "artists": library_browse.credited(row), "lyrics": self._track_lyrics(row, user_id), **mine}
 
     def _track_lyrics(self, row: dict, user_id: int = 0) -> Optional[dict]:
         path = row["path"]
