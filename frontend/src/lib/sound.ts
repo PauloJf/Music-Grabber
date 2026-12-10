@@ -61,6 +61,17 @@ export function levelGain(rg: ReplayGain | null | undefined, mode: Level): numbe
   return g != null && peak && peak > 0 ? Math.min(x, 1 / peak) : x;
 }
 
+/** iPhone and iPad (every browser there is WebKit) suspend Web Audio when the app leaves the foreground, and an
+ *  <audio> routed through it goes silent with it. A plain <audio> keeps playing, with the lock-screen controls. */
+export function webAudioStopsInBackground(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+/** Whether a deck plays through the Web Audio graph. Where that stops in the background, only while something needs
+ *  it (the equalizer or crossfade); elsewhere always (levelling, the volume curve and the visualizer use it too). */
+export const wantsGraph = (p: Pick<SoundPrefs, "eqOn" | "crossfade">) =>
+  !webAudioStopsInBackground() || p.eqOn || p.crossfade > 0;
+
 export class SoundGraph {
   readonly ctx: AudioContext;
   readonly analyser: AnalyserNode;

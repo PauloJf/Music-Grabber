@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, get, post } from "./api";
-import { levelGain, loadPrefs, loudness, savePrefs, soundGraph, type ReplayGain, type SoundPrefs } from "./sound";
+import { levelGain, loadPrefs, loudness, savePrefs, soundGraph, wantsGraph, type ReplayGain, type SoundPrefs } from "./sound";
 import { useToast } from "./toast";
 
 // The library player: one <audio> playing a queue of your own tracks through the Subsonic server (the API relays
@@ -96,7 +96,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const soundRef = useRef(sound);
   soundRef.current = sound;
   const decks = useRef<HTMLAudioElement[]>([]);                            // the current one is audio.current
-  const graphed = useRef(false);                                            // the decks play through Web Audio
+  const routed = useRef(new Set<HTMLAudioElement>());                        // decks that play through Web Audio
   const fadeNext = useRef(false);                                           // the next start crossfades
   const fadeAsked = useRef(false);                                          // this track already asked for it
   const fadeTimer = useRef(0);
@@ -111,17 +111,23 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const applySound = useCallback(() => {
-    const p = soundRef.current, g = graphed.current ? soundGraph() : null;
+    const p = soundRef.current, g = routed.current.size ? soundGraph() : null;
     if (g) { g.setVolume(loudness(p)); g.setEq(p.eqOn, p.eq); }
-    for (const d of decks.current) d.volume = g ? 1 : Math.min(1, loudness(p) * levelOf(d));
+    for (const d of decks.current) d.volume = routed.current.has(d) ? 1 : Math.min(1, loudness(p) * levelOf(d));
   }, [levelOf]);
+  /** Send a deck through the graph (for good: an element can't be taken out again). False where Web Audio refuses. */
+  const route = useCallback((a: HTMLAudioElement) => {
+    if (routed.current.has(a)) return true;
+    const g = soundGraph();
+    if (!g) return false;
+    try { g.deck(a); routed.current.add(a); return true; } catch { return false; }     // plays without the EQ and the visualizer
+  }, []);
 
   /** A new <audio> deck. Only the current deck's events move the player; a deck fading out plays on unheard of. */
   const makeDeck = useCallback(() => {
     const a = new Audio();
     decks.current.push(a);
-    const g = soundGraph();
-    if (g) { try { g.deck(a); graphed.current = true; } catch { /* plays without the EQ and the visualizer */ } }
+    if (wantsGraph(soundRef.current)) route(a);
     applySound();
     const on = (ev: string, fn: () => void) => a.addEventListener(ev, () => { if (a === audio.current) fn(); });
     on("playing", () => {
@@ -136,7 +142,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       setTime(a.currentTime);
       if (Math.abs(a.currentTime - savedAt.current) >= 5) persistRef.current();
       const xf = soundRef.current.crossfade;
-      if (xf > 0 && graphed.current && !fadeAsked.current && !a.paused && Number.isFinite(a.duration) && a.duration > xf * 2
+      if (xf > 0 && routed.current.has(a) && !fadeAsked.current && !a.paused && Number.isFinite(a.duration) && a.duration > xf * 2
           && a.duration - a.currentTime <= xf && soundRef.current.repeat !== "one" && nextIndex() >= 0) {
         fadeAsked.current = true; fadeNext.current = true;
         goRef.current(nextIndex());
@@ -151,7 +157,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     on("ended", () => advance.current());
     on("error", () => { if (hasSrc.current) { setLoading(false); if (++skips.current < MAX_SKIPS) advance.current(); } });
     return a;
-  }, [applySound, nextIndex]);
+  }, [applySound, nextIndex, route]);
   /** The current deck, made on the first play (pages that never play make none). */
   const el = useCallback(() => (audio.current ??= makeDeck()), [makeDeck]);
   /** A deck other than the current one, for the next track to fade in on. */
@@ -193,11 +199,20 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (!playId) return;
     const path = state.current.queue[state.current.index]?.path;
     if (!path) { stop(); return; }
-    const old = audio.current;
-    const fade = fadeNext.current && graphed.current && !!old && !old.paused;
+    let old = audio.current;
+    const fade = fadeNext.current && !!old && routed.current.has(old) && !old.paused;
     fadeNext.current = false; fadeAsked.current = false;
     window.clearTimeout(fadeTimer.current);
+    if (!fade && old && routed.current.has(old) && !wantsGraph(soundRef.current)) {
+      // The EQ and crossfade were switched off where Web Audio stops in the background: retire the routed deck so
+      // this track plays on a plain one, which keeps playing there.
+      old.pause();
+      decks.current = decks.current.filter((d) => d !== old);
+      routed.current.delete(old); gains.current.delete(old);
+      audio.current = null; old = null;
+    }
     const a = fade ? spare() : el();
+    if (wantsGraph(soundRef.current)) route(a);
     if (fade) audio.current = a;                                           // the old deck fades out unwatched
     else for (const d of decks.current) if (d !== a) d.pause();            // a skip cuts any fade still going
     const mine = ++token.current;
@@ -214,7 +229,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         gains.current.set(a, replay_gain ?? null);
         if (from > 0) a.addEventListener("loadedmetadata", () => { a.currentTime = from; }, { once: true });
         applySound();
-        const g = graphed.current ? soundGraph() : null;
+        const g = routed.current.has(a) ? soundGraph() : null;
         if (g) {
           g.wake();
           if (fade && old) {
@@ -234,7 +249,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         toast.push({ kind: "err", text: `“${state.current.queue[state.current.index]?.title ?? "This track"}” ${why}` });
         if (++skips.current < MAX_SKIPS) next();
       });
-  }, [playId, el, spare, next, stop, toast, applySound, levelOf]);
+  }, [playId, el, spare, next, stop, toast, applySound, levelOf, route]);
 
   // Shuffle all: fetch more before the queue runs out.
   useEffect(() => {
@@ -261,13 +276,33 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("pagehide", persist);
   }, [persist]);
 
-  // The sound settings reach the speakers at once, and are kept for next time.
-  useEffect(() => { applySound(); savePrefs(sound); }, [sound, applySound]);
+  // The sound settings reach the speakers at once, and are kept for next time. Turning the EQ or crossfade on where
+  // decks play plain routes the playing one through the graph now.
+  useEffect(() => {
+    const a = audio.current;
+    if (a && hasSrc.current && wantsGraph(sound) && !routed.current.has(a) && route(a)) {
+      const g = soundGraph();
+      g?.wake(); g?.level(a, levelOf(a));
+    }
+    applySound(); savePrefs(sound);
+  }, [sound, applySound, route, levelOf]);
   // A new levelling mode applies to the track playing now (not to one fading out).
   useEffect(() => {
-    const a = audio.current, g = graphed.current ? soundGraph() : null;
+    const a = audio.current, g = a && routed.current.has(a) ? soundGraph() : null;
     if (a && g && hasSrc.current) g.level(a, levelOf(a));
   }, [sound.level, levelOf]);
+  // Back in the foreground: a graph the system suspended meanwhile plays again. And where the browser lets a page say
+  // so, this is media playback (it keeps going with the ringer switch on silent).
+  useEffect(() => {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) { try { session.type = "playback"; } catch { /* read-only here */ } }
+    const back = () => {
+      const a = audio.current;
+      if (document.visibilityState === "visible" && a && !a.paused && routed.current.has(a)) soundGraph()?.wake();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, []);
   const setSound = useCallback((p: Partial<SoundPrefs>) => setSoundState((s) => ({ ...s, ...p })), []);
 
   const play = useCallback((tracks: PlayTrack[], start = 0, opts: { shuffle?: boolean } = {}) => {

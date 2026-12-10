@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useMusic } from "../lib/music";
-import { EQ_BANDS, EQ_MAX, EQ_PRESETS, XFADE_MAX, presetOf, soundGraph, type Level, type Viz } from "../lib/sound";
+import { EQ_BANDS, EQ_MAX, EQ_PRESETS, XFADE_MAX, presetOf, soundGraph, wantsGraph, webAudioStopsInBackground, type Level, type Viz } from "../lib/sound";
 import { Muted, Volume, VolumeLow, X } from "./icons";
 
 /** Mute and a volume slider. */
@@ -23,8 +23,10 @@ export function VolumeControl({ compact = false }: { compact?: boolean }) {
 
 /** What the music looks like: frequency bars or the waveform, drawn from the player's analyser. Nothing without
  *  Web Audio, while paused it settles flat. */
-export function Visualizer({ mode, playing }: { mode: Viz; playing: boolean }) {
+export function Visualizer({ mode: asked, playing }: { mode: Viz; playing: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const { sound } = useMusic();
+  const mode: Viz = wantsGraph(sound) ? asked : "off";       // a deck playing plain feeds no analyser
   useEffect(() => {
     const c = canvas.current, g = soundGraph();
     if (!c || !g || mode === "off") return;
@@ -138,6 +140,10 @@ export function SoundPanel({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       {!web && <p className="muted" style={{ margin: 0, fontSize: 13 }}>This browser has no Web Audio, so only the volume works here.</p>}
+      {web && webAudioStopsInBackground() && <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+        On iPhone and iPad, music keeps playing in the background only while the equalizer and crossfade are off: they
+        need Web Audio, which stops there when the app is not on screen. The visualizer, levelling and this volume slider
+        work only while one of them is on; the phone's own volume buttons always do.</p>}
     </section>
   );
 }

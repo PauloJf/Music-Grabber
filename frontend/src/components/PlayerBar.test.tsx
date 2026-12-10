@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { scrobbleAt, shuffled } from "../lib/music";
-import { loadPrefs, presetOf, resetSoundGraph } from "../lib/sound";
+import { loadPrefs, presetOf, resetSoundGraph, wantsGraph } from "../lib/sound";
 import { activeLine, clock } from "./NowPlaying";
 import { ACTIVITY, STATUS, mockApi, renderApp, type Call } from "../test-utils";
 
@@ -292,6 +292,30 @@ describe("sound", () => {
     expect(posted(calls, "/api/player/stream")).toHaveLength(2);
   });
 
+  it("on an iPhone plays plain <audio>, which keeps playing in the background, until the EQ needs Web Audio", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    FakeAudioContext.made = [];
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15");
+    localStorage.setItem("mg.sound", JSON.stringify({ viz: "off" }));
+    await openAlbum({ "GET /api/player/track": DETAILS });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    expect(FakeAudioContext.made.flatMap((c) => c.sources)).toEqual([]);                // not routed through the graph
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
+    fireEvent.click(np.getByRole("button", { name: "Sound: volume, equalizer, crossfade" }));
+    expect(np.getByText(/keeps playing in the background only while the equalizer and crossfade are off/)).toBeTruthy();
+    fireEvent.click(np.getByRole("checkbox", { name: "Equalizer" }));
+    await waitFor(() => expect(FakeAudioContext.made.flatMap((c) => c.sources)).toEqual([audio()]));   // routed now, still playing
+    expect(audio().paused).toBe(false);
+    fireEvent.click(np.getByRole("checkbox", { name: "Equalizer" }));                   // off again: the next track plays plain
+    fireEvent.click(np.getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(FakeAudio.made).toHaveLength(2));
+    await waitFor(() => expect(FakeAudio.made[1].src).toContain("id-1"));
+    expect(FakeAudio.made[0].paused).toBe(true);
+    expect(FakeAudioContext.made.flatMap((c) => c.sources)).toEqual([FakeAudio.made[0]]);
+  });
+
   it("shows the equalizer and applies a preset", async () => {
     vi.stubGlobal("AudioContext", FakeAudioContext);
     localStorage.setItem("mg.sound", JSON.stringify({ viz: "off" }));             // jsdom has no canvas to draw on
@@ -433,6 +457,16 @@ describe("levelling, the queue, stars", () => {
 });
 
 describe("player helpers", () => {
+  it("routes through Web Audio always, except on iPhone and iPad only for the EQ or crossfade", () => {
+    const ua = vi.spyOn(navigator, "userAgent", "get");
+    ua.mockReturnValue("Mozilla/5.0 (Linux; Android 14) Chrome/130");
+    expect(wantsGraph({ eqOn: false, crossfade: 0 })).toBe(true);
+    ua.mockReturnValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)");
+    expect(wantsGraph({ eqOn: false, crossfade: 0 })).toBe(false);
+    expect(wantsGraph({ eqOn: true, crossfade: 0 })).toBe(true);
+    expect(wantsGraph({ eqOn: false, crossfade: 4 })).toBe(true);
+  });
+
   it("names an EQ preset by its gains", () => {
     expect(presetOf([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe("Flat");
     expect(presetOf([1, 0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe("Custom");
