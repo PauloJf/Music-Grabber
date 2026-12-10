@@ -77,6 +77,7 @@ SETTINGS = {
     "grab_dry_run":          ("bool", None),
     "lyrics_enabled":        ("bool", None),
     "write_spotify_id_tag":  ("bool", None),
+    "fill_metadata":         ("bool", None),
     "spotify_sync_minutes":  ("int", (1, 24 * 60)),
     "grab_workers":          ("int", (1, 3)),
     "ntfy_url":              ("str", None),

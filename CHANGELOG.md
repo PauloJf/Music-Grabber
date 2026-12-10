@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.17.0 (2026-12-10)
+
+New variable and setting `FILL_METADATA` (default `true`); new `grab_queue` columns `dz_track_id` and `genre`
+(added on start).
+
+- **Downloads get complete tags, genre included.** Before each download, whatever its queue item lacks
+  (album, album artist, track and disc number, year, ISRC, duration, cover, genre) is filled from Deezer's
+  catalogue: the song is found by its Deezer id, else its ISRC, else a confident artist + title search. Only
+  blanks are filled. Album details come only from the same release, never from another album the recording
+  also appears on. The genre is the Deezer album's, written as the file's genre tag (it was never written
+  before). The item's history says what was filled. Off in **Settings → Downloads** or with `FILL_METADATA=false`.
+- **Typed requests are spelled right.** A request that is just a title and an artist (typed, or sent by
+  another app) takes the catalogue's spelling once it is matched, so a request for "Megadeath – Psychotron"
+  is tagged and filed as Megadeth, with its album, track number and year.
+- **Fix: title + artist requests now match Spotify at all.** Their missing duration held the match score
+  near 0.77, under the 0.9 needed, so they were never completed from Spotify. An exact title, a near-exact
+  artist and no variant mismatch (live, demo, remix...) now count as a match for them.
+- **Fix: a Spotify match no longer overwrites what a track already has.** It replaced the track number, disc
+  and year with the match's, even when empty or from another release (the original album instead of the
+  compilation queued from Browse). It now fills blanks only, and album details only from the same album.
+
 ## 1.16.0 (2026-12-10)
 
 New routes `POST /api/settings/restart` and `POST /api/settings/test-tagger`. `BPM_TAGGER_API_KEY` may now be

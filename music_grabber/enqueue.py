@@ -21,7 +21,7 @@ null it; see the design doc §8).
 import logging
 from typing import Optional
 
-from .matching import score
+from .matching import confident_match, same_album
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,8 @@ def enqueue_track(db, grabber, meta: dict, *, playlist_track_id: Optional[int] =
     meta = dict(meta)
     if playlist_track_id is not None:
         meta["playlist_track_id"] = playlist_track_id
+    if dz_track_id:
+        meta["dz_track_id"] = str(dz_track_id)   # lets the worker read the exact Deezer track's tags
     meta.setdefault("isrc", "")
     meta.setdefault("album_artist", meta.get("artist") or "")
 
@@ -46,18 +48,13 @@ def enqueue_track(db, grabber, meta: dict, *, playlist_track_id: Optional[int] =
         if not adopted and client is not None and client.is_connected() \
                 and (meta.get("artist") or meta.get("title")):
             query = f"{meta.get('artist') or ''} {meta.get('title') or ''}".strip()
-            best, best_s = None, 0.0
+            best = None
             for r in client.search_tracks(query, limit=5):
-                s, _ = score(meta, r)
-                if s > best_s:
-                    best_s, best = s, r
-            if best and best_s >= 0.9:
-                meta["spotify_track_id"] = best.get("spotify_track_id")
-                meta["isrc"] = best.get("isrc") or ""
-                meta["album_artist"] = best.get("album_artist") or meta["album_artist"]
-                meta["track_no"] = best.get("track_no")
-                meta["disc_no"] = best.get("disc_no")
-                meta["year"] = best.get("year")
+                if confident_match(meta, r):
+                    best = r
+                    break
+            if best:
+                _adopt(meta, best)
                 adopted = True
     except Exception as exc:  # never fail the enqueue on a best-effort lookup
         log.debug("Spotify enrichment failed for enqueue: %s", exc)
@@ -70,3 +67,35 @@ def enqueue_track(db, grabber, meta: dict, *, playlist_track_id: Optional[int] =
             log.debug("Deezer ISRC lookup failed for %s: %s", dz_track_id, exc)
 
     return db.enqueue_grab(meta)
+
+
+def _adopt(meta: dict, found: dict) -> None:
+    """Take a confident Spotify match's id, and fill the request's blanks from it. A value the
+    request already has is kept: the match may be the same recording on another release (the
+    original album instead of the compilation that was asked for), whose track number and year
+    would be wrong here. So album details are taken only when the request names no album or the
+    same one. A bare title + artist also takes the match's spelling ("Megadeath" -> "Megadeth")."""
+    if not (meta.get("duration_ms") or meta.get("album")):
+        # A bare title + artist (typed, or sent by another app): take the catalogue's spelling.
+        old_artist = meta.get("artist")
+        for key in ("title", "artist"):
+            if found.get(key):
+                meta[key] = found[key]
+        if meta.get("album_artist") == old_artist:
+            meta["album_artist"] = ""
+    meta["spotify_track_id"] = found.get("spotify_track_id")
+    if not meta.get("isrc"):
+        meta["isrc"] = found.get("isrc") or ""
+    if meta.get("duration_ms") in (None, 0) and found.get("duration_ms"):
+        meta["duration_ms"] = found["duration_ms"]
+    if meta.get("album") and not same_album(meta.get("album"), found.get("album")):
+        meta["album_artist"] = meta.get("album_artist") or meta.get("artist") or ""
+        return
+    if not meta.get("album") and found.get("album"):
+        meta["album"] = found["album"]
+        if found.get("album_artist"):
+            meta["album_artist"] = found["album_artist"]    # was only a copy of the track artist
+    for key in ("album_artist", "track_no", "disc_no", "year", "cover_url"):
+        if not meta.get(key) and found.get(key):
+            meta[key] = found[key]
+    meta["album_artist"] = meta.get("album_artist") or meta.get("artist") or ""

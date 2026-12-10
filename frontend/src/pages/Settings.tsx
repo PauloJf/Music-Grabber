@@ -129,6 +129,7 @@ export default function SettingsPage() {
         </div>
         <label className="row"><input type="checkbox" checked={!!draft.grab_dry_run} onChange={(e) => set("grab_dry_run", e.target.checked)} /><span>Dry run <span className="muted">(search and score, never download)</span></span></label>
         <label className="row"><input type="checkbox" checked={!!draft.lyrics_enabled} onChange={(e) => set("lyrics_enabled", e.target.checked)} /><span>Embed lyrics when available</span></label>
+        <label className="row"><input type="checkbox" checked={!!draft.fill_metadata} onChange={(e) => set("fill_metadata", e.target.checked)} /><span>Fill missing tags from Deezer <span className="muted">(track number, year, ISRC, genre; before each download)</span></span></label>
       </Section>
 
       <Section title="Filing" hint="Where finished files go, relative to your music folder.">

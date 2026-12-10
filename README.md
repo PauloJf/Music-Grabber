@@ -71,6 +71,19 @@ Details: [`docs/provenance.md`](docs/provenance.md) (exactly what moved and how)
    file is filed by `PATH_TEMPLATE` atomically (written under a `.part` name, then renamed) and
    recorded in the ledger. Optional post-import hooks then tell Mediarium or Navidrome.
 
+### Tags
+
+A download is tagged with what its queue item knows: title, artist, album, album artist, track
+and disc number, year, ISRC, cover and genre. Sources often know less: a request from another
+app or one typed by hand may be a bare title and artist, and a track queued from a Deezer search
+result has no track number or year. With `FILL_METADATA` on (the default, also in Settings), the
+blanks are filled from Deezer's catalogue just before the download. The song is found by its
+Deezer id, else its ISRC, else a confident artist + title search. Only blanks are filled. A
+request found by search takes Deezer's spelling of the title and artist, so "Megadeath" is tagged
+"Megadeth". Album details (track number, year, cover) come only from the same release, never from
+another album the recording also appears on. The genre is the Deezer album's. The queue item's
+history lists what was filled.
+
 It does **not** detect BPM: that belongs to [BPM Tagger](#working-with-bpm-tagger-navidrome-and-mediarium).
 File into a folder it watches and it tags the new files itself. The two share a folder and, if
 you like, HTTP; never a database or Python imports.
@@ -250,7 +263,7 @@ python -m music_grabber users passwd alice              # also the way back afte
 
 `settings show` / `settings set KEY VALUE ...` (or `POST /api/settings`) change what makes sense at
 runtime: `output_format`, `path_template`, `provider_order`, `deezer_quality`, `deezer_arl`,
-`auto_accept_threshold`, `ask_threshold`, `grab_dry_run`, `lyrics_enabled`, `write_spotify_id_tag`,
+`auto_accept_threshold`, `ask_threshold`, `grab_dry_run`, `lyrics_enabled`, `write_spotify_id_tag`, `fill_metadata`,
 `spotify_sync_minutes`, `grab_workers`, `ntfy_url`, `ntfy_topic`, `ntfy_notify_done`,
 `ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_stars`,
 `bpm_tagger_url`, `bpm_tagger_api_key`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
@@ -580,6 +593,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `GRAB_DRY_RUN` | `false` | search and score, never download |
 | `LYRICS_ENABLED` | `false` | embed LRCLIB lyrics |
 | `WRITE_SPOTIFY_ID_TAG` | `true` | write the Spotify track id into files it grabs (`SPOTIFY_TRACK_ID` tag; never into existing files); see [Library and the ledger](#library-and-the-ledger) |
+| `FILL_METADATA` | `true` | fill a download's missing tags from Deezer's catalogue before it is downloaded: track and disc number, year, album, album artist, ISRC, cover and genre; see [Tags](#tags) |
 | `LIBRARY_INDEX` | `filesystem` | `filesystem` \| `opensubsonic` |
 | `LIBRARY_URL`, `LIBRARY_API_KEY` (or `LIBRARY_USER` + `LIBRARY_PASS`) | | for `opensubsonic`: BPM Tagger's Subsonic API or Navidrome |
 | `ANALYSIS` | `none` | `none` \| `intake` \| `api` |
