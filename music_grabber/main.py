@@ -8,6 +8,7 @@ Every other command is a management command handled by cli.py.
 """
 
 import logging
+import os
 import secrets
 import signal
 import sys
@@ -135,6 +136,12 @@ def cmd_run(config: dict) -> int:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
+    restart = threading.Event()
+
+    def request_restart():                 # Settings → Restart: shut down cleanly, then start again in place
+        restart.set()
+        stop.set()
+    service.request_restart = request_restart
     _start_api(config, service)
     service.start_background()
     stop.wait()
@@ -146,7 +153,20 @@ def cmd_run(config: dict) -> int:
         service.mirror.close()
     if hasattr(service.analysis, "close"):
         service.analysis.close()
+    if restart.is_set():
+        log.info("Restarting")
+        _reexec()
     return 0
+
+
+def _reexec() -> None:
+    """Replace this process with a fresh ``python -m music_grabber run``: same PID (Docker keeps the container),
+    configuration read again from the environment and settings.json."""
+    for h in logging.getLogger().handlers:
+        h.flush()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, [sys.executable, "-m", "music_grabber", "run"])
 
 
 def main(argv=None) -> int:

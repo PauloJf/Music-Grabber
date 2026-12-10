@@ -252,10 +252,17 @@ python -m music_grabber users passwd alice              # also the way back afte
 runtime: `output_format`, `path_template`, `provider_order`, `deezer_quality`, `deezer_arl`,
 `auto_accept_threshold`, `ask_threshold`, `grab_dry_run`, `lyrics_enabled`, `write_spotify_id_tag`,
 `spotify_sync_minutes`, `grab_workers`, `ntfy_url`, `ntfy_topic`, `ntfy_notify_done`,
-`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_stars`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
+`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_stars`,
+`bpm_tagger_url`, `bpm_tagger_api_key`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
 and applied to the running instance without a restart (`grab_workers` and `spotify_sync_minutes`
-need one). Settings saved this way override the environment from then on. Credentials that come
-from the environment (Spotify secret, API token, library/hook keys) are never written to the file.
+need one, and so does `bpm_tagger_url` with `ANALYSIS=api`). Settings saved this way override the environment
+from then on. Credentials that come from the environment (Spotify secret, API token, library/hook keys) are
+never written to the file.
+
+**Restart** (Settings → *Restart Music Grabber*, offered again after saving a change that needs it, or
+`POST /api/settings/restart`, administrators only) shuts down cleanly and starts again in the same process, so
+the container keeps running; downloads in progress are picked up again at start. It re-reads the environment
+and `settings.json`, so it does not change environment variables: those still need a new container.
 
 
 ### Stats for dashboards
@@ -502,9 +509,10 @@ scan (coalesced). It logs in with BPM Tagger's admin password, so it does not wo
 two-factor; prefer `intake` with the watcher.
 
 **Each person's music in their BPM Tagger library.** BPM Tagger keeps one shared pool plus a library per
-account, and a file Music Grabber drops in has no owner there. Set `BPM_TAGGER_URL` and
-`BPM_TAGGER_API_KEY` (a BPM Tagger API key with the `ingest` scope, made in its Settings → Integrations →
-API keys; BPM Tagger 2.24.0 or later) and what a person queues (Browse, Discover, new releases) also joins
+account, and a file Music Grabber drops in has no owner there. In **Settings → Connections → BPM Tagger**
+(or with `BPM_TAGGER_URL` and `BPM_TAGGER_API_KEY`), give the BPM Tagger address and an API key with the
+`ingest` scope, made in its Settings → Integrations → API keys (BPM Tagger 2.24.0 or later); *Test* checks
+them before you save. From then on, what a person queues (Browse, Discover, new releases) also joins
 their library on BPM Tagger, including songs the library already had. Which BPM Tagger account is theirs:
 
 - the one an administrator picks for them on **Account → People** (*BPM Tagger account*), else
@@ -578,7 +586,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `INTAKE_DIR` | | for `intake`/`api`: a directory BPM Tagger's watcher covers |
 | `ANALYSIS_WAIT_SECONDS` | `0` | `intake`/`api`: wait up to this long for the BPM tag (blocks one worker) |
 | `BPM_TAGGER_URL`, `BPM_TAGGER_USERNAME`, `BPM_TAGGER_PASSWORD` | | for `api`: BPM Tagger's admin login |
-| `BPM_TAGGER_API_KEY` | | with `BPM_TAGGER_URL`: a BPM Tagger key with the `ingest` scope; adds what each person queues to their BPM Tagger library (see [Working with BPM Tagger](#working-with-bpm-tagger-navidrome-and-mediarium)); env only |
+| `BPM_TAGGER_API_KEY` | | with `BPM_TAGGER_URL`: a BPM Tagger key with the `ingest` scope; adds what each person queues to their BPM Tagger library (see [Working with BPM Tagger](#working-with-bpm-tagger-navidrome-and-mediarium)); both can also be set in Settings |
 | `POST_IMPORT_HOOKS` | | comma list: `mediarium`, `navidrome` |
 | `MEDIARIUM_URL`, `MEDIARIUM_API_KEY`, `MEDIARIUM_API_KEY_HEADER` | `` / `` / `X-Api-Key` | |
 | `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | the installation's login: the `navidrome` hook, the playlist mirror, and the library player for accounts without their own login (Account page) |
@@ -599,9 +607,9 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `UI_DIR` | `frontend/dist` | where the built web UI is looked for |
 | `MG_REMOTE_URL` | | CLI only: default for `--remote` |
 
-Secrets (`LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`, `BPM_TAGGER_API_KEY`, `MEDIARIUM_API_KEY`,
-`NAVIDROME_PASS`, `API_TOKEN`) are read from the environment only. `DEEZER_ARL` and
-`SPOTIFY_CLIENT_SECRET` can also be set in Settings: they are then kept in `settings.json` (mode 0600)
+Secrets (`LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`, `MEDIARIUM_API_KEY`,
+`NAVIDROME_PASS`, `API_TOKEN`) are read from the environment only. `DEEZER_ARL`,
+`SPOTIFY_CLIENT_SECRET` and `BPM_TAGGER_API_KEY` can also be set in Settings: they are then kept in `settings.json` (mode 0600)
 in the data folder, so treat that folder and its backups as secret. A
 configuration that cannot work (unknown index, `intake` without `INTAKE_DIR`, a listed hook with no
 URL, a short `API_TOKEN`) makes `run` exit with code 2 and say what to set.

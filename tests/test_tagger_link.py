@@ -197,3 +197,52 @@ def test_tagger_accounts_lists_bpm_taggers_accounts(env, monkeypatch):  # noqa: 
 @pytest.mark.parametrize("attempts,minutes", [(1, 2), (3, 8), (20, 360)])
 def test_retry_delay_grows_then_caps(attempts, minutes):
     assert tl.retry_delay(attempts) == timedelta(minutes=minutes)
+
+
+# ── set up in Settings ────────────────────────────────────────────────────────
+def test_the_link_is_set_in_settings_masked_and_kept_0600(env, tmp_path, monkeypatch):  # noqa: F811
+    import json
+    import os
+    ops, client = env
+    ops.settings_path = str(tmp_path / "settings.json")
+    monkeypatch.setenv("BPM_TAGGER_URL", "http://from-env:5000")
+    monkeypatch.delenv("BPM_TAGGER_API_KEY", raising=False)
+    with _tagger({}) as srv:
+        r = client.post("/api/settings", headers=H, json={"bpm_tagger_url": srv.url, "bpm_tagger_api_key": "bpt_ui"})
+        assert r.status_code == 200 and {"bpm_tagger_url", "bpm_tagger_api_key"} <= set(r.json["applied"])
+        shown = client.get("/api/settings", headers=H).json["settings"]
+        assert shown["bpm_tagger_api_key"] == "********" and shown["bpm_tagger_url"] == srv.url
+        saved = json.load(open(ops.settings_path))
+        assert saved["bpm_tagger_api_key"] == "bpt_ui"
+        assert oct(os.stat(ops.settings_path).st_mode & 0o777) == "0o600"
+        assert tl.configured(ops.config)
+        assert client.get("/api/users/tagger-accounts", headers=H).json["accounts"][0]["username"] == "anabela"
+        # The mask leaves the key alone; empty goes back to the environment.
+        client.post("/api/settings", headers=H, json={"bpm_tagger_api_key": "********"})
+        assert ops.config["bpm_tagger_api_key"] == "bpt_ui"
+        client.post("/api/settings", headers=H, json={"bpm_tagger_url": "", "bpm_tagger_api_key": ""})
+        assert ops.config["bpm_tagger_url"] == "http://from-env:5000" and ops.config["bpm_tagger_api_key"] == ""
+        assert "bpm_tagger_api_key" not in json.load(open(ops.settings_path))
+    bad = client.post("/api/settings", headers=H, json={"bpm_tagger_url": "ftp://x"})
+    assert bad.status_code == 400
+
+
+def test_the_settings_key_survives_a_restart(tmp_path, monkeypatch):
+    from music_grabber import config as c
+    monkeypatch.delenv("BPM_TAGGER_API_KEY", raising=False)
+    cfg = {"db_path": str(tmp_path / "mg.db"), "bpm_tagger_api_key": ""}
+    c.save_settings(c.settings_file_path(cfg["db_path"]), {"bpm_tagger_api_key": "bpt_ui"})
+    assert c.load_settings_override(cfg)["bpm_tagger_api_key"] == "bpt_ui"
+    assert "bpm_tagger_api_key" in c.SECRET_KEYS and "bpm_tagger_api_key" not in c.ENV_ONLY_KEYS
+
+
+def test_test_button_checks_typed_values_without_saving(env):  # noqa: F811
+    ops, client = env
+    assert client.post("/api/settings/test-tagger", headers=H, json={}).status_code == 409
+    with _tagger({}) as srv:
+        r = client.post("/api/settings/test-tagger", headers=H, json={"bpm_tagger_url": srv.url, "bpm_tagger_api_key": "k"})
+        assert r.json == {"ok": True, "message": "Connected: 1 account on BPM Tagger"}
+        assert srv.calls("/api/v1/accounts")[0].headers["Authorization"] == "Bearer k"
+    assert not tl.configured(ops.config)
+    r = client.post("/api/settings/test-tagger", headers=H, json={"bpm_tagger_url": "http://127.0.0.1:9", "bpm_tagger_api_key": "k"})
+    assert r.json["ok"] is False and "did not answer" in r.json["error"]

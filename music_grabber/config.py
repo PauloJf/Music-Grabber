@@ -25,9 +25,10 @@ def _read_version() -> str:
 
 __version__ = _read_version()
 
-# Secrets that are only ever read from the environment (never written to settings.json).
+# Secrets that are only ever read from the environment (never written to settings.json). The Spotify app, the
+# Deezer ARL and the BPM Tagger link key may also be set in Settings (kept in settings.json, 0600, masked).
 ENV_ONLY_KEYS = ("library_api_key", "library_pass",
-                 "bpm_tagger_password", "bpm_tagger_api_key", "mediarium_api_key", "navidrome_pass", "api_token")
+                 "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token")
 
 # Keys that carry credentials: masked in any API/CLI output.
 SECRET_KEYS = ("spotify_client_secret", "deezer_arl", "library_api_key", "library_pass",

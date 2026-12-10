@@ -65,6 +65,9 @@ class RemoteOps:
     def users_delete(self, uid): return self._req("DELETE", f"/api/users/{int(uid)}")
     def tagger_accounts(self): return self._get("/api/users/tagger-accounts")
     def test_ntfy(self): return self._post("/api/settings/test-ntfy")
+    def restart(self): return self._post("/api/settings/restart")
+    def test_tagger(self, url=None, key=None):
+        return self._post("/api/settings/test-tagger", {"bpm_tagger_url": url, "bpm_tagger_api_key": key})
     def keys_list(self): return self._get("/api/keys")
     def keys_create(self, name, scopes, created_by=""):
         return self._post("/api/keys", {"name": name, "scopes": scopes})
