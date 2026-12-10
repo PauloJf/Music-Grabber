@@ -56,6 +56,19 @@ class SpotifyClient:
         # (and, under Spotify token rotation, invalidate) the refresh token.
         self._token_lock = threading.Lock()
 
+    def set_credentials(self, client_id: str, client_secret: str) -> bool:
+        """New app credentials from Settings, in use at once. A refresh token belongs to the app that issued it, so a
+        different client id drops the connection (connect again); a new secret for the same app keeps it.
+        Returns True when the connection was dropped."""
+        with self._token_lock:
+            changed = (client_id or "") != (self.client_id or "")
+            self.client_id, self.client_secret = client_id or "", client_secret or ""
+            self._access_token, self._access_expiry = None, 0.0
+        if changed and self.db.get_oauth_token(SERVICE):
+            self.db.delete_oauth_token(SERVICE)
+            return True
+        return False
+
     # ── configuration / status ────────────────────────────────────────────────
     def is_configured(self) -> bool:
         return bool(self.client_id and self.client_secret and self.redirect_uri)

@@ -221,6 +221,25 @@ describe("settings", () => {
     await screen.findByText(/cannot be above/i);
   });
 
+  it("sets the Spotify app, says to connect again for a new one, and never erases a stored secret by a click", async () => {
+    const stored = { ...SETTINGS, settings: { ...SETTINGS.settings, spotify_client_id: "old-app", spotify_client_secret: "********" } };
+    const calls = mockApi({ ...base, "GET /api/settings": stored,
+      "POST /api/settings": { ok: true, applied: ["spotify_client_id", "spotify_client_secret"], restart_required: [], spotify_reconnect: true } });
+    renderApp(<Settings />);
+    const secret = await screen.findByLabelText("Spotify client secret");
+    fireEvent.focus(secret);
+    fireEvent.blur(secret);                                                   // clicked in and out: unchanged
+    expect((secret as HTMLInputElement).value).toBe("********");
+    expect(screen.getByText("All saved")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Spotify client ID"), { target: { value: "new-app" } });
+    fireEvent.focus(secret);
+    fireEvent.change(secret, { target: { value: "new-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText("New Spotify app: connect Spotify again");
+    expect(calls.find((c) => c.method === "POST" && c.path === "/api/settings")?.body)
+      .toEqual({ spotify_client_id: "new-app", spotify_client_secret: "new-secret" });
+  });
+
   it("tests the Deezer ARL and ntfy and reports the result", async () => {
     mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings/test-deezer": { ok: false, error: "Deezer rejected the ARL" }, "POST /api/settings/test-ntfy": { ok: true } });
     renderApp(<Settings />);

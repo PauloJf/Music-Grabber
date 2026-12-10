@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+No schema changes; `settings.json` can now hold `spotify_client_id` and `spotify_client_secret`.
+
+- **The Spotify app in Settings**: the client ID and secret can be set under Connections instead of
+  `SPOTIFY_CLIENT_ID` / `SPOTIFY_CLIENT_SECRET`, and take effect at once (no restart). Like the Deezer ARL, they are
+  kept in `settings.json` (mode 0600) and the secret is never shown again. A new secret for the same app keeps you
+  connected; a different client ID disconnects Spotify, since a login belongs to the app that made it, and says to
+  connect again. `SPOTIFY_REDIRECT_URI` and `API_TOKEN` stay in the environment.
+- Clearing the Spotify app or the Deezer ARL in Settings now goes back to the environment's value (it used to leave
+  them empty until a restart).
+- Clicking into a stored secret in Settings and leaving it empty no longer marks it as changed, so saving can't
+  erase it by accident.
+
 ## 1.12.0 (2026-12-10)
 
 No schema or configuration changes.

@@ -95,8 +95,10 @@ Add `API_TOKEN` (16+ characters) and publish port 8099 on loopback to get the we
    rules for these have been changing (it currently wants HTTPS, or a *loopback IP literal* such
    as `http://127.0.0.1:8099/callback`, not `localhost`); follow the dashboard's own hints. The
    URI does not need to be reachable from the internet.
-2. Put the client id and secret and the same redirect URI in the environment
-   (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_REDIRECT_URI`).
+2. Put the same redirect URI in the environment (`SPOTIFY_REDIRECT_URI`), and the client id and
+   secret either there too (`SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET`) or in **Settings → Spotify
+   app** in the web UI. Settings win over the environment; clearing them there goes back to it. A
+   different client id there drops the connection, since a login belongs to the app that made it.
 3. Connect once, either way:
    - **Terminal:** `python -m music_grabber spotify-login`. Open the printed URL, approve, then paste
      back the URL Spotify redirected to (the page may show an error, only the `code` matters).
@@ -539,11 +541,12 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `DATA_DIR` | `/data` | base for the default `DB_PATH` |
 | `DB_PATH` | `/data/music_grabber.db` | `settings.json` and `grab_tmp/` live next to it |
 | `LOG_LEVEL` | `INFO` | |
-| `SPOTIFY_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI` | | env only; never written to `settings.json` |
+| `SPOTIFY_CLIENT_ID` / `_SECRET` | | also editable in Settings (stored in `settings.json`, 0600; the secret is never shown again) |
+| `SPOTIFY_REDIRECT_URI` | | env only |
 | `SPOTIFY_SYNC_MINUTES` | `30` | |
 | `WATCH_PLAYLISTS` | | URLs, URIs or ids, comma/newline separated |
 | `PROVIDER_ORDER` | `deezer,ytdlp` | |
-| `DEEZER_ARL`, `DEEZER_QUALITY` | `` / `MP3_128` | `MP3_128` \| `MP3_320` \| `FLAC` |
+| `DEEZER_ARL`, `DEEZER_QUALITY` | `` / `MP3_128` | `MP3_128` \| `MP3_320` \| `FLAC`; the ARL is also editable in Settings |
 | `OUTPUT_FORMAT` | `mp3-128` | `mp3-320`, `mp3-128`, `flac`, `opus-192` |
 | `PATH_TEMPLATE` | `{AlbumArtist}/{Album}/{TrackNo:02d} - {Title}.{ext}` | |
 | `AUTO_ACCEPT_THRESHOLD` / `ASK_THRESHOLD` | `0.85` / `0.55` | |
@@ -577,8 +580,10 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `UI_DIR` | `frontend/dist` | where the built web UI is looked for |
 | `MG_REMOTE_URL` | | CLI only: default for `--remote` |
 
-Secrets (`SPOTIFY_CLIENT_SECRET`, `LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`,
-`MEDIARIUM_API_KEY`, `NAVIDROME_PASS`, `API_TOKEN`) are read from the environment only. A
+Secrets (`LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`, `MEDIARIUM_API_KEY`,
+`NAVIDROME_PASS`, `API_TOKEN`) are read from the environment only. `DEEZER_ARL` and
+`SPOTIFY_CLIENT_SECRET` can also be set in Settings: they are then kept in `settings.json` (mode 0600)
+in the data folder, so treat that folder and its backups as secret. A
 configuration that cannot work (unknown index, `intake` without `INTAKE_DIR`, a listed hook with no
 URL, a short `API_TOKEN`) makes `run` exit with code 2 and say what to set.
 
