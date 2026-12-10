@@ -3,7 +3,7 @@ import { fmtDuration } from "../lib/hooks";
 import { useMusic } from "../lib/music";
 import { Expand, ListIcon, Next, Pause, Play, Prev, Shuffle, X } from "./icons";
 import NowPlaying from "./NowPlaying";
-import { Cover } from "./ui";
+import { Cover, Eq } from "./ui";
 
 /** The library player: a bar above the tab bar while something is queued, the queue as a sheet, and a full screen. */
 export default function PlayerBar() {
@@ -36,7 +36,7 @@ export default function PlayerBar() {
           <ol className="list">
             {m.queue.map((q, i) => (
               <li key={`${i}:${q.path}`} className={`item qitem ${i === m.index ? "now" : ""}`}>
-                <span className="ord">{i + 1}</span>
+                <span className="ord">{i === m.index ? <Eq playing={m.playing} /> : i + 1}</span>
                 <button className="qjump" aria-label={`Play ${q.title}`} aria-current={i === m.index ? "true" : undefined} onClick={() => m.jump(i)}>
                   <span className="t clamp">{q.title}</span>
                   <span className="s clamp">{[q.artist, q.album].filter(Boolean).join(" · ")}</span>
@@ -54,7 +54,7 @@ export default function PlayerBar() {
         <div className="playerbar">
           <button className="popen" aria-label="Open the full-screen player" onClick={() => { setOpen(false); setFull(true); }}>
             <Cover src={t.cover_url} name={t.album || t.title} />
-            <span className="pinfo">
+            <span className="pinfo" key={t.path}>
               <span className="t clamp">{t.title}</span>
               <span className="s clamp">{t.artist}{m.loading ? " · loading…" : ""}</span>
             </span>
@@ -62,7 +62,7 @@ export default function PlayerBar() {
           <div className="pctl">
             <button className={`btn quiet icon sm pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle width={18} height={18} /></button>
             <button className="btn quiet icon sm" aria-label="Previous" onClick={m.prev}><Prev width={18} height={18} /></button>
-            <button className="btn icon pplay" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause /> : <Play />}</button>
+            <button className="btn icon pplay" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause key="pause" className="pop" /> : <Play key="play" className="pop" />}</button>
             <button className="btn quiet icon sm" aria-label="Next" disabled={m.index + 1 >= m.queue.length} onClick={m.next}><Next width={18} height={18} /></button>
             <button className="btn quiet icon sm" aria-label="Queue" aria-expanded={open} onClick={() => setOpen(!open)}><ListIcon width={18} height={18} /></button>
             <button className="btn quiet icon sm pfull" aria-label="Full screen" onClick={() => { setOpen(false); setFull(true); }}><Expand width={18} height={18} /></button>

@@ -15,7 +15,19 @@ export function Cover({ src, name, size = "", round = false }: { src?: string; n
   const [bad, setBad] = useState(false);
   const cls = `cover ${size} ${round ? "round" : ""}`;
   if (!src || bad) return <div className={`${cls} ph`} aria-hidden>{(name || "?").trim().charAt(0).toUpperCase()}</div>;
-  return <img className={cls} src={src} alt="" loading="lazy" onError={() => setBad(true)} />;
+  return <CoverImg key={src} cls={cls} src={src} onBad={() => setBad(true)} />;
+}
+
+/** A cover fades in once it has loaded (a new src is a new image, so it fades in too). */
+function CoverImg({ cls, src, onBad }: { cls: string; src: string; onBad: () => void }) {
+  const [ready, setReady] = useState(false);
+  return <img className={`${cls} ${ready ? "ld" : ""}`} src={src} alt="" loading="lazy" onError={onBad} onLoad={() => setReady(true)}
+    ref={(el) => { if (el?.complete && el.naturalWidth && !ready) setReady(true); }} />;
+}
+
+/** Three bars that bounce while the track plays and rest while it's paused. */
+export function Eq({ playing }: { playing: boolean }) {
+  return <span className={`eq ${playing ? "on" : ""}`} aria-hidden><i /><i /><i /></span>;
 }
 
 export function Banner({ kind, children, action }: { kind: "err" | "warn" | "ok"; children: ReactNode; action?: ReactNode }) {

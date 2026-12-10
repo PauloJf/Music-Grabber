@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { get } from "../lib/api";
+import { reducedMotion } from "../lib/motion";
 import { useMusic } from "../lib/music";
 import type { LyricLine, TrackDetails } from "../lib/types";
 import { albumPath, artistPath } from "../pages/LibraryBrowse";
@@ -34,6 +35,13 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
   const m = useMusic();
   const t = m.current;
   const [view, setView] = useState<View>("art");
+  const [leaving, setLeaving] = useState(false);
+  const leave = useRef(onClose);
+  leave.current = () => {                              // slide away, then go (at once when motion is reduced)
+    if (reducedMotion()) { onClose(); return; }
+    setLeaving(true);
+    window.setTimeout(onClose, 200);
+  };
   const closeBtn = useRef<HTMLButtonElement>(null);
   const details = useQuery({
     queryKey: ["player-track", t?.path], enabled: !!t,
@@ -43,7 +51,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
 
   useEffect(() => {
     closeBtn.current?.focus();
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") leave.current(); };
     window.addEventListener("keydown", key);
     document.documentElement.classList.add("np-open");
     return () => { window.removeEventListener("keydown", key); document.documentElement.classList.remove("np-open"); };
@@ -62,18 +70,18 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
   ));
 
   return (
-    <section className={`np np-v-${view}`} role="dialog" aria-modal="true" aria-label="Now playing">
-      {t.cover_url && <div className="np-bg" style={{ backgroundImage: `url("${t.cover_url}")` }} aria-hidden />}
+    <section className={`np np-v-${view} ${leaving ? "leaving" : ""}`} role="dialog" aria-modal="true" aria-label="Now playing">
+      {t.cover_url && <div key={t.cover_url} className="np-bg" style={{ backgroundImage: `url("${t.cover_url}")` }} aria-hidden />}
       <header className="np-top">
-        <button ref={closeBtn} className="btn quiet icon" aria-label="Close the full-screen player" onClick={onClose}><ChevronDown /></button>
+        <button ref={closeBtn} className="btn quiet icon" aria-label="Close the full-screen player" onClick={() => leave.current()}><ChevronDown /></button>
         <span className="eyebrow">Now playing{m.queue.length > 1 ? ` · ${m.index + 1} of ${m.queue.length}` : ""}</span>
         <span style={{ width: 40 }} />
       </header>
 
       <div className="np-body">
         <div className="np-main">
-          <div className="np-art"><Cover src={t.cover_url} name={t.album || t.title} size="xl" /></div>
-          <div className="np-meta">
+          <div className="np-art" key={t.path}><Cover src={t.cover_url} name={t.album || t.title} size="xl" /></div>
+          <div className="np-meta" key={t.path}>
             <h1 className="np-title wrap">{t.title}</h1>
             <p className="np-artists">{artistLinks}</p>
             {t.album && (
@@ -89,7 +97,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
           <button className="np-mini-art" aria-label="Show the cover" onClick={() => setView("art")}>
             <Cover src={t.cover_url} name={t.album || t.title} />
           </button>
-          <div className="np-mini-t">
+          <div className="np-mini-t" key={t.path}>
             <div className="t clamp">{t.title}</div>
             <div className="s clamp">{artists.join(", ")}</div>
           </div>
@@ -132,7 +140,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
           <div className="np-ctl">
             <button className={`btn quiet icon pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle /></button>
             <button className="btn quiet icon" aria-label="Previous" onClick={m.prev}><Prev /></button>
-            <button className="btn icon np-play" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause /> : <Play />}</button>
+            <button className="btn icon np-play" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause key="pause" className="pop" /> : <Play key="play" className="pop" />}</button>
             <button className="btn quiet icon" aria-label="Next" disabled={m.index + 1 >= m.queue.length} onClick={m.next}><Next /></button>
             <span style={{ width: 40 }} />
           </div>

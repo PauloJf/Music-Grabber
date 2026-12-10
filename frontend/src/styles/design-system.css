@@ -299,8 +299,7 @@ kbd { font-family: var(--mono, monospace); font-size: .85em; border: 1px solid v
 /* The full-screen player: the cover large, the controls under it, the lyrics or the queue beside it. */
 html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never scrolls */
 .np { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--paper); overflow: hidden;
-  padding: env(safe-area-inset-top, 0px) 0 var(--safe-b); animation: np-in .22s ease-out; }
-@keyframes np-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+  padding: env(safe-area-inset-top, 0px) 0 var(--safe-b); }
 .np-bg { position: absolute; inset: -40px; background: center / cover no-repeat; filter: blur(48px) saturate(1.2); opacity: .28; pointer-events: none; }
 .np > * { position: relative; }
 .np-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; flex: none; }
@@ -360,6 +359,107 @@ html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never
   .np-modes { display: none; }
 }
 @media (max-width: 420px) { .pctl .pfull { display: none; } }
-@media (prefers-reduced-motion: reduce) { .np { animation: none; } .np-lyrics.synced .np-line { transition: none; } }
 @media (max-width: 359px) { .pctl .pshuf { display: none; } }
 @media (min-width: 760px) { .pbar-wrap { bottom: 0; } .qsheet { bottom: var(--player-h); left: auto; width: 420px; border-left: 2px solid var(--rule-strong); } }
+
+/* ── Motion ────────────────────────────────────────────────────────────────────────────────────────────────────
+   Short and physical: things press, lift onto their hard shadow, slide in from where they live and fade in as they
+   load. One curve, three durations. All of it stops under prefers-reduced-motion (the rule above), and motion.ts
+   checks the same setting for what JavaScript animates. */
+:root { --ease: cubic-bezier(.2,.7,.2,1); --t1: .12s; --t2: .2s; --t3: .32s; }
+
+/* feedback: everything that reacts to the pointer eases instead of snapping */
+.btn, .seg button, .seg a, .chip, .traybtn, .helplink, .acctlink, .navlinks a, .tabbar a, .qjump, .np-modes .btn, .popen,
+input, select, textarea {
+  transition: background-color var(--t2) var(--ease), color var(--t2) var(--ease), border-color var(--t2) var(--ease),
+    box-shadow var(--t2) var(--ease), transform var(--t1) var(--ease), opacity var(--t2) var(--ease);
+}
+.btn:active:not(:disabled) { transform: translateY(1px) scale(.97); }
+.btn.icon:active:not(:disabled), .seg button:active, .tabbar a:active, .popen:active { transform: scale(.92); }
+.btn.primary:hover:not(:disabled), .btn.signal:hover:not(:disabled) { box-shadow: 3px 3px 0 var(--rule-strong); transform: translate(-1px, -1px); }
+.btn.signal:hover:not(:disabled) { box-shadow: 3px 3px 0 var(--ink); }
+.traybtn:hover { transform: translate(-1px, -1px); box-shadow: 5px 5px 0 var(--signal); }
+.chip:hover { background: var(--paper-2); transform: translateY(-1px); }
+input:focus-visible, select:focus-visible { border-color: var(--signal); }
+
+/* the nav underline and the tab-bar bar draw in */
+.navlinks a.active, .helplink.active, .acctlink.active { animation: underline-in var(--t3) var(--ease); }
+@keyframes underline-in { from { border-bottom-color: transparent; } }
+.tabbar a.active::before { animation: bar-in var(--t3) var(--ease); transform-origin: center; }
+@keyframes bar-in { from { transform: scaleX(0); } }
+.tabbar a svg { transition: transform var(--t2) var(--ease); } .tabbar a.active svg { transform: translateY(-1px); }
+.pip { animation: pop var(--t3) var(--ease); }
+
+/* covers fade in once loaded (on their paper placeholder), and tiles lift onto a hard shadow */
+img.cover { opacity: 0; transition: opacity var(--t3) ease-out, transform var(--t2) var(--ease), box-shadow var(--t2) var(--ease); }
+img.cover.ld { opacity: 1; }
+@media (hover: hover) {
+  .tile:hover .cover, a:hover > .cover, .preview:hover .cover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--signal); }
+  .list .item { transition: background-color var(--t2) var(--ease); }
+  .list .item:hover { background: color-mix(in srgb, var(--paper-2) 70%, transparent); }
+}
+.preview .pbtn { transition: opacity var(--t2) var(--ease); }
+.pbar { transition: width .25s linear; }
+
+/* lists and grids arrive in a quick cascade (only the first dozen wait; the rest come with the last) */
+.list > li, .grid > *, .chips > *, .wr-cards > * { animation: item-in var(--t3) var(--ease) both; }
+.list > li:nth-child(2), .grid > :nth-child(2), .chips > :nth-child(2), .wr-cards > :nth-child(2) { animation-delay: 25ms; }
+.list > li:nth-child(3), .grid > :nth-child(3), .chips > :nth-child(3), .wr-cards > :nth-child(3) { animation-delay: 50ms; }
+.list > li:nth-child(4), .grid > :nth-child(4), .chips > :nth-child(4), .wr-cards > :nth-child(4) { animation-delay: 75ms; }
+.list > li:nth-child(5), .grid > :nth-child(5), .chips > :nth-child(5), .wr-cards > :nth-child(5) { animation-delay: 100ms; }
+.list > li:nth-child(6), .grid > :nth-child(6), .chips > :nth-child(6), .wr-cards > :nth-child(6) { animation-delay: 125ms; }
+.list > li:nth-child(7), .grid > :nth-child(7), .chips > :nth-child(7) { animation-delay: 150ms; }
+.list > li:nth-child(8), .grid > :nth-child(8), .chips > :nth-child(8) { animation-delay: 175ms; }
+.list > li:nth-child(9), .grid > :nth-child(9) { animation-delay: 200ms; }
+.list > li:nth-child(10), .grid > :nth-child(10) { animation-delay: 225ms; }
+.list > li:nth-child(11), .grid > :nth-child(11) { animation-delay: 250ms; }
+.list > li:nth-child(n+12), .grid > :nth-child(n+12) { animation-delay: 275ms; }
+@keyframes item-in { from { opacity: 0; transform: translateY(6px); } }
+.empty, .banner { animation: item-in var(--t3) var(--ease) both; }
+
+/* sheets slide in from where they live; the scrim fades */
+.scrim { animation: fade-in var(--t2) ease-out; }
+.sheet { animation: sheet-up var(--t3) var(--ease); }
+@media (min-width: 760px) { .sheet { animation: drop-in var(--t3) var(--ease); transform-origin: top right; } }
+.qsheet { animation: sheet-up var(--t3) var(--ease); }
+@media (min-width: 760px) { .qsheet { animation: slide-left var(--t3) var(--ease); } }
+.toast { animation: toast-in var(--t3) var(--ease); }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } }
+@keyframes drop-in { from { transform: translateY(-8px) scale(.97); opacity: 0; } }
+@keyframes slide-left { from { transform: translateX(24px); opacity: 0; } }
+@keyframes toast-in { from { transform: translateY(14px) scale(.96); opacity: 0; } }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0; } 60% { transform: scale(1.08); opacity: 1; } 100% { transform: scale(1); } }
+
+/* progress rings and bars glide between values */
+@property --p { syntax: "<number>"; inherits: false; initial-value: 0; }
+.ring { transition: --p .5s var(--ease); }
+
+/* the player: the bar rises in, a new track crossfades, play and pause swap with a pop */
+.pbar-wrap { animation: sheet-up var(--t3) var(--ease); }
+.pinfo, .np-meta, .np-mini-t { animation: track-in var(--t3) var(--ease); }
+@keyframes track-in { from { opacity: 0; transform: translateX(8px); } }
+.np-art { animation: art-in .42s var(--ease); }
+@keyframes art-in { from { opacity: 0; transform: scale(.94); } }
+svg.pop { animation: pop .26s var(--ease); }
+.pplay, .btn.icon.np-play { transition: transform var(--t1) var(--ease), box-shadow var(--t2) var(--ease), background-color var(--t2) var(--ease); }
+.pplay:hover, .btn.icon.np-play:hover { transform: scale(1.06); }
+.pplay:active, .btn.icon.np-play:active { transform: scale(.92); }
+.pseek::-webkit-slider-thumb { transition: transform var(--t1) var(--ease); }
+.pseek:hover::-webkit-slider-thumb, .pseek:active::-webkit-slider-thumb { transform: scale(1.35); }
+.np { animation: np-in .32s var(--ease); }
+@keyframes np-in { from { transform: translateY(40px); opacity: 0; } }
+.np.leaving { animation: np-out .2s ease-in forwards; pointer-events: none; }
+@keyframes np-out { to { transform: translateY(40px); opacity: 0; } }
+.np-bg { animation: bg-in .8s ease-out; }
+@keyframes bg-in { from { opacity: 0; } }
+.np-side, .np-mini { animation: fade-in var(--t3) var(--ease); }
+.np-lyrics.synced .np-line { transition: color .3s ease, transform .3s var(--ease); }
+
+/* the track that's playing: three bars, still while paused */
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; width: 14px; vertical-align: middle; }
+.eq i { flex: 1; height: 30%; background: var(--signal); border-radius: 1px; transform-origin: bottom; }
+.eq.on i { animation: eq .9s ease-in-out infinite alternate; }
+.eq.on i:nth-child(2) { animation-duration: .7s; animation-delay: -.3s; } .eq.on i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.6s; }
+@keyframes eq { 0% { height: 25%; } 50% { height: 100%; } 100% { height: 45%; } }
+.ord .eq { margin-right: 4px; }

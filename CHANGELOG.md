@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+No schema or configuration changes.
+
+- **Motion across the app**: pages fade in when you move between them, lists and grids arrive in a quick cascade, and
+  covers fade in as they load. Buttons press, tiles lift onto a hard shadow on hover, the nav underline and tab-bar
+  marker draw in, and progress rings glide between values. Sheets, the play queue and toasts slide in from where they
+  live.
+- **The player moves too**: the bar rises in, a new track crossfades its title and cover, play and pause swap with a
+  small pop, the full-screen player slides up and back down when it closes, and the track that's playing shows three
+  bouncing bars in the album list and the queue (still while paused).
+- All of it is off when your system asks for reduced motion.
+
 ## 1.11.1 (2026-12-10)
 
 No schema or configuration changes.
