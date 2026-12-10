@@ -69,6 +69,8 @@ SETTINGS = {
     "provider_order":        ("str", None),
     "deezer_quality":        ("enum", DEEZER_QUALITIES),
     "deezer_arl":            ("secret", None),
+    "spotify_client_id":     ("str", None),
+    "spotify_client_secret": ("secret", None),
     "auto_accept_threshold": ("float", (0.0, 1.0)),
     "ask_threshold":         ("float", (0.0, 1.0)),
     "grab_dry_run":          ("bool", None),
@@ -86,6 +88,9 @@ SETTINGS = {
     "suggest_artists":       ("bool", None),
     "suggest_stars":         ("bool", None),
 }
+# Cleared in Settings, these go back to what the environment says (the env is the default; Settings overrides it).
+ENV_DEFAULTS = {"deezer_arl": "DEEZER_ARL", "spotify_client_id": "SPOTIFY_CLIENT_ID",
+                "spotify_client_secret": "SPOTIFY_CLIENT_SECRET"}
 # Needs a restart to take effect (threads and wiring are created at boot).
 RESTART_KEYS = {"grab_workers", "spotify_sync_minutes"}
 
@@ -773,8 +778,16 @@ class Ops:
         ask = updates.get("ask_threshold", self.config.get("ask_threshold", 0.55))
         if ask > accept:
             raise OpsError("invalid_setting", "ask_threshold cannot be above auto_accept_threshold")
-        self.config.update({k: ("" if v is None else v) for k, v in updates.items()})
+        for key in ENV_DEFAULTS:
+            if key in updates and updates[key] in (None, ""):
+                updates[key] = None                      # forget the override
+        self.config.update({k: (os.environ.get(ENV_DEFAULTS[k], "") if k in ENV_DEFAULTS else "") if v is None else v
+                            for k, v in updates.items()})
         save_settings(self.settings_path, updates)
+        reconnect = False
+        if {"spotify_client_id", "spotify_client_secret"} & set(updates):
+            reconnect = self.svc.client.set_credentials(self.config.get("spotify_client_id", ""),
+                                                        self.config.get("spotify_client_secret", ""))
         if {"releases_enabled", "suggest_artists", "suggest_stars"} & set(updates) and self.svc.releases:
             self.svc.releases.request()                  # switched on: look now, not in five minutes
         pipe = self.svc.pool.pipeline
@@ -784,7 +797,7 @@ class Ops:
             pipe.notifier = notifier
             self.svc.sync.notifier = notifier
         return {"ok": True, "applied": sorted(updates),
-                "restart_required": sorted(RESTART_KEYS & set(updates))}
+                "restart_required": sorted(RESTART_KEYS & set(updates)), "spotify_reconnect": reconnect}
 
     def test_deezer(self, arl: Optional[str] = None) -> dict:
         arl = arl if arl and arl != MASK else self.config.get("deezer_arl", "")

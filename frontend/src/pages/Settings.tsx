@@ -24,11 +24,21 @@ export default function SettingsPage() {
   const [draft, setDraft] = useState<Record<string, string | number | boolean | null>>({});
   useEffect(() => { if (q.data) setDraft(q.data.settings); }, [q.data]);
 
+  // A stored secret shows as the mask. Focusing it clears the box to type a new one; leaving it empty puts the mask
+  // back, so clicking in and out never erases it (clearing on purpose is the Clear button).
+  const secretProps = (k: string, placeholder: string) => ({
+    type: "password", autoComplete: "off", value: String(draft[k] ?? ""), placeholder,
+    onFocus: (e: { target: HTMLInputElement }) => { if (e.target.value === MASK) set(k, ""); },
+    onBlur: (e: { target: HTMLInputElement }) => { if (!e.target.value && q.data?.settings[k] === MASK) set(k, MASK); },
+    onChange: (e: { target: HTMLInputElement }) => set(k, e.target.value),
+  });
   const dirty = q.data ? Object.keys(draft).filter((k) => String(draft[k] ?? "") !== String(q.data!.settings[k] ?? "")) : [];
   const set = (k: string, v: string | number | boolean) => setDraft((d) => ({ ...d, [k]: v }));
   const save = useMutation({
-    mutationFn: () => post<{ applied: string[]; restart_required: string[] }>("/api/settings", Object.fromEntries(dirty.map((k) => [k, draft[k]]))),
-    onSuccess: (r) => { toast.push({ kind: "ok", text: r.restart_required.length ? `Saved. Restart to apply: ${r.restart_required.join(", ")}` : "Saved and applied" }); qc.invalidateQueries({ queryKey: ["settings"] }); qc.invalidateQueries({ queryKey: ["status"] }); },
+    mutationFn: () => post<{ applied: string[]; restart_required: string[]; spotify_reconnect?: boolean }>("/api/settings", Object.fromEntries(dirty.map((k) => [k, draft[k]]))),
+    onSuccess: (r) => {
+      toast.push({ kind: "ok", text: r.restart_required.length ? `Saved. Restart to apply: ${r.restart_required.join(", ")}` : "Saved and applied" });
+      if (r.spotify_reconnect) toast.push({ kind: "info", text: "New Spotify app: connect Spotify again" }); qc.invalidateQueries({ queryKey: ["settings"] }); qc.invalidateQueries({ queryKey: ["status"] }); },
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }),
   });
   const test = useMutation({
@@ -52,19 +62,26 @@ export default function SettingsPage() {
 
       <Section title="Connections">
         <div className="row" style={{ justifyContent: "space-between" }}>
-          <div><b>Spotify</b> <span className="muted">(for watching playlists)</span><div className="muted" style={{ fontSize: 13 }}>{!sp ? "…" : !sp.configured ? "Client not configured: set SPOTIFY_CLIENT_ID, _SECRET and _REDIRECT_URI" : sp.connected ? "Connected" : "Not connected"}{sp?.last_error ? ` · ${sp.last_error}` : ""}</div></div>
+          <div><b>Spotify</b> <span className="muted">(for watching playlists)</span><div className="muted" style={{ fontSize: 13 }}>{!sp ? "…" : !sp.configured ? "Client not configured: add the Spotify app below (and SPOTIFY_REDIRECT_URI)" : sp.connected ? "Connected" : "Not connected"}{sp?.last_error ? ` · ${sp.last_error}` : ""}</div></div>
           {sp?.configured && (sp.connected ? <button className="btn" onClick={() => disconnect.mutate()}>Disconnect</button> : <button className="btn signal" disabled={connect.isPending} onClick={() => connect.mutate()}>Connect Spotify</button>)}
         </div>
-        <Field label="Deezer ARL" hint="Your own session cookie. Stored on this server, never shown again. A free account downloads at 128 kbps.">
+        <Field label="Spotify app" hint={`From your app at developer.spotify.com. Add ${sp?.redirect_uri || "the redirect URI (SPOTIFY_REDIRECT_URI)"} as a redirect URI there. The secret is stored on this server and never shown again; a different client ID means connecting again. Empty: the environment's value.`}>
           <div className="row" style={{ flexWrap: "nowrap" }}>
-            <input type="password" autoComplete="off" value={str("deezer_arl")} placeholder="Paste a new ARL" onFocus={(e) => { if (e.target.value === MASK) set("deezer_arl", ""); }} onChange={(e) => set("deezer_arl", e.target.value)} />
+            <input value={str("spotify_client_id")} placeholder="Client ID" autoComplete="off" aria-label="Spotify client ID" onChange={(e) => set("spotify_client_id", e.target.value)} />
+            <input {...secretProps("spotify_client_secret", "Client secret")} aria-label="Spotify client secret" />
+            {q.data!.settings.spotify_client_secret === MASK && <button type="button" className="btn quiet" onClick={() => set("spotify_client_secret", "")}>Clear</button>}
+          </div>
+        </Field>
+        <Field label="Deezer ARL" hint="Your own session cookie. Stored on this server, never shown again. A free account downloads at 128 kbps. Empty: the environment's value.">
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <input {...secretProps("deezer_arl", "Paste a new ARL")} aria-label="Deezer ARL" />
             <button className="btn" disabled={test.isPending} onClick={() => test.mutate("deezer")}>Test</button>
           </div>
         </Field>
         <Field label="Notifications (ntfy)" hint="Get a ping when a track needs you or a download fails.">
           <div className="row" style={{ flexWrap: "nowrap" }}>
             <input value={str("ntfy_url")} placeholder="https://ntfy.sh" onChange={(e) => set("ntfy_url", e.target.value)} />
-            <input type="password" autoComplete="off" value={str("ntfy_topic")} placeholder="topic" onFocus={(e) => { if (e.target.value === MASK) set("ntfy_topic", ""); }} onChange={(e) => set("ntfy_topic", e.target.value)} />
+            <input {...secretProps("ntfy_topic", "topic")} aria-label="ntfy topic" />
             <button className="btn" disabled={test.isPending} onClick={() => test.mutate("ntfy")}>Send test</button>
           </div>
         </Field>

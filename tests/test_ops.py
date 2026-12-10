@@ -321,12 +321,36 @@ def test_settings_update_validates_persists_and_applies_live(ops, tmp_path):
     ({"ui_public_url": "javascript:alert(1)"}, "http"),
     ({"ntfy_url": "https://user:pw@ntfy.example"}, "credentials"),
     ({"api_token": "x"}, "unknown or read-only"),
-    ({"spotify_client_secret": "x"}, "unknown or read-only"),
+    ({"navidrome_pass": "x"}, "unknown or read-only"),
 ])
 def test_settings_validation(ops, changes, fragment):
     with pytest.raises(OpsError, match=fragment):
         ops.settings_update(changes)
     assert not os.path.exists(ops.settings_path)    # nothing half-applied
+
+
+def test_the_spotify_app_is_set_in_settings_and_used_at_once(ops, monkeypatch):
+    from music_grabber.spotify import SpotifyClient
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "env-id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "env-secret")
+    ops.config.update(spotify_client_id="env-id", spotify_client_secret="env-secret", spotify_redirect_uri="http://x/callback")
+    ops.svc.client = client = SpotifyClient(ops.config, ops.db)
+    ops.db.save_oauth_token("spotify", "acc", "refresh", "2099-01-01T00:00:00+00:00", "s")
+
+    r = ops.settings_update({"spotify_client_secret": "rotated"})             # same app, new secret: still connected
+    assert r["spotify_reconnect"] is False and client.client_secret == "rotated" and client.is_connected()
+    shown = ops.settings_get()["settings"]
+    assert shown["spotify_client_id"] == "env-id" and shown["spotify_client_secret"] == MASK
+    assert ops.settings_update({"spotify_client_secret": MASK})["applied"] == []   # the mask changes nothing
+
+    r = ops.settings_update({"spotify_client_id": "other-app", "spotify_client_secret": "other-secret"})
+    assert r["spotify_reconnect"] is True and client.client_id == "other-app" and not client.is_connected()
+    saved = json.load(open(ops.settings_path))
+    assert saved["spotify_client_id"] == "other-app" and saved["spotify_client_secret"] == "other-secret"
+
+    ops.settings_update({"spotify_client_id": "", "spotify_client_secret": ""})   # cleared: the environment again
+    assert (client.client_id, client.client_secret) == ("env-id", "env-secret")
+    assert "spotify_client_id" not in json.load(open(ops.settings_path))
 
 
 def test_secret_settings_are_masked_and_the_mask_does_not_overwrite(ops):

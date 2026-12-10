@@ -26,7 +26,7 @@ def _read_version() -> str:
 __version__ = _read_version()
 
 # Secrets that are only ever read from the environment (never written to settings.json).
-ENV_ONLY_KEYS = ("spotify_client_id", "spotify_client_secret", "library_api_key", "library_pass",
+ENV_ONLY_KEYS = ("library_api_key", "library_pass",
                  "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token")
 
 # Keys that carry credentials: masked in any API/CLI output.

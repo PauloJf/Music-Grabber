@@ -11,7 +11,8 @@ services:
       # LIBRARY_DIR: /music             # what is scanned for tracks you already have
       DB_PATH: /data/music_grabber.db
 
-      # Spotify: https://developer.spotify.com/dashboard (see README: Spotify setup)
+      # Spotify: https://developer.spotify.com/dashboard (see README: Spotify setup).
+      # The client id and secret can also be set in Settings in the web UI instead.
       SPOTIFY_CLIENT_ID: ""
       SPOTIFY_CLIENT_SECRET: ""
       SPOTIFY_REDIRECT_URI: "http://127.0.0.1:8099/callback"
