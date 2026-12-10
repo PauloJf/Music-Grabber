@@ -27,12 +27,12 @@ __version__ = _read_version()
 
 # Secrets that are only ever read from the environment (never written to settings.json).
 ENV_ONLY_KEYS = ("library_api_key", "library_pass",
-                 "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token")
+                 "bpm_tagger_password", "bpm_tagger_api_key", "mediarium_api_key", "navidrome_pass", "api_token")
 
 # Keys that carry credentials: masked in any API/CLI output.
 SECRET_KEYS = ("spotify_client_secret", "deezer_arl", "library_api_key", "library_pass",
-               "bpm_tagger_password", "mediarium_api_key", "navidrome_pass", "api_token",
-               "ntfy_topic")
+               "bpm_tagger_password", "bpm_tagger_api_key", "mediarium_api_key", "navidrome_pass",
+               "api_token", "ntfy_topic")
 
 
 def _bool(name: str, default: str = "false") -> bool:
@@ -73,6 +73,9 @@ def build_config() -> dict:
         "bpm_tagger_url":        os.environ.get("BPM_TAGGER_URL", ""),
         "bpm_tagger_username":   os.environ.get("BPM_TAGGER_USERNAME", ""),
         "bpm_tagger_password":   os.environ.get("BPM_TAGGER_PASSWORD", ""),
+        # Account link (tagger_link.py): an API key with BPM Tagger's ingest scope. With BPM_TAGGER_URL it
+        # adds what a linked account queues to that account's BPM Tagger library.
+        "bpm_tagger_api_key":    os.environ.get("BPM_TAGGER_API_KEY", ""),
 
         # Post-import hooks (§2.4): comma list of mediarium, navidrome. Off by default.
         "post_import_hooks":     [h.lower() for h in _split_list(os.environ.get("POST_IMPORT_HOOKS", ""))],

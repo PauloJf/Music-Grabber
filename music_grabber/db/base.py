@@ -469,6 +469,26 @@ class _DBBase:
             conn.execute("ALTER TABLE lb_listens ADD COLUMN artist_mbids TEXT")
         if "version" not in {r[1] for r in conn.execute("PRAGMA table_info(lb_years)")}:
             conn.execute("ALTER TABLE lb_years ADD COLUMN version INTEGER NOT NULL DEFAULT 0")
+        # Songs to add to an account's BPM Tagger library once BPM Tagger holds them
+        # (tagger_link.py). One row per (owner, song); retried until found or too old.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tagger_claims (
+                id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                owner      TEXT NOT NULL,
+                song_key   TEXT NOT NULL,
+                title      TEXT,
+                artist     TEXT,
+                isrc       TEXT,
+                state      TEXT NOT NULL DEFAULT 'pending',
+                result     TEXT,
+                attempts   INTEGER NOT NULL DEFAULT 0,
+                next_at    TEXT,
+                created_at TEXT,
+                updated_at TEXT,
+                UNIQUE (owner, song_key)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_tc_due ON tagger_claims(state, next_at)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS item_dismissals (
                 user_id INTEGER NOT NULL,

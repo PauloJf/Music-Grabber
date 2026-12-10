@@ -191,6 +191,7 @@ class GrabberService:
         self.mirror = None                       # set by main.build_service (PLAYLIST_MIRROR)
         self.analysis_watcher = None             # set by main.build_service (intake/api analysis)
         self.releases = None                     # set by main.build_service (RELEASES_ENABLED)
+        self.tagger_claims = None                # set by main.build_service (BPM Tagger account link)
 
     def seed_playlists(self) -> int:
         """Register WATCH_PLAYLISTS (URLs/URIs/ids). No network: names are filled in by
@@ -213,6 +214,8 @@ class GrabberService:
                 self.analysis_watcher.start()
             if self.releases:
                 self.releases.start()
+            if self.tagger_claims:
+                self.tagger_claims.start()
             self._thread_started = True
 
     def stop_background(self):
@@ -223,6 +226,8 @@ class GrabberService:
                 self.analysis_watcher.stop()
             if self.releases:
                 self.releases.stop()
+            if self.tagger_claims:
+                self.tagger_claims.stop()
 
     def enqueue_missing(self, playlist_id: int) -> int:
         """Manually enqueue every missing (non-tombstone) track of a playlist

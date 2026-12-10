@@ -63,6 +63,7 @@ class RemoteOps:
         return self._post("/api/users", {"username": username, "password": password, "role": role})
     def users_update(self, uid, changes): return self._req("PATCH", f"/api/users/{int(uid)}", changes)
     def users_delete(self, uid): return self._req("DELETE", f"/api/users/{int(uid)}")
+    def tagger_accounts(self): return self._get("/api/users/tagger-accounts")
     def test_ntfy(self): return self._post("/api/settings/test-ntfy")
     def keys_list(self): return self._get("/api/keys")
     def keys_create(self, name, scopes, created_by=""):

@@ -40,6 +40,9 @@ services:
       INTAKE_DIR: /music/Music-raw
       LIBRARY_INDEX: filesystem
       DB_PATH: /data/music_grabber.db
+      # Optional: each person's music joins their BPM Tagger library (README: Working with BPM Tagger).
+      # BPM_TAGGER_URL: http://bpm-tagger:5000
+      # BPM_TAGGER_API_KEY: ${MG_BPM_TAGGER_API_KEY}
       SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID}
       SPOTIFY_CLIENT_SECRET: ${SPOTIFY_CLIENT_SECRET}
       SPOTIFY_REDIRECT_URI: http://127.0.0.1:8099/callback

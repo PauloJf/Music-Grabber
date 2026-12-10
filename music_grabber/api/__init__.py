@@ -293,6 +293,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def users_list():
         return jsonify(ops.users_list())
 
+    @app.get("/api/users/tagger-accounts")
+    def users_tagger_accounts():
+        return jsonify(ops.tagger_accounts())
+
     @app.post("/api/users")
     def users_create():
         b = body()

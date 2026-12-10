@@ -36,6 +36,8 @@ services:
       # ANALYSIS: intake                  # file into a folder BPM Tagger's watcher covers
       # INTAKE_DIR: /music/Music-raw      # (a subfolder of BPM Tagger's MUSIC_DIR)
       # LIBRARY_INDEX: filesystem         # or opensubsonic + LIBRARY_URL + LIBRARY_API_KEY
+      # BPM_TAGGER_URL: http://bpm-tagger:5000   # with the key: each person's music joins their BPM Tagger library
+      # BPM_TAGGER_API_KEY: ""            # a BPM Tagger key with the ingest scope
 
       # --- Post-import hooks (off by default) --------------------------------------
       # POST_IMPORT_HOOKS: mediarium      # mediarium,navidrome (not navidrome with intake)

@@ -41,9 +41,13 @@ def build_service(config: dict) -> GrabberService:
     hooks = build_hooks(config)
     mirror = build_mirror(config, db)
     validate_api(config)
+    from .tagger_link import ClaimSender
+    claims = ClaimSender(config, db)
     service = GrabberService(config, db, notifier=Notifier.from_config(config), index=index,
                              analysis=analysis,
-                             on_placed=[hooks.on_placed] + ([mirror.on_placed] if mirror else []))
+                             on_placed=[hooks.on_placed] + ([mirror.on_placed] if mirror else [])
+                             + [lambda _placed: claims.request()])
+    service.tagger_claims = claims
     service.hooks = hooks
     if mirror:
         service.mirror = mirror

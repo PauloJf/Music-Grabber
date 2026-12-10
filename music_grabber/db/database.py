@@ -2,6 +2,7 @@
 
 from .apikeys import ApiKeysMixin
 from .base import _DBBase
+from .claims import ClaimsMixin
 from .ledger import LedgerMixin
 from .library import LibraryMixin
 from .mirror import MirrorMixin
@@ -14,5 +15,5 @@ from .wrapped import WrappedMixin
 
 
 class Database(QueueMixin, PlaylistsMixin, LedgerMixin, LibraryMixin, MirrorMixin, UsersMixin, ApiKeysMixin,
-               ReleasesMixin, StatsMixin, WrappedMixin, _DBBase):
+               ReleasesMixin, StatsMixin, WrappedMixin, ClaimsMixin, _DBBase):
     pass
