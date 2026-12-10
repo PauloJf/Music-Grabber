@@ -192,6 +192,7 @@ class GrabberService:
         self.analysis_watcher = None             # set by main.build_service (intake/api analysis)
         self.releases = None                     # set by main.build_service (RELEASES_ENABLED)
         self.tagger_claims = None                # set by main.build_service (BPM Tagger account link)
+        self.request_restart = None              # set by main.cmd_run: a clean shutdown, then a fresh start
 
     def seed_playlists(self) -> int:
         """Register WATCH_PLAYLISTS (URLs/URIs/ids). No network: names are filled in by

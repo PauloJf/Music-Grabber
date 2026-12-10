@@ -608,6 +608,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def test_deezer():
         return jsonify(ops.test_deezer(body().get("deezer_arl")))
 
+    @app.post("/api/settings/restart")
+    def settings_restart():
+        return jsonify(ops.restart())
+
     @app.post("/api/settings/test-tagger")
     def test_tagger():
         b = body()

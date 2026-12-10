@@ -252,10 +252,17 @@ python -m music_grabber users passwd alice              # also the way back afte
 runtime: `output_format`, `path_template`, `provider_order`, `deezer_quality`, `deezer_arl`,
 `auto_accept_threshold`, `ask_threshold`, `grab_dry_run`, `lyrics_enabled`, `write_spotify_id_tag`,
 `spotify_sync_minutes`, `grab_workers`, `ntfy_url`, `ntfy_topic`, `ntfy_notify_done`,
-`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_stars`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
+`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_stars`,
+`bpm_tagger_url`, `bpm_tagger_api_key`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
 and applied to the running instance without a restart (`grab_workers` and `spotify_sync_minutes`
-need one). Settings saved this way override the environment from then on. Credentials that come
-from the environment (Spotify secret, API token, library/hook keys) are never written to the file.
+need one, and so does `bpm_tagger_url` with `ANALYSIS=api`). Settings saved this way override the environment
+from then on. Credentials that come from the environment (Spotify secret, API token, library/hook keys) are
+never written to the file.
+
+**Restart** (Settings → *Restart Music Grabber*, offered again after saving a change that needs it, or
+`POST /api/settings/restart`, administrators only) shuts down cleanly and starts again in the same process, so
+the container keeps running; downloads in progress are picked up again at start. It re-reads the environment
+and `settings.json`, so it does not change environment variables: those still need a new container.
 
 
 ### Stats for dashboards

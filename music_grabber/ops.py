@@ -843,8 +843,24 @@ class Ops:
             notifier = Notifier.from_config(self.config)
             pipe.notifier = notifier
             self.svc.sync.notifier = notifier
+        restart_keys = set(RESTART_KEYS)
+        if (self.config.get("analysis") or "").lower() == "api":
+            restart_keys.add("bpm_tagger_url")          # ANALYSIS=api builds its BPM Tagger client at start
         return {"ok": True, "applied": sorted(updates),
-                "restart_required": sorted(RESTART_KEYS & set(updates)), "spotify_reconnect": reconnect}
+                "restart_required": sorted(restart_keys & set(updates)), "spotify_reconnect": reconnect}
+
+    RESTART_DELAY = 1.0
+
+    def restart(self) -> dict:
+        """Restart the whole service in place (Settings → Restart): downloads in progress are picked up again at
+        start. Answers first, then restarts, so the caller gets its reply."""
+        fn = getattr(self.svc, "request_restart", None)
+        if not fn:
+            raise OpsError("restart_unavailable", "restart only works when running as `music_grabber run`", 409)
+        t = threading.Timer(self.RESTART_DELAY, fn)
+        t.daemon = True
+        t.start()
+        return {"ok": True, "restarting": True}
 
     def test_deezer(self, arl: Optional[str] = None) -> dict:
         arl = arl if arl and arl != MASK else self.config.get("deezer_arl", "")

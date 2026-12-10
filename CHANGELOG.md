@@ -1,11 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.16.0 (2026-12-10)
 
+New routes `POST /api/settings/restart` and `POST /api/settings/test-tagger`. `BPM_TAGGER_API_KEY` may now be
+kept in `settings.json` (it is no longer environment-only).
+
+- **Restart from Settings.** *Restart Music Grabber* (Settings → Filing, and a *Restart now* banner after saving
+  a change that needs one) shuts down cleanly and starts again in place; the container keeps running and
+  downloads in progress are picked up again. Changing the BPM Tagger address with `ANALYSIS=api` now says it
+  needs a restart, since that mode connects at start.
 - **The BPM Tagger link is set up in Settings.** **Settings → Connections → BPM Tagger** takes the address and
   the API key (stored on this server like the Deezer ARL: `settings.json`, mode 0600, never shown again; empty
   goes back to the environment), with a **Test** button that checks what you typed before saving. Takes effect
-  at once. `BPM_TAGGER_API_KEY` is no longer environment-only; new route `POST /api/settings/test-tagger`.
+  at once.
 
 ## 1.15.0 (2026-12-10)
 

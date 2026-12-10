@@ -249,6 +249,28 @@ describe("settings", () => {
     await screen.findByText("Works");
   });
 
+  it("offers a restart when a saved change needs one, and restarts after confirming", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const calls = mockApi({ ...base, "GET /api/settings": SETTINGS,
+      "POST /api/settings": { ok: true, applied: ["grab_workers"], restart_required: ["grab_workers"] },
+      "POST /api/settings/restart": { ok: true, restarting: true } });
+    renderApp(<Settings />);
+    fireEvent.change(await screen.findByLabelText(/output format/i), { target: { value: "flac" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText(/Restart Music Grabber to apply: grab_workers/);
+    fireEvent.click(screen.getByRole("button", { name: "Restart now" }));
+    await screen.findByText(/Restarting…/);
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/settings/restart")).toBe(true);
+  });
+
+  it("asks before restarting from the button", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    const calls = mockApi({ ...base, "GET /api/settings": SETTINGS });
+    renderApp(<Settings />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart Music Grabber" }));
+    expect(calls.some((c) => c.path === "/api/settings/restart")).toBe(false);
+  });
+
   it("sets the BPM Tagger link and tests what was typed before saving", async () => {
     const stored = { ...SETTINGS, settings: { ...SETTINGS.settings, bpm_tagger_url: "", bpm_tagger_api_key: "" } };
     const calls = mockApi({ ...base, "GET /api/settings": stored,

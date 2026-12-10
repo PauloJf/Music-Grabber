@@ -37,6 +37,7 @@ export default function SettingsPage() {
   const save = useMutation({
     mutationFn: () => post<{ applied: string[]; restart_required: string[]; spotify_reconnect?: boolean }>("/api/settings", Object.fromEntries(dirty.map((k) => [k, draft[k]]))),
     onSuccess: (r) => {
+      if (r.restart_required.length) setNeedsRestart(r.restart_required);
       toast.push({ kind: "ok", text: r.restart_required.length ? `Saved. Restart to apply: ${r.restart_required.join(", ")}` : "Saved and applied" });
       if (r.spotify_reconnect) toast.push({ kind: "info", text: "New Spotify app: connect Spotify again" }); qc.invalidateQueries({ queryKey: ["settings"] }); qc.invalidateQueries({ queryKey: ["status"] }); },
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }),
@@ -52,6 +53,14 @@ export default function SettingsPage() {
       bpm_tagger_api_key: draft.bpm_tagger_api_key && draft.bpm_tagger_api_key !== MASK ? draft.bpm_tagger_api_key : undefined };
     return {};
   }
+  const [needsRestart, setNeedsRestart] = useState<string[]>([]);
+  const restart = useMutation({
+    mutationFn: () => post("/api/settings/restart"),
+    onSuccess: () => { setNeedsRestart([]); toast.push({ kind: "info", text: "Restarting… back in a few seconds" });
+      window.setTimeout(() => { qc.invalidateQueries({ queryKey: ["status"] }); qc.invalidateQueries({ queryKey: ["settings"] }); }, 6000); },
+    onError: (e) => toast.push({ kind: "err", text: errorText(e) }),
+  });
+  const askRestart = () => { if (window.confirm("Restart Music Grabber now? Downloads in progress start again after the restart.")) restart.mutate(); };
   const connect = useMutation({ mutationFn: () => get<{ url: string }>("/api/spotify/authorize-url"), onSuccess: ({ url }) => window.open(url, "_blank", "noopener"), onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
   const disconnect = useMutation({ mutationFn: () => post("/api/spotify/disconnect"), onSuccess: () => { toast.push({ kind: "info", text: "Spotify disconnected" }); qc.invalidateQueries({ queryKey: ["status"] }); } });
 
@@ -65,6 +74,11 @@ export default function SettingsPage() {
   return (
     <>
       <section className="hero" style={{ paddingBottom: 0 }}><div className="eyebrow">Settings</div><h1>Set it up once</h1>{!dirty.length && <div style={{ marginTop: 8 }}><Pill kind="ok">All saved</Pill></div>}</section>
+      {needsRestart.length > 0 && (
+        <Banner kind="warn" action={<button className="btn sm" disabled={restart.isPending} onClick={askRestart}>Restart now</button>}>
+          Saved. Restart Music Grabber to apply: {needsRestart.join(", ")}.
+        </Banner>
+      )}
 
       <Section title="Connections">
         <div className="row" style={{ justifyContent: "space-between" }}>
@@ -129,6 +143,10 @@ export default function SettingsPage() {
           </dl>
         )}
         <Banner kind="warn">These are set by environment variables and need a restart to change: music folder, library index, BPM analysis, hooks.</Banner>
+        <div className="row">
+          <button className="btn" disabled={restart.isPending} onClick={askRestart}>{restart.isPending ? "Restarting…" : "Restart Music Grabber"}</button>
+          <span className="muted" style={{ fontSize: 13 }}>Applies what is read only at start, e.g. the BPM Tagger address for BPM analysis over its API.</span>
+        </div>
       </Section>
 
       <Section title="New releases and suggestions" hint="Reads Deezer's public catalogue in the background and your own library. Each part can be switched off; what is already learned is kept.">
