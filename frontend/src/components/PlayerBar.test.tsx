@@ -153,6 +153,24 @@ describe("full-screen player", () => {
     expect(screen.queryByRole("dialog", { name: "Now playing" })).toBeNull();
   });
 
+  it("switches between the cover and the lyrics or the queue on a phone", async () => {
+    const { np } = await openFull();
+    const dialog = screen.getByRole("dialog", { name: "Now playing" });
+    expect(dialog.className).toContain("np-v-art");
+    const lyrics = np.getByRole("button", { name: "Lyrics" });
+    fireEvent.click(lyrics);
+    expect(dialog.className).toContain("np-v-lyrics");
+    expect(lyrics.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(np.getByRole("button", { name: "Up next" }));
+    expect(dialog.className).toContain("np-v-next");
+    expect(np.getByRole("button", { name: "Play Don't Start Now" })).toBeTruthy();
+    fireEvent.click(np.getByRole("button", { name: "Show the cover" }));
+    expect(dialog.className).toContain("np-v-art");
+    fireEvent.click(lyrics);
+    fireEvent.click(lyrics);
+    expect(dialog.className).toContain("np-v-art");
+  });
+
   it("closes when you follow an artist link", async () => {
     const { np } = await openFull();
     await np.findByRole("link", { name: "Guest Star" });

@@ -25,3 +25,4 @@ export const Shuffle = I("M3 7h4l10 10h4M3 17h4l3-3m4-4l3-3h4M18 4l3 3-3 3M18 14
 export const ListIcon = I("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01");
 export const ChevronDown = I("M6 9l6 6 6-6");
 export const Expand = I("M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7");
+export const LyricsIcon = I("M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12zM9 10h6M9 14h4");
