@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **The BPM Tagger link is set up in Settings.** **Settings → Connections → BPM Tagger** takes the address and
+  the API key (stored on this server like the Deezer ARL: `settings.json`, mode 0600, never shown again; empty
+  goes back to the environment), with a **Test** button that checks what you typed before saving. Takes effect
+  at once. `BPM_TAGGER_API_KEY` is no longer environment-only; new route `POST /api/settings/test-tagger`.
+
 ## 1.15.0 (2026-12-10)
 
 New table `tagger_claims`; new variable `BPM_TAGGER_API_KEY`; new route `GET /api/users/tagger-accounts`;

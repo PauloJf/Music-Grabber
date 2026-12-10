@@ -88,10 +88,13 @@ SETTINGS = {
     "suggest_gaps":          ("bool", None),
     "suggest_artists":       ("bool", None),
     "suggest_stars":         ("bool", None),
+    "bpm_tagger_url":        ("str", None),
+    "bpm_tagger_api_key":    ("secret", None),
 }
 # Cleared in Settings, these go back to what the environment says (the env is the default; Settings overrides it).
 ENV_DEFAULTS = {"deezer_arl": "DEEZER_ARL", "spotify_client_id": "SPOTIFY_CLIENT_ID",
-                "spotify_client_secret": "SPOTIFY_CLIENT_SECRET"}
+                "spotify_client_secret": "SPOTIFY_CLIENT_SECRET", "bpm_tagger_url": "BPM_TAGGER_URL",
+                "bpm_tagger_api_key": "BPM_TAGGER_API_KEY"}
 # Needs a restart to take effect (threads and wiring are created at boot).
 RESTART_KEYS = {"grab_workers", "spotify_sync_minutes"}
 
@@ -124,7 +127,7 @@ def _coerce(key: str, value, kind: str, arg):
             raise OpsError("invalid_setting", f"provider_order must list {', '.join(PROVIDER_NAMES)} "
                            f"(got {value or 'nothing'})")
         return ",".join(names)
-    if key in ("ntfy_url", "ui_public_url") and value:
+    if key in ("ntfy_url", "ui_public_url", "bpm_tagger_url") and value:
         parts = urlsplit(value)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise OpsError("invalid_setting", f"{key} must be an http:// or https:// URL")
@@ -830,6 +833,8 @@ class Ops:
         if {"spotify_client_id", "spotify_client_secret"} & set(updates):
             reconnect = self.svc.client.set_credentials(self.config.get("spotify_client_id", ""),
                                                         self.config.get("spotify_client_secret", ""))
+        if {"bpm_tagger_url", "bpm_tagger_api_key"} & set(updates):
+            self._wake_claims()                          # linked now: send what is waiting
         if {"releases_enabled", "suggest_artists", "suggest_stars"} & set(updates) and self.svc.releases:
             self.svc.releases.request()                  # switched on: look now, not in five minutes
         pipe = self.svc.pool.pipeline
@@ -848,6 +853,21 @@ class Ops:
         from .providers.deezer import DeezerProvider
         error = DeezerProvider({**self.config, "deezer_arl": arl.strip()}).verify()
         return {"ok": error is None, "message": "ARL accepted" if error is None else None, "error": error}
+
+    def test_tagger(self, url: Optional[str] = None, key: Optional[str] = None) -> dict:
+        """Check the BPM Tagger link (the saved one, or the URL and key typed in Settings) by listing its accounts."""
+        cfg = dict(self.config)
+        if url:
+            cfg["bpm_tagger_url"] = _coerce("bpm_tagger_url", url, "str", None)
+        if key and key != MASK:
+            cfg["bpm_tagger_api_key"] = str(key).strip()
+        if not tagger_link.configured(cfg):
+            raise OpsError("tagger_not_configured", "set the BPM Tagger address and API key first", 409)
+        try:
+            n = len(tagger_link.TaggerClient(cfg).accounts())
+        except tagger_link.TaggerLinkError as e:
+            return {"ok": False, "error": str(e)}
+        return {"ok": True, "message": f"Connected: {n} account{'s' if n != 1 else ''} on BPM Tagger"}
 
     def test_ntfy(self) -> dict:
         n = Notifier.from_config(self.config)

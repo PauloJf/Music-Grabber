@@ -248,6 +248,24 @@ describe("settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send test" }));
     await screen.findByText("Works");
   });
+
+  it("sets the BPM Tagger link and tests what was typed before saving", async () => {
+    const stored = { ...SETTINGS, settings: { ...SETTINGS.settings, bpm_tagger_url: "", bpm_tagger_api_key: "" } };
+    const calls = mockApi({ ...base, "GET /api/settings": stored,
+      "POST /api/settings/test-tagger": { ok: true, message: "Connected: 3 accounts on BPM Tagger" },
+      "POST /api/settings": { ok: true, applied: ["bpm_tagger_api_key", "bpm_tagger_url"], restart_required: [] } });
+    renderApp(<Settings />);
+    fireEvent.change(await screen.findByLabelText("BPM Tagger address"), { target: { value: "http://bpm-tagger:5000" } });
+    fireEvent.change(screen.getByLabelText("BPM Tagger API key"), { target: { value: "bpt_new" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Test" })[1]);
+    await screen.findByText("Connected: 3 accounts on BPM Tagger");
+    expect(calls.find((c) => c.path === "/api/settings/test-tagger")?.body)
+      .toEqual({ bpm_tagger_url: "http://bpm-tagger:5000", bpm_tagger_api_key: "bpt_new" });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText("Saved and applied");
+    expect(calls.find((c) => c.method === "POST" && c.path === "/api/settings")?.body)
+      .toEqual({ bpm_tagger_url: "http://bpm-tagger:5000", bpm_tagger_api_key: "bpt_new" });
+  });
 });
 
 describe("owned tracks", () => {

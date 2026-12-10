@@ -42,10 +42,16 @@ export default function SettingsPage() {
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }),
   });
   const test = useMutation({
-    mutationFn: (which: "deezer" | "ntfy") => post<{ ok: boolean; message?: string; error?: string }>(`/api/settings/test-${which}`, which === "deezer" && draft.deezer_arl && draft.deezer_arl !== MASK ? { deezer_arl: draft.deezer_arl } : {}),
+    mutationFn: (which: "deezer" | "ntfy" | "tagger") => post<{ ok: boolean; message?: string; error?: string }>(`/api/settings/test-${which}`, testBody(which)),
     onSuccess: (r) => toast.push({ kind: r.ok ? "ok" : "err", text: r.message ?? r.error ?? (r.ok ? "Works" : "Failed") }),
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }),
   });
+  function testBody(which: "deezer" | "ntfy" | "tagger") {
+    if (which === "deezer") return draft.deezer_arl && draft.deezer_arl !== MASK ? { deezer_arl: draft.deezer_arl } : {};
+    if (which === "tagger") return { bpm_tagger_url: draft.bpm_tagger_url || undefined,
+      bpm_tagger_api_key: draft.bpm_tagger_api_key && draft.bpm_tagger_api_key !== MASK ? draft.bpm_tagger_api_key : undefined };
+    return {};
+  }
   const connect = useMutation({ mutationFn: () => get<{ url: string }>("/api/spotify/authorize-url"), onSuccess: ({ url }) => window.open(url, "_blank", "noopener"), onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
   const disconnect = useMutation({ mutationFn: () => post("/api/spotify/disconnect"), onSuccess: () => { toast.push({ kind: "info", text: "Spotify disconnected" }); qc.invalidateQueries({ queryKey: ["status"] }); } });
 
@@ -83,6 +89,14 @@ export default function SettingsPage() {
             <input value={str("ntfy_url")} placeholder="https://ntfy.sh" onChange={(e) => set("ntfy_url", e.target.value)} />
             <input {...secretProps("ntfy_topic", "topic")} aria-label="ntfy topic" />
             <button className="btn" disabled={test.isPending} onClick={() => test.mutate("ntfy")}>Send test</button>
+          </div>
+        </Field>
+        <Field label="BPM Tagger" hint="Each person's music joins their library on BPM Tagger (pick their account under Account → People). The address Music Grabber calls, and an API key with the ingest scope from BPM Tagger's Settings → Integrations → API keys. The key is stored on this server and never shown again. Empty: the environment's value.">
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <input value={str("bpm_tagger_url")} placeholder="http://bpm-tagger:5000" aria-label="BPM Tagger address" onChange={(e) => set("bpm_tagger_url", e.target.value)} />
+            <input {...secretProps("bpm_tagger_api_key", "API key (bpt_…)")} aria-label="BPM Tagger API key" />
+            {q.data!.settings.bpm_tagger_api_key === MASK && <button type="button" className="btn quiet" onClick={() => set("bpm_tagger_api_key", "")}>Clear</button>}
+            <button className="btn" disabled={test.isPending} onClick={() => test.mutate("tagger")}>Test</button>
           </div>
         </Field>
         <label className="row"><input type="checkbox" checked={!!draft.ntfy_notify_done} onChange={(e) => set("ntfy_notify_done", e.target.checked)} /><span>Ping for every finished track <span className="muted">(off = only problems)</span></span></label>

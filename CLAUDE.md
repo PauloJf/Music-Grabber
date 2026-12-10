@@ -31,9 +31,10 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
   `tests/test_workflows.py`). Don't create releases or the Docker Hub secrets from here.
 - Don't touch the BPM Tagger repo from here. Removing its grabber is a separate, later step
   that must not ship as a `VERSION` bump to BPM Tagger's `main` until Music Grabber is stable.
-- Secrets (`SPOTIFY_CLIENT_SECRET`, `DEEZER_ARL`) are never logged, never echoed. Those two (and
-  `SPOTIFY_CLIENT_ID`) may be set in Settings and kept in `settings.json` (0600), masked in every
-  response; every other secret, `API_TOKEN` included, is env-only (`ENV_ONLY_KEYS`).
+- Secrets (`SPOTIFY_CLIENT_SECRET`, `DEEZER_ARL`, `BPM_TAGGER_API_KEY`) are never logged, never echoed.
+  Those three (and `SPOTIFY_CLIENT_ID`, `BPM_TAGGER_URL`) may be set in Settings and kept in
+  `settings.json` (0600), masked in every response; every other secret, `API_TOKEN` included, is
+  env-only (`ENV_ONLY_KEYS`).
 
 ## Layout
 
