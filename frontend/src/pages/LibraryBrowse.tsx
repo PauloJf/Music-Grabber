@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Cover, Empty, ErrorState, Skeleton, Tile } from "../components/ui";
+import { Cover, Empty, Eq, ErrorState, Skeleton, Tile } from "../components/ui";
 import { Plus, Play, Shuffle } from "../components/icons";
 import { errorText, get } from "../lib/api";
 import { fmtDuration, usePlayerOn } from "../lib/hooks";
@@ -187,7 +187,7 @@ export function LibraryAlbum() {
       <ul className="list">
         {a.tracks_list.map((t, i) => (
           <li key={t.path} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>
-            <span className="ord">{t.track_no ?? ""}</span>
+            <span className="ord">{playing === t.path ? <Eq playing={m.playing} /> : t.track_no ?? ""}</span>
             {on ? (
               <button className="qjump" aria-label={`Play ${t.title}`} aria-current={playing === t.path ? "true" : undefined} onClick={() => m.play(playable, i)}>
                 <span className="t wrap" style={playing === t.path ? { color: "var(--signal)" } : undefined}>{t.title}</span>

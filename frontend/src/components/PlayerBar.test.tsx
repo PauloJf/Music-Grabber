@@ -171,6 +171,29 @@ describe("full-screen player", () => {
     expect(dialog.className).toContain("np-v-art");
   });
 
+  it("slides away before it closes when motion is allowed, and at once when it isn't", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { np } = await openFull();
+      fireEvent.click(np.getByRole("button", { name: "Close the full-screen player" }));
+      expect(screen.getByRole("dialog", { name: "Now playing" }).className).toContain("leaving");
+      act(() => { vi.advanceTimersByTime(250); });
+      expect(screen.queryByRole("dialog", { name: "Now playing" })).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("marks the playing track in the queue with bars that rest while paused", async () => {
+    await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
+    const now = screen.getByRole("dialog", { name: "Play queue" }).querySelector(".qitem.now .eq")!;
+    expect(now.classList.contains("on")).toBe(true);
+    act(() => { audio().pause(); });
+    expect(now.classList.contains("on")).toBe(false);
+  });
+
   it("closes when you follow an artist link", async () => {
     const { np } = await openFull();
     await np.findByRole("link", { name: "Guest Star" });

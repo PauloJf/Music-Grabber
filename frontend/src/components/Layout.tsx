@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { get } from "../lib/api";
+import { enter } from "../lib/motion";
 import { useActivity, useMe, useStatus } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import ActivityTray from "./ActivityTray";
@@ -40,6 +41,14 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { data: act } = useActivity();
   const nav = useNavigate();
   const loc = useLocation();
+  // A new page fades in (not the first one, and not a change of query string only).
+  const page = useRef<HTMLElement>(null);
+  const seen = useRef(loc.pathname);
+  useEffect(() => {
+    if (seen.current === loc.pathname) return;
+    seen.current = loc.pathname;
+    enter(page.current);
+  }, [loc.pathname]);
   const [q, setQ] = useState("");
   const pips: Record<string, number> = { "/queue": act?.active.length ?? 0, "/inbox": act?.inbox ?? 0 };
   const sp = status.data?.spotify;
@@ -68,7 +77,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <div id="tray-slot" className="tray" />
         </div>
       </header>
-      <main className="shell">
+      <main className="shell" ref={page}>
         {sp && !sp.configured && <div className="banner warn" style={{ marginTop: 14 }}>Spotify isn't configured. You can still browse Deezer and queue downloads; playlist watching needs Spotify (see Settings).</div>}
         {status.isError && <div className="banner err" role="alert" style={{ marginTop: 14 }}>Can't reach Music Grabber. Retrying…</div>}
         {status.data?.dry_run && <div className="banner warn" style={{ marginTop: 14 }}><b>Dry run is on.</b> Searches and scoring happen, but nothing is downloaded. Turn it off in Settings.</div>}
