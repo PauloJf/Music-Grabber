@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 (2026-12-10)
 
 No schema changes; `settings.json` can now hold `spotify_client_id` and `spotify_client_secret`.
 
