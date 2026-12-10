@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.17.1 (2026-12-10)
+
+- **Fix: music stopped when the app left the screen on iPhone and iPad.** The player sent every track through Web
+  Audio (for levelling, the equalizer, crossfade and the visualizer), and iOS suspends Web Audio when the app is in
+  the background, so the sound stopped with it. There, tracks now play as plain audio, which keeps playing with the
+  lock-screen controls, unless the equalizer or crossfade is on (they need Web Audio; the Sound sheet says so).
+  The visualizer, levelling and the in-app volume slider work there only while one of them is on; the phone's volume
+  buttons always do. Coming back to the app wakes the sound if the system suspended it. Other devices are unchanged.
+- **Fix: the full-screen player's close and Sound buttons were invisible on iPhone and iPad** (still there to tap).
+  An icon button's icon now always has a size; Safari drew an icon without one at zero width.
+
 ## 1.17.0 (2026-12-10)
 
 New variable and setting `FILL_METADATA` (default `true`); new `grab_queue` columns `dz_track_id` and `genre`
