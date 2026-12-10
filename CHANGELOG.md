@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 (2026-12-10)
 
 No schema or configuration changes. New routes: `GET /api/player/similar`, `POST /api/player/star` and
 `POST /api/player/rate`; `POST /api/player/stream` also returns the track's `replay_gain`.
