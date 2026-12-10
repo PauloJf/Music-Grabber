@@ -14,9 +14,11 @@ from urllib.parse import urljoin, urlsplit
 import mutagen
 import requests
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import (APIC, ID3, ID3NoHeaderError, TALB, TDRC, TIT2, TPE1,
+from mutagen.id3 import (APIC, ID3, ID3NoHeaderError, TALB, TCON, TDRC, TIT2, TPE1,
                          TPE2, TPOS, TRCK, TSRC, TXXX)
 from mutagen.mp4 import MP4, MP4Cover
+
+from .text import split_genres
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +51,7 @@ def sniff_image_mime(data: bytes) -> str:
 
 def write_track_tags(file_path: str, meta: dict, preserve_mtime: bool = True,
                      spotify_id_tag: bool = True) -> str | None:
-    """Write descriptive tags (title/artist/album/album_artist/track/disc/year/isrc, and the
+    """Write descriptive tags (title/artist/album/album_artist/track/disc/year/isrc/genre, and the
     Spotify track id unless ``spotify_id_tag`` is off).
 
     Returns None on success, or a short warning string on failure so callers can
@@ -75,6 +77,7 @@ def write_track_tags(file_path: str, meta: dict, preserve_mtime: bool = True,
             if meta.get("disc_no"):      tags["TPOS"] = TPOS(encoding=3, text=_track_disc(meta["disc_no"]))
             if meta.get("year"):         tags["TDRC"] = TDRC(encoding=3, text=str(meta["year"]))
             if meta.get("isrc"):         tags["TSRC"] = TSRC(encoding=3, text=meta["isrc"])
+            if meta.get("genre"):        tags["TCON"] = TCON(encoding=3, text=split_genres(meta["genre"]))
             if sid:                      tags[f"TXXX:{SPOTIFY_ID_TAG}"] = TXXX(encoding=3, desc=SPOTIFY_ID_TAG, text=sid)
             tags.save(file_path)
         else:
@@ -92,6 +95,8 @@ def write_track_tags(file_path: str, meta: dict, preserve_mtime: bool = True,
             setk("discnumber", _track_disc(meta.get("disc_no")))
             setk("date", meta.get("year"))
             setk("isrc", meta.get("isrc"))
+            if meta.get("genre"):
+                audio["genre"] = split_genres(meta["genre"])
             if sid:
                 audio[SPOTIFY_ID_TAG] = sid                 # Vorbis comments take any key
             audio.save()

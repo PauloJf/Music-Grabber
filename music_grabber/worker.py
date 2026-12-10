@@ -24,6 +24,7 @@ from .lyrics import write_lyrics
 from .path_template import render, unique_path
 from .providers import build_providers
 from .providers.base import ProviderAuthError, ProviderCandidate, TrackMeta, exc_text
+from . import metadata_fill
 from .tagging import embed_cover, fetch_cover, write_track_tags
 from .text import normalize_artist, normalize_title
 from .matching import score
@@ -38,7 +39,7 @@ _PLACE_LOCK = threading.Lock()
 def _meta_from_item(item: dict) -> dict:
     return {k: item.get(k) for k in ("title", "artist", "album", "album_artist",
                                      "duration_ms", "isrc", "track_no", "disc_no",
-                                     "year", "cover_url", "spotify_track_id")}
+                                     "year", "cover_url", "spotify_track_id", "genre")}
 
 
 class GrabPipeline:
@@ -47,7 +48,8 @@ class GrabPipeline:
     # fresh ARL that also fails alerts again straight away.
     AUTH_ALERT_INTERVAL = 6 * 3600
 
-    def __init__(self, config, db, providers=None, notifier=None, analysis=None, on_placed=None):
+    def __init__(self, config, db, providers=None, notifier=None, analysis=None, on_placed=None,
+                 metadata_fill=None):
         self.config = config
         self.db = db
         self.providers = providers if providers is not None else build_providers(config)
@@ -69,6 +71,10 @@ class GrabPipeline:
         self._auth_lock = threading.Lock()  # GrabPool threads share one pipeline
         self._spotify = None  # lazy SpotifyClient for ISRC backfill (shares its token cache)
         self._spotify_lock = threading.Lock()
+        # Fills a queue item's blank tags from Deezer before the download (FILL_METADATA, read
+        # live). Built on first use; tests pass a fake.
+        self._metadata_fill = metadata_fill
+        self._fill_lock = threading.Lock()
 
     def reload_settings(self) -> None:
         """Re-read the settings that can change at runtime (providers, thresholds, output
@@ -81,6 +87,34 @@ class GrabPipeline:
         self.output_format = c.get("output_format", "mp3-320")
         self.path_template = c.get("path_template", self.path_template)
         self.dry_run = bool(c.get("grab_dry_run", False))
+
+    def _fill_metadata(self, item: dict) -> None:
+        """Fill the item's blank tags from Deezer's catalogue (see metadata_fill). Best effort:
+        a failure or an unknown song leaves the item as it was. What changed is saved on the
+        item (so a retry or an Inbox choice starts from it) and noted in its history."""
+        if not self.config.get("fill_metadata") or not metadata_fill.missing(item):
+            return
+        with self._fill_lock:
+            if self._metadata_fill is None:
+                self._metadata_fill = metadata_fill.DeezerFill()
+            filler = self._metadata_fill
+        try:
+            changes = filler.fill(item)
+        except Exception as exc:
+            log.info("Tag fill skipped for item %s: %s", item.get("id"), type(exc).__name__)
+            self.db.add_grab_event(item["id"], "info", "missing tags not filled: Deezer did not answer")
+            return
+        if not changes:
+            return
+        before = f"{item.get('artist') or ''} – {item.get('title') or ''}"
+        item.update(changes)
+        self.db.update_grab(item["id"], **changes)
+        if "title" in changes or "artist" in changes:
+            self.db.add_grab_event(item["id"], "info",
+                                   f"matched on Deezer as {item.get('artist')} – {item.get('title')} (was {before})")
+        filled = {k: v for k, v in changes.items() if k not in ("title", "artist")}
+        if filled:
+            self.db.add_grab_event(item["id"], "info", f"filled from Deezer: {metadata_fill.describe(filled)}")
 
     def _provider(self, name):
         return next((p for p in self.providers if p.name == name), None)
@@ -197,6 +231,7 @@ class GrabPipeline:
         """Run one queue item through the pipeline. Returns the terminal status."""
         item_id = item["id"]
         self._backfill_isrc(item)
+        self._fill_metadata(item)
         meta = _meta_from_item(item)
         meta["norm_title"] = normalize_title(meta.get("title"))
         meta["norm_artist"] = normalize_artist(meta.get("artist"))

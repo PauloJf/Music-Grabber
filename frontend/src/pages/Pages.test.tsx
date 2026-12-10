@@ -212,6 +212,17 @@ describe("settings", () => {
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/settings")?.body).toEqual({ output_format: "flac" });
   });
 
+  it("turns filling missing tags from Deezer off", async () => {
+    const calls = mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings": { ok: true, applied: ["fill_metadata"], restart_required: [] } });
+    renderApp(<Settings />);
+    const box = await screen.findByLabelText(/fill missing tags from deezer/i);
+    expect((box as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await screen.findByText("Saved and applied");
+    expect(calls.find((c) => c.method === "POST" && c.path === "/api/settings")?.body).toEqual({ fill_metadata: false });
+  });
+
   it("numbers that didn't change aren't sent, and validation errors are shown", async () => {
     mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings": { status: 400, body: { error: "invalid_setting", message: "ask_threshold cannot be above auto_accept_threshold" } } });
     renderApp(<Settings />);

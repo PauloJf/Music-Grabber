@@ -9,7 +9,8 @@ from .constants import GRAB_NONTERMINAL, GRAB_TERMINAL
 GRAB_COLUMNS = frozenset(
     "playlist_track_id spotify_track_id title artist album album_artist duration_ms isrc track_no "
     "disc_no year cover_url status provider chosen_candidate_id search_override error attempts "
-    "progress tmp_path final_path priority created_at updated_at note requested_by source_ref requested_for".split())
+    "progress tmp_path final_path priority created_at updated_at note requested_by source_ref requested_for "
+    "dz_track_id genre".split())
 
 
 class QueueMixin:
@@ -67,7 +68,9 @@ class QueueMixin:
 
     _GRAB_INSERT_COLS = ("playlist_track_id, spotify_track_id, title, artist, album, "
                          "album_artist, duration_ms, isrc, track_no, disc_no, year, "
-                         "cover_url, status, priority, created_at, updated_at, requested_by, source_ref, requested_for")
+                         "cover_url, status, priority, created_at, updated_at, requested_by, source_ref, requested_for, "
+                         "dz_track_id, genre")
+    _GRAB_INSERT_MARKS = ",".join("?" * 21)
 
     def find_request(self, requested_by: str, source_ref: str) -> Optional[dict]:
         """The newest queue item an integration filed under this ``source_ref``."""
@@ -125,13 +128,13 @@ class QueueMixin:
                 meta.get("isrc"), meta.get("track_no"), meta.get("disc_no"),
                 meta.get("year"), meta.get("cover_url"), "pending",
                 meta.get("priority", 0), now, now, meta.get("requested_by"), meta.get("source_ref"),
-                meta.get("requested_for"))
+                meta.get("requested_for"), str(meta.get("dz_track_id") or "") or None, meta.get("genre") or None)
         with self._connect() as conn:
             if sid:
                 placeholders = ",".join("?" * len(GRAB_NONTERMINAL))
                 cur = conn.execute(
                     f"INSERT INTO grab_queue ({self._GRAB_INSERT_COLS}) "
-                    f"SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? "
+                    f"SELECT {self._GRAB_INSERT_MARKS} "
                     f"WHERE NOT EXISTS (SELECT 1 FROM grab_queue "
                     f"WHERE spotify_track_id = ? AND status IN ({placeholders}))",
                     (*vals, sid, *GRAB_NONTERMINAL),
@@ -150,7 +153,7 @@ class QueueMixin:
                             return None
                 cur = conn.execute(
                     f"INSERT INTO grab_queue ({self._GRAB_INSERT_COLS}) "
-                    f"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", vals)
+                    f"VALUES ({self._GRAB_INSERT_MARKS})", vals)
             item_id = cur.lastrowid
             self._append_event(conn, item_id, "enqueued", meta.get("title", ""), now)
             conn.commit()

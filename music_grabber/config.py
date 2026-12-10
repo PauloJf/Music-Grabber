@@ -122,6 +122,8 @@ def build_config() -> dict:
         "lyrics_enabled":        _bool("LYRICS_ENABLED"),
         # Write the Spotify track id into grabbed files (never into existing ones).
         "write_spotify_id_tag":  _bool("WRITE_SPOTIFY_ID_TAG", "true"),
+        # Fill a download's missing tags (track number, year, ISRC, genre...) from Deezer's catalogue.
+        "fill_metadata":         _bool("FILL_METADATA", "true"),
 
         # New releases from artists you own or follow (off by default; Deezer's public API).
         "releases_enabled":      _bool("RELEASES_ENABLED"),

@@ -109,3 +109,25 @@ def library_match(sp: dict, index, threshold: float = 0.80) -> Optional[str]:
         if s > best_score:
             best_score, best_path = s, cand["file_path"]
     return best_path if best_score >= threshold else None
+
+
+def same_album(a: Optional[str], b: Optional[str]) -> bool:
+    """Two album names are the same release (normalised, or nearly equal)."""
+    return _album_bonus(a, b) == 1.0
+
+
+def confident_match(wanted: dict, found: dict, threshold: float = 0.9) -> bool:
+    """``found`` is surely the track ``wanted`` asks for, so its details may fill ``wanted``'s blanks.
+
+    The full score must reach ``threshold``. A request that is only a title and an artist (no
+    duration, no album: a request from another app, or one typed by hand) can never score that
+    high, because the missing duration and album hold the score near 0.77. For those, an exact
+    title (normalised), a near-exact artist (one typo, as in "Megadeath") and no variant mismatch
+    (live, remix, demo...) are enough."""
+    total, parts = score(wanted, found)
+    if total >= threshold:
+        return True
+    if wanted.get("duration_ms") or wanted.get("album"):
+        return False
+    return (parts.get("title", 0) >= 0.95 and parts.get("artist", 0) >= 0.9
+            and not parts.get("penalty"))

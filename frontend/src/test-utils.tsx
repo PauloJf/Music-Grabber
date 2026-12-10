@@ -58,7 +58,7 @@ export const STATUS = {
 export const ACTIVITY = { active: [], inbox: 0, recent: [], counts: {} };
 export const SETTINGS = {
   settings: { output_format: "mp3-128", deezer_quality: "MP3_128", provider_order: "deezer,ytdlp", deezer_arl: "", auto_accept_threshold: 0.85,
-    ask_threshold: 0.55, grab_dry_run: false, lyrics_enabled: false, ntfy_url: "", ntfy_topic: "", ntfy_notify_done: true,
+    ask_threshold: 0.55, grab_dry_run: false, lyrics_enabled: false, fill_metadata: true, ntfy_url: "", ntfy_topic: "", ntfy_notify_done: true,
     path_template: "{AlbumArtist}/{Album}/{TrackNo:02d} - {Title}.{ext}", spotify_sync_minutes: 30, grab_workers: 1, ui_public_url: "" },
   editable: { output_format: { kind: "enum", options: ["mp3-320", "mp3-128", "flac"] }, deezer_quality: { kind: "enum", options: ["MP3_128", "MP3_320", "FLAC"] } },
 };
