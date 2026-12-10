@@ -45,8 +45,8 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
     closeBtn.current?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", key);
-    document.body.classList.add("np-open");
-    return () => { window.removeEventListener("keydown", key); document.body.classList.remove("np-open"); };
+    document.documentElement.classList.add("np-open");
+    return () => { window.removeEventListener("keydown", key); document.documentElement.classList.remove("np-open"); };
   }, [onClose]);
 
   if (!t) return null;

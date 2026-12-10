@@ -9,7 +9,8 @@ No schema or configuration changes.
   for a small one above the lyrics or the queue, with the controls kept at the bottom (tap again, or the small cover,
   to go back).
 - The lyrics and queue on the full-screen player scroll without a visible scrollbar and fade at the edges; the cover
-  shrinks on short screens so the controls always fit.
+  shrinks on short screens so the controls always fit, the cover and controls sit in the middle of the screen, and the
+  page behind no longer shows a scrollbar while the player is open.
 
 ## 1.11.0 (2026-12-09)
 

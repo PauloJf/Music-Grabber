@@ -297,7 +297,7 @@ kbd { font-family: var(--mono, monospace); font-size: .85em; border: 1px solid v
 .popen .pinfo { display: grid; }
 
 /* The full-screen player: the cover large, the controls under it, the lyrics or the queue beside it. */
-body.np-open { overflow: hidden; }
+html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never scrolls */
 .np { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--paper); overflow: hidden;
   padding: env(safe-area-inset-top, 0px) 0 var(--safe-b); animation: np-in .22s ease-out; }
 @keyframes np-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -352,7 +352,7 @@ body.np-open { overflow: hidden; }
 /* A desktop: the cover and the controls on the left, the lyrics or the queue on the right. */
 @media (min-width: 900px) {
   .np-body { display: grid; grid-template-columns: min(440px, 42vw) 1fr; grid-template-rows: 1fr auto auto 1fr;
-    grid-template-areas: ". side" "main side" "controls side" ". side"; column-gap: 48px; overflow: hidden; row-gap: 18px; padding: 10px 40px 32px; }
+    grid-template-areas: ". side" "main side" "controls side" ". side"; column-gap: 48px; overflow: hidden; row-gap: 18px; padding: 16px 40px; }
   .np-main { grid-area: main; flex: none; margin: 0; }
   .np-art .cover { width: min(100%, 52vh); }
   .np-controls { grid-area: controls; margin: 0; max-width: none; }
