@@ -5,7 +5,7 @@ import { get } from "../lib/api";
 import { useMusic } from "../lib/music";
 import type { LyricLine, TrackDetails } from "../lib/types";
 import { albumPath, artistPath } from "../pages/LibraryBrowse";
-import { ChevronDown, Next, Pause, Play, Prev, Shuffle } from "./icons";
+import { ChevronDown, ListIcon, LyricsIcon, Next, Pause, Play, Prev, Shuffle } from "./icons";
 import { Cover } from "./ui";
 
 /** m:ss, and 0:00 for nothing yet (the bar's times count from zero). */
@@ -25,13 +25,15 @@ export function activeLine(lines: LyricLine[], time: number): number {
   return at;
 }
 
-type Pane = "lyrics" | "next";
+/** What the screen shows besides the controls. On a desktop the cover is always there and the side shows the lyrics
+ * (for "art" too) or the queue; on a phone "art" is the cover alone, the others a small cover over the lyrics or queue. */
+type View = "art" | "lyrics" | "next";
 
 /** The player as a full screen: a big cover, who made it, the controls, and the lyrics or what plays next. */
 export default function NowPlaying({ onClose }: { onClose: () => void }) {
   const m = useMusic();
   const t = m.current;
-  const [pane, setPane] = useState<Pane>("lyrics");
+  const [view, setView] = useState<View>("art");
   const closeBtn = useRef<HTMLButtonElement>(null);
   const details = useQuery({
     queryKey: ["player-track", t?.path], enabled: !!t,
@@ -43,8 +45,8 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
     closeBtn.current?.focus();
     const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", key);
-    document.body.classList.add("np-open");
-    return () => { window.removeEventListener("keydown", key); document.body.classList.remove("np-open"); };
+    document.documentElement.classList.add("np-open");
+    return () => { window.removeEventListener("keydown", key); document.documentElement.classList.remove("np-open"); };
   }, [onClose]);
 
   if (!t) return null;
@@ -53,9 +55,14 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
   const artists = d?.artists.length ? d.artists : [t.artist].filter(Boolean);
   const owner = d?.album_artist || artists[0] || t.artist;
   const upNext = m.queue.slice(m.index + 1);
+  const side: Exclude<View, "art"> = view === "next" ? "next" : "lyrics";
+  const toggle = (v: View) => setView(view === v ? "art" : v);
+  const artistLinks = artists.map((a, i) => (
+    <span key={a}>{i > 0 && <span className="muted">, </span>}<Link to={artistPath(a)} onClick={onClose}>{a}</Link></span>
+  ));
 
   return (
-    <section className="np" role="dialog" aria-modal="true" aria-label="Now playing">
+    <section className={`np np-v-${view}`} role="dialog" aria-modal="true" aria-label="Now playing">
       {t.cover_url && <div className="np-bg" style={{ backgroundImage: `url("${t.cover_url}")` }} aria-hidden />}
       <header className="np-top">
         <button ref={closeBtn} className="btn quiet icon" aria-label="Close the full-screen player" onClick={onClose}><ChevronDown /></button>
@@ -68,11 +75,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
           <div className="np-art"><Cover src={t.cover_url} name={t.album || t.title} size="xl" /></div>
           <div className="np-meta">
             <h1 className="np-title wrap">{t.title}</h1>
-            <p className="np-artists">
-              {artists.map((a, i) => (
-                <span key={a}>{i > 0 && <span className="muted">, </span>}<Link to={artistPath(a)} onClick={onClose}>{a}</Link></span>
-              ))}
-            </p>
+            <p className="np-artists">{artistLinks}</p>
             {t.album && (
               <p className="np-album muted">
                 <Link to={albumPath(owner, t.album)} onClick={onClose}>{t.album}</Link>
@@ -80,30 +83,25 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
               </p>
             )}
           </div>
+        </div>
 
-          <div className="np-seek">
-            <input className="pseek" type="range" min={0} max={Math.max(1, total)} step={1} value={Math.min(m.time, total || m.time)}
-              aria-label="Seek" aria-valuetext={`${clock(m.time)} of ${clock(total)}`}
-              onChange={(e) => m.seek(Number(e.target.value))} />
-            <div className="np-times num"><span>{clock(m.time)}</span><span>{m.loading ? "loading…" : clock(total)}</span></div>
-          </div>
-
-          <div className="np-ctl">
-            <button className={`btn quiet icon pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle /></button>
-            <button className="btn quiet icon" aria-label="Previous" onClick={m.prev}><Prev /></button>
-            <button className="btn icon np-play" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause /> : <Play />}</button>
-            <button className="btn quiet icon" aria-label="Next" disabled={m.index + 1 >= m.queue.length} onClick={m.next}><Next /></button>
-            <span style={{ width: 40 }} />
+        <div className="np-mini" aria-hidden={view === "art" ? true : undefined}>
+          <button className="np-mini-art" aria-label="Show the cover" onClick={() => setView("art")}>
+            <Cover src={t.cover_url} name={t.album || t.title} />
+          </button>
+          <div className="np-mini-t">
+            <div className="t clamp">{t.title}</div>
+            <div className="s clamp">{artists.join(", ")}</div>
           </div>
         </div>
 
         <div className="np-side">
           <div className="seg" role="tablist" aria-label="Show">
-            <button role="tab" aria-selected={pane === "lyrics"} onClick={() => setPane("lyrics")}>Lyrics</button>
-            <button role="tab" aria-selected={pane === "next"} onClick={() => setPane("next")}>Up next{upNext.length ? ` (${upNext.length})` : ""}</button>
+            <button role="tab" aria-selected={side === "lyrics"} onClick={() => setView("lyrics")}>Lyrics</button>
+            <button role="tab" aria-selected={side === "next"} onClick={() => setView("next")}>Up next{upNext.length ? ` (${upNext.length})` : ""}</button>
           </div>
-          {pane === "lyrics"
-            ? <LyricsPane loading={details.isLoading} failed={details.isError} details={d} time={m.time} seek={m.seek} />
+          {side === "lyrics"
+            ? <LyricsPane key={view} loading={details.isLoading} failed={details.isError} details={d} time={m.time} seek={m.seek} />
             : (
               <ol className="list np-next">
                 {upNext.length === 0 && <li className="muted np-empty">Nothing after this one.</li>}
@@ -123,6 +121,30 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
               </ol>
             )}
         </div>
+
+        <div className="np-controls">
+          <div className="np-seek">
+            <input className="pseek" type="range" min={0} max={Math.max(1, total)} step={1} value={Math.min(m.time, total || m.time)}
+              aria-label="Seek" aria-valuetext={`${clock(m.time)} of ${clock(total)}`}
+              onChange={(e) => m.seek(Number(e.target.value))} />
+            <div className="np-times num"><span>{clock(m.time)}</span><span>{m.loading ? "loading…" : clock(total)}</span></div>
+          </div>
+          <div className="np-ctl">
+            <button className={`btn quiet icon pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle /></button>
+            <button className="btn quiet icon" aria-label="Previous" onClick={m.prev}><Prev /></button>
+            <button className="btn icon np-play" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause /> : <Play />}</button>
+            <button className="btn quiet icon" aria-label="Next" disabled={m.index + 1 >= m.queue.length} onClick={m.next}><Next /></button>
+            <span style={{ width: 40 }} />
+          </div>
+          <div className="np-modes">
+            <button className={`btn quiet sm ${view === "lyrics" ? "on" : ""}`} aria-pressed={view === "lyrics"} onClick={() => toggle("lyrics")}>
+              <LyricsIcon width={18} height={18} /> Lyrics
+            </button>
+            <button className={`btn quiet sm ${view === "next" ? "on" : ""}`} aria-pressed={view === "next"} onClick={() => toggle("next")}>
+              <ListIcon width={18} height={18} /> Up next
+            </button>
+          </div>
+        </div>
       </div>
     </section>
   );
@@ -135,11 +157,14 @@ function LyricsPane({ loading, failed, details, time, seek }:
   const lines = useMemo(() => ly?.lines ?? [], [ly]);
   const at = ly?.synced ? activeLine(lines, time) : -1;
 
-  // Keep the line being sung in the middle of the box (the box scrolls, never the page).
+  // Keep the line being sung in the middle of the box (the box scrolls, never the page): at once when the lyrics
+  // appear, smoothly after that.
+  const shown = useRef(false);
   useEffect(() => {
     const el = box.current, line = el?.querySelector<HTMLElement>(`[data-line="${at}"]`);
     if (!el || !line || typeof el.scrollTo !== "function") return;
-    el.scrollTo({ top: line.offsetTop - el.clientHeight / 2 + line.clientHeight / 2, behavior: "smooth" });
+    el.scrollTo({ top: line.offsetTop - el.clientHeight / 2 + line.clientHeight / 2, behavior: shown.current ? "smooth" : "auto" });
+    shown.current = true;
   }, [at]);
 
   if (loading) return <p className="muted np-empty">Looking for the lyrics…</p>;
