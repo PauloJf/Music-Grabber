@@ -52,6 +52,31 @@ describe("account", () => {
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/users")?.body).toEqual({ username: "carol", password: "temporary-pass", role: "user" });
   });
 
+  it("admins pick each person's BPM Tagger account once the link is set up", async () => {
+    const users = [{ id: 1, username: "paulo", role: "admin", prefs: {} },
+      { id: 2, username: "bob", role: "user", prefs: {}, tagger_account: "bobby", tagger_source: "library_login" }];
+    const link = { configured: true, error: null, status: { claims: { pending: 3 }, last_run: null, last_error: "" },
+      accounts: [{ owner: "admin", username: "admin", role: "admin", enabled: true, whole_pool: true },
+        { owner: "player:4", username: "robert", role: "member", enabled: true, whole_pool: false }] };
+    const calls = mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users },
+      "GET /api/users/tagger-accounts": { status: 200, body: link }, "PATCH /api/users/2": { user: users[1] } });
+    renderApp(<App />, { route: "/account" });
+    const pick = await screen.findByLabelText("BPM Tagger account for bob") as HTMLSelectElement;
+    expect(within(pick).getByText("bobby (their library login)")).toBeTruthy();
+    expect(within(pick).queryByText("admin")).toBeNull();                       // the admin has the whole pool
+    expect(screen.getByText(/3 waiting for BPM Tagger/)).toBeTruthy();
+    fireEvent.change(pick, { target: { value: "robert" } });
+    await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ tagger_account: "robert" }));
+  });
+
+  it("hides the BPM Tagger picker until the link is set up", async () => {
+    mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users: [{ id: 2, username: "bob", role: "user", prefs: {} }] },
+      "GET /api/users/tagger-accounts": { status: 200, body: { configured: false, accounts: [], error: null, status: null } } });
+    renderApp(<App />, { route: "/account" });
+    await screen.findByText("bob");
+    expect(screen.queryByLabelText("BPM Tagger account for bob")).toBeNull();
+  });
+
   it("admins create an API key and see it once", async () => {
     const keys = [{ id: 1, name: "BPM Tagger", scopes: ["request"], last_used_at: null, revoked_at: null }];
     const calls = mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users: [] }, "GET /api/keys": { keys },

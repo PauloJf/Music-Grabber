@@ -501,6 +501,24 @@ ledger (matching by Spotify id) keeps them from being grabbed twice. See
 scan (coalesced). It logs in with BPM Tagger's admin password, so it does not work with admin
 two-factor; prefer `intake` with the watcher.
 
+**Each person's music in their BPM Tagger library.** BPM Tagger keeps one shared pool plus a library per
+account, and a file Music Grabber drops in has no owner there. Set `BPM_TAGGER_URL` and
+`BPM_TAGGER_API_KEY` (a BPM Tagger API key with the `ingest` scope, made in its Settings → Integrations →
+API keys; BPM Tagger 2.24.0 or later) and what a person queues (Browse, Discover, new releases) also joins
+their library on BPM Tagger, including songs the library already had. Which BPM Tagger account is theirs:
+
+- the one an administrator picks for them on **Account → People** (*BPM Tagger account*), else
+- the account their own library login proves, when that login (Account → *Your Navidrome login*) points at
+  BPM Tagger's Subsonic API (the same server as `BPM_TAGGER_URL`): the Subsonic user name is the account.
+
+Music Grabber records a claim per person and song, and sends them to BPM Tagger's
+`POST /api/v1/library-items` in the background. It finds the song by ISRC or by the exact title and artist
+Music Grabber tagged it with, so it works with `intake`, `api` or a plain shared folder. A song BPM Tagger
+hasn't scanned yet is asked about again later (2, 4, 8… minutes, then every 6 hours, for up to 30 days);
+a song the person removed from their library there stays removed. People with no BPM Tagger account,
+watched Spotify playlists (they belong to the installation, not to a person) and the API token add
+nothing: those songs show under BPM Tagger's *No owner* filter, where its admin can hand them out.
+
 **Navidrome without BPM Tagger.** `POST_IMPORT_HOOKS=navidrome` (+ `NAVIDROME_URL`, `_USER`, `_PASS`)
 asks Navidrome to rescan after files are filed: one request per burst, not one per track.
 
@@ -560,6 +578,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `INTAKE_DIR` | | for `intake`/`api`: a directory BPM Tagger's watcher covers |
 | `ANALYSIS_WAIT_SECONDS` | `0` | `intake`/`api`: wait up to this long for the BPM tag (blocks one worker) |
 | `BPM_TAGGER_URL`, `BPM_TAGGER_USERNAME`, `BPM_TAGGER_PASSWORD` | | for `api`: BPM Tagger's admin login |
+| `BPM_TAGGER_API_KEY` | | with `BPM_TAGGER_URL`: a BPM Tagger key with the `ingest` scope; adds what each person queues to their BPM Tagger library (see [Working with BPM Tagger](#working-with-bpm-tagger-navidrome-and-mediarium)); env only |
 | `POST_IMPORT_HOOKS` | | comma list: `mediarium`, `navidrome` |
 | `MEDIARIUM_URL`, `MEDIARIUM_API_KEY`, `MEDIARIUM_API_KEY_HEADER` | `` / `` / `X-Api-Key` | |
 | `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | the installation's login: the `navidrome` hook, the playlist mirror, and the library player for accounts without their own login (Account page) |
@@ -580,7 +599,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `UI_DIR` | `frontend/dist` | where the built web UI is looked for |
 | `MG_REMOTE_URL` | | CLI only: default for `--remote` |
 
-Secrets (`LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`, `MEDIARIUM_API_KEY`,
+Secrets (`LIBRARY_API_KEY`, `LIBRARY_PASS`, `BPM_TAGGER_PASSWORD`, `BPM_TAGGER_API_KEY`, `MEDIARIUM_API_KEY`,
 `NAVIDROME_PASS`, `API_TOKEN`) are read from the environment only. `DEEZER_ARL` and
 `SPOTIFY_CLIENT_SECRET` can also be set in Settings: they are then kept in `settings.json` (mode 0600)
 in the data folder, so treat that folder and its backups as secret. A

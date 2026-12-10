@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import accounts, deezer_catalog, library_browse, library_covers, lrclib, suggest
+from . import accounts, deezer_catalog, library_browse, library_covers, lrclib, suggest, tagger_link
 from .config import SECRET_KEYS, __version__, masked, save_settings, settings_file_path
 from .db import GRAB_TERMINAL
 from .library_covers import CoverCache
@@ -717,7 +717,33 @@ class Ops:
         return {"ok": True, "prefs": prefs}
 
     def users_list(self) -> dict:
-        return {"users": [self._public_user(u) for u in self.db.list_users()]}
+        out = []
+        for u in self.db.list_users():
+            account, source = tagger_link.owner_for(self.db, self.config, u["id"])
+            out.append({**self._public_user(u), "tagger_account": account, "tagger_source": source})
+        return {"users": out}
+
+    # ── the BPM Tagger account link (tagger_link.py) ──────────────────────────
+    MAX_TAGGER_NAME = 80
+
+    def _wake_claims(self) -> None:
+        sender = getattr(self.svc, "tagger_claims", None)
+        if sender:
+            sender.request()
+
+    def tagger_accounts(self) -> dict:
+        """What the Users page offers for "BPM Tagger account": BPM Tagger's accounts (when the link is set up)
+        and how the claims are doing."""
+        sender = getattr(self.svc, "tagger_claims", None)
+        out = {"configured": tagger_link.configured(self.config), "accounts": [], "error": None,
+               "status": sender.status() if sender else None}
+        if out["configured"]:
+            try:
+                out["accounts"] = [{k: a.get(k) for k in ("owner", "username", "role", "enabled", "whole_pool")}
+                                   for a in tagger_link.TaggerClient(self.config).accounts()]
+            except tagger_link.TaggerLinkError as e:
+                out["error"] = {"code": e.code, "message": str(e)}
+        return out
 
     def users_create(self, username: str, password: str, role: str = "user") -> dict:
         return {"user": self._make_user(username, password, role)}
@@ -736,13 +762,28 @@ class Ops:
             if changes["role"] != "admin":
                 self._other_admin_needed(user)
             self.db.set_user_role(user_id, changes["role"])
+        if "tagger_account" in changes:
+            name = changes["tagger_account"]
+            if name is not None and not isinstance(name, str):
+                raise OpsError("invalid_account", "tagger_account must be a BPM Tagger user name, or empty")
+            name = (name or "").strip()
+            if len(name) > self.MAX_TAGGER_NAME:
+                raise OpsError("invalid_account", "that BPM Tagger user name is too long")
+            prefs = dict(user["prefs"])
+            if name:
+                prefs["tagger_account"] = name
+            else:
+                prefs.pop("tagger_account", None)       # back to the library login, if it points at BPM Tagger
+            self.db.set_user_prefs(user_id, prefs)
         if "password" in changes:
             problem = accounts.check_password(changes["password"], user["username"])
             if problem:
                 raise OpsError("invalid_account", problem)
             self.db.set_user_password(user_id, accounts.hash_password(changes["password"]))
             self.db.delete_user_sessions(user_id)
-        return {"user": self._public_user(self.db.get_user(user_id))}
+        account, source = tagger_link.owner_for(self.db, self.config, user_id)
+        return {"user": {**self._public_user(self.db.get_user(user_id)), "tagger_account": account,
+                         "tagger_source": source}}
 
     def users_delete(self, user_id: int) -> dict:
         user = self.db.get_user(user_id)
@@ -965,12 +1006,16 @@ class Ops:
             raise OpsError("too_many", f"queue at most {self.MAX_QUEUE_BATCH} tracks at once")
         if not force:
             self._states(tracks)
+        owner = tagger_link.owner_for_username(self.db, self.config, requested_by)
         out, ids = [], []
         for t in tracks:
             if not (t.get("title") and t.get("dz_id")):
                 out.append({"dz_id": t.get("dz_id"), "result": "invalid"})
                 continue
             kind = (t.get("state") or {}).get("kind")
+            if owner:                       # their BPM Tagger library gets it, downloaded now or already here
+                self.db.add_tagger_claim(owner, {"title": t["title"], "artist": t.get("artist") or "",
+                                                 "isrc": t.get("isrc") or ""})
             if kind == "library" and not force:
                 out.append({"dz_id": t["dz_id"], "result": "in_library"})
                 continue
@@ -978,7 +1023,7 @@ class Ops:
                     "album_artist": t.get("album_artist") or t.get("artist") or "",
                     "duration_ms": t.get("duration_ms"), "cover_url": t.get("cover_url") or "",
                     "track_no": t.get("track_no"), "disc_no": t.get("disc_no"), "year": t.get("year"),
-                    "requested_by": requested_by or None}
+                    "requested_by": requested_by or None, "requested_for": owner}
             item_id = enqueue_track(self.db, self.svc, meta, dz_track_id=str(t["dz_id"]))
             if item_id is None:
                 out.append({"dz_id": t["dz_id"], "result": "already_queued"})
@@ -987,6 +1032,8 @@ class Ops:
                 out.append({"dz_id": t["dz_id"], "result": "queued", "item_id": item_id})
         if ids:
             self.svc.request_sync()
+        if owner:
+            self._wake_claims()
         return {"ok": True, "queued": len(ids), "item_ids": ids, "results": out}
 
     def browse_queue_album(self, dz_id: str, force: bool = False, requested_by: Optional[str] = None) -> dict:

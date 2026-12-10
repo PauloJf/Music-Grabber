@@ -6,7 +6,7 @@ import { del, errorText, get, patch, post, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
-import type { ApiKey, NavidromeLogin, User } from "../lib/types";
+import type { ApiKey, NavidromeLogin, TaggerAccounts, User } from "../lib/types";
 import { ListenBrainzName } from "./Wrapped";
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -123,10 +123,29 @@ function ChangePassword() {
   );
 }
 
+/** Which BPM Tagger account a person's music goes to: the admin's pick, else their library login when it
+ *  points at BPM Tagger. Only shown once BPM_TAGGER_URL and BPM_TAGGER_API_KEY are set. */
+function TaggerAccountPicker({ user, link, onChange }: { user: User; link: TaggerAccounts; onChange: (name: string) => void }) {
+  const manual = user.tagger_source === "manual" ? user.tagger_account ?? "" : "";
+  const names = link.accounts.filter((a) => a.role !== "admin").map((a) => a.username);
+  if (manual && !names.includes(manual)) names.unshift(manual);
+  const auto = user.tagger_source === "library_login" ? user.tagger_account : null;
+  return (
+    <label className="row tight" style={{ fontSize: 13 }}>
+      <span className="muted">BPM Tagger account</span>
+      <select aria-label={`BPM Tagger account for ${user.username}`} value={manual} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{auto ? `${auto} (their library login)` : "None"}</option>
+        {names.map((n) => <option key={n} value={n}>{n}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function Users({ meId }: { meId: number | null }) {
   const qc = useQueryClient();
   const toast = useToast();
   const q = useQuery({ queryKey: ["users"], queryFn: () => get<{ users: User[] }>("/api/users") });
+  const link = useQuery({ queryKey: ["tagger-accounts"], queryFn: () => get<TaggerAccounts>("/api/users/tagger-accounts"), staleTime: 60_000 });
   const [form, setForm] = useState({ username: "", password: "", role: "user" });
   const [error, setError] = useState("");
   const done = (text: string) => () => { toast.push({ kind: "ok", text }); qc.invalidateQueries({ queryKey: ["users"] }); };
@@ -147,7 +166,10 @@ function Users({ meId }: { meId: number | null }) {
         {(q.data?.users ?? []).map((u) => (
           <li key={u.id} className="row" style={{ justifyContent: "space-between", borderBottom: "1px solid var(--rule)", paddingBottom: 10 }}>
             <div><b>{u.username}</b> {u.id === meId && <span className="muted">(you)</span>}<br />
-              <span className="muted" style={{ fontSize: 13 }}>{u.last_login ? `last sign-in ${ago(u.last_login)}` : "never signed in"}</span></div>
+              <span className="muted" style={{ fontSize: 13 }}>{u.last_login ? `last sign-in ${ago(u.last_login)}` : "never signed in"}</span>
+              {link.data?.configured && <div style={{ marginTop: 6 }}>
+                <TaggerAccountPicker user={u} link={link.data} onChange={(name) => update.mutate({ id: u.id as number, changes: { tagger_account: name } })} />
+              </div>}</div>
             <div className="row tight">
               <Pill kind={u.role === "admin" ? "signal" : "mute"}>{u.role}</Pill>
               {u.id !== meId && <>
@@ -159,6 +181,10 @@ function Users({ meId }: { meId: number | null }) {
           </li>
         ))}
       </ul>
+      {link.data?.configured && (link.data.error
+        ? <Banner kind="warn">BPM Tagger: {link.data.error.message}</Banner>
+        : <p className="muted" style={{ fontSize: 13, margin: 0 }}>What a person queues also goes into their BPM Tagger library.
+          {link.data.status?.claims?.pending ? ` ${link.data.status.claims.pending} waiting for BPM Tagger to have them.` : ""}</p>)}
       <form className="stack" onSubmit={(e) => { e.preventDefault(); setError(""); add.mutate(); }} aria-label="Add a person">
         <h3 style={{ margin: "10px 0 0" }}>Add a person</h3>
         {error && <div className="banner err" role="alert">{error}</div>}
