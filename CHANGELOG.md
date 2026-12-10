@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+No schema or configuration changes. New routes: `GET /api/player/similar`, `POST /api/player/star` and
+`POST /api/player/rate`; `POST /api/player/stream` also returns the track's `replay_gain`.
+
+- **Sound in the full-screen player** (the sliders button, top right): a 10-band equalizer with presets, crossfade
+  between tracks (off, or up to 12 seconds), and a visualizer under the cover (bars, a waveform, or off). Settings
+  are kept in this browser. The visualizer starts off when your system asks for reduced motion.
+- **Volume and mute**, in the full-screen player and in the bar on wider screens.
+- **Volume levelling** from ReplayGain, on by default: every track at the same loudness, or whole albums (their quiet
+  songs stay quiet), or off, under Sound. The gain comes from your music server (Navidrome sends it), else from the
+  file's own tags; a track with none plays 6 dB lower, about where tagged modern masters land. A boost never goes past
+  the track's peak.
+- **The queue**: drag a track by its handle (or focus the handle and press ↑/↓) to move it, and remove it with the
+  cross, in the queue sheet and in Up next. The queue comes back after a reload, paused at the same place in the same
+  track; press play to carry on.
+- **Star and rate** the playing track (a heart and one to five stars, above the seek bar). Both are saved on your own
+  music server login, so Navidrome and your suggestions see them; tapping the current rating clears it.
+- **Repeat**: the queue, or one track, from the button right of Next.
+- **Similar**: a third tab beside Lyrics and Up next lists artists like the one playing (Deezer's "fans also like").
+  Those in your library link to their page and make a mix of your own tracks to play next or add at the end; the
+  others link to their Deezer page, where you can grab them.
+- **Keys** while something plays: Space plays or pauses, ←/→ skip 5 seconds, Shift+←/→ the previous or next track,
+  M mutes, and ↑/↓ change the volume in the full-screen player.
+- Fixed: skipping tracks in the full-screen player stacked each new cover on top of the old ones.
+- Fixed: the first lyric line sat under the top fade and looked dimmed.
+
 ## 1.13.0 (2026-12-10)
 
 No schema changes; `settings.json` can now hold `spotify_client_id` and `spotify_client_secret`.

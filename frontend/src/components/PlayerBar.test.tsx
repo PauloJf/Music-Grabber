@@ -1,14 +1,15 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { scrobbleAt, shuffled } from "../lib/music";
+import { loadPrefs, presetOf, resetSoundGraph } from "../lib/sound";
 import { activeLine, clock } from "./NowPlaying";
 import { ACTIVITY, STATUS, mockApi, renderApp, type Call } from "../test-utils";
 
 /** A stand-in <audio>: records what it was asked to play and lets a test fire its events. */
 class FakeAudio extends EventTarget {
   static made: FakeAudio[] = [];
-  src = ""; currentTime = 0; duration = 200; paused = true;
+  src = ""; currentTime = 0; duration = 200; paused = true; volume = 1;
   constructor() { super(); FakeAudio.made.push(this); }
   play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event("playing")); });
   pause = vi.fn(() => { this.paused = true; this.dispatchEvent(new Event("pause")); });
@@ -38,8 +39,8 @@ const openAlbum = async (over: object = {}) => {
 const bar = () => within(screen.getByRole("region", { name: "Player" }));
 const posted = (calls: Call[], path: string) => calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
 
-beforeEach(() => { FakeAudio.made = []; vi.stubGlobal("Audio", FakeAudio); });
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+beforeEach(() => { FakeAudio.made = []; vi.stubGlobal("Audio", FakeAudio); localStorage.removeItem("mg.sound"); localStorage.removeItem("mg.queue"); resetSoundGraph(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetSoundGraph(); });
 
 describe("library player", () => {
   it("offers nothing to play while no Subsonic server is configured", async () => {
@@ -203,7 +204,239 @@ describe("full-screen player", () => {
   });
 });
 
+/** Just enough Web Audio to see the graph built and the decks faded. */
+class FakeParam {
+  value = 1;
+  cancelScheduledValues = vi.fn(); setTargetAtTime = vi.fn((v: number) => { this.value = v; });
+  setValueAtTime = vi.fn((v: number) => { this.value = v; }); linearRampToValueAtTime = vi.fn((v: number) => { this.value = v; });
+}
+const fakeNode = () => ({ connect: vi.fn(), gain: new FakeParam(), frequency: new FakeParam(), Q: new FakeParam(), type: "",
+  fftSize: 2048, smoothingTimeConstant: 0, frequencyBinCount: 1024, getByteFrequencyData: vi.fn(), getByteTimeDomainData: vi.fn() });
+class FakeAudioContext {
+  static made: FakeAudioContext[] = [];
+  currentTime = 0; state = "running"; sampleRate = 44100; destination = {};
+  sources: FakeAudio[] = [];
+  constructor() { FakeAudioContext.made.push(this); }
+  createGain = fakeNode; createBiquadFilter = fakeNode; createAnalyser = fakeNode;
+  createMediaElementSource = (el: FakeAudio) => { this.sources.push(el); return fakeNode(); };
+  resume = vi.fn(async () => undefined);
+}
+
+describe("sound", () => {
+  it("fixes the cover: the next track replaces the cover instead of stacking another", async () => {
+    await openAlbum({ "GET /api/player/track": DETAILS });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const dialog = await screen.findByRole("dialog", { name: "Now playing" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(audio().src).toContain("id-1"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    await waitFor(() => expect(audio().src).toContain("id-2"));
+    expect(dialog.querySelectorAll(".np-art")).toHaveLength(1);
+    expect(dialog.querySelectorAll(".np-meta")).toHaveLength(1);
+  });
+
+  it("sets the volume and mutes, kept for next time; without Web Audio on the element itself", async () => {
+    localStorage.setItem("mg.sound", JSON.stringify({ level: "off" }));
+    await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.change(bar().getByRole("slider", { name: "Volume" }), { target: { value: "50" } });
+    expect(audio().volume).toBeCloseTo(0.25);                                       // squared: ears aren't linear
+    fireEvent.click(bar().getByRole("button", { name: "Mute" }));
+    expect(audio().volume).toBe(0);
+    expect(loadPrefs()).toMatchObject({ volume: 0.5, muted: true });
+    fireEvent.keyDown(window, { key: "m" });
+    expect(audio().volume).toBeCloseTo(0.25);
+  });
+
+  it("repeats the queue or one track, from the full-screen player", async () => {
+    await openAlbum({ "GET /api/player/track": DETAILS });
+    fireEvent.click(await screen.findByRole("button", { name: "Play Cool" }));                   // the last track
+    await waitFor(() => expect(audio()?.src).toContain("id-2"));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
+    expect((np.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(np.getByRole("button", { name: "Repeat: off" }));
+    expect((np.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(false);
+    audio().fire("ended");                                                          // Repeat all: back to the first
+    await waitFor(() => expect(audio().src).toContain("id-0"));
+    fireEvent.click(np.getByRole("button", { name: "Repeat: the queue" }));
+    expect(np.getByRole("button", { name: "Repeat: this track" })).toBeTruthy();
+    audio().currentTime = 199;
+    audio().play.mockClear();
+    audio().fire("ended");                                                          // Repeat one: the same again
+    expect(audio().currentTime).toBe(0);
+    expect(audio().play).toHaveBeenCalled();
+    expect(audio().src).toContain("id-0");
+  });
+
+  it("crossfades into the next track on a second deck when it's set", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    FakeAudioContext.made = [];
+    localStorage.setItem("mg.sound", JSON.stringify({ crossfade: 6 }));
+    const calls = await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    expect(FakeAudioContext.made[0].sources).toEqual([audio()]);                  // the deck plays through the graph
+    audio().currentTime = 195;                                                      // 5 s left, inside the 6 s fade
+    audio().fire("timeupdate");
+    await waitFor(() => expect(FakeAudio.made).toHaveLength(2));
+    await waitFor(() => expect(FakeAudio.made[1].src).toContain("id-1"));
+    expect(FakeAudio.made[1].paused).toBe(false);
+    expect(FakeAudio.made[0].paused).toBe(false);                                   // still fading out
+    expect(posted(calls, "/api/player/stream")).toHaveLength(2);
+    expect(bar().getByText("Don't Start Now")).toBeTruthy();
+    FakeAudio.made[0].fire("ended");                                                // the old deck no longer drives the player
+    expect(posted(calls, "/api/player/stream")).toHaveLength(2);
+  });
+
+  it("shows the equalizer and applies a preset", async () => {
+    vi.stubGlobal("AudioContext", FakeAudioContext);
+    localStorage.setItem("mg.sound", JSON.stringify({ viz: "off" }));             // jsdom has no canvas to draw on
+    await openAlbum({ "GET /api/player/track": DETAILS });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
+    fireEvent.click(np.getByRole("button", { name: "Sound: volume, equalizer, crossfade" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Sound" }));
+    fireEvent.change(sheet.getByRole("combobox", { name: "Equalizer preset" }), { target: { value: "Bass boost" } });
+    expect(loadPrefs()).toMatchObject({ eqOn: true, eq: [6, 5, 4, 2, 0, 0, 0, 0, 0, 0] });
+    fireEvent.change(sheet.getByRole("slider", { name: "1kHz" }), { target: { value: "3" } });
+    expect((sheet.getByRole("combobox", { name: "Equalizer preset" }) as HTMLSelectElement).value).toBe("Custom");
+    fireEvent.keyDown(window, { key: "Escape" });                                   // closes the sheet, not the player
+    expect(screen.queryByRole("dialog", { name: "Sound" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Now playing" })).toBeTruthy();
+  });
+
+  it("lists similar artists, yours and not, and queues a mix of yours next", async () => {
+    const SIM = { found: true, artist: { dz_id: "7", name: "Dua Lipa" },
+      related: [{ dz_id: "20", name: "Dojja", image_url: "", fans: 5, in_library: true, tracks: 4 },
+                { dz_id: "21", name: "Third", image_url: "", fans: null, in_library: false, tracks: 0 }],
+      tracks: [{ path: "D/1.mp3", title: "Dojja Song", artist: "Dojja", album: "X", duration_ms: 1000 }] };
+    const calls = await openAlbum({ "GET /api/player/track": DETAILS, "GET /api/player/similar": SIM });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
+    fireEvent.click(np.getByRole("tab", { name: "Similar" }));
+    expect((await np.findByRole("link", { name: "Dojja" })).getAttribute("href")).toBe("/library/artists/Dojja");
+    expect(np.getByRole("link", { name: "Third" }).getAttribute("href")).toBe("/artist/21");
+    expect(calls.some((c) => c.path === `/api/player/similar?path=${encodeURIComponent(PATHS[0])}`)).toBe(true);
+    fireEvent.click(np.getByRole("button", { name: /Play similar next/ }));
+    fireEvent.click(np.getByRole("tab", { name: /Up next/ }));
+    expect(np.getAllByRole("button", { name: /^Play / })[0].getAttribute("aria-label")).toBe("Play Dojja Song");
+  });
+});
+
+describe("levelling, the queue, stars", () => {
+  const RG: Record<number, object | null> = { 0: { track_gain: -6, album_gain: -9, track_peak: 0.4 }, 1: { track_gain: 3, track_peak: 0.9 }, 2: null };
+  const withGain = (c: Call) => ({ ...streamUrl(c), replay_gain: RG[PATHS.indexOf((c.body as { path: string }).path)] });
+
+  it("levels each track by its ReplayGain, by the album's, or not at all", async () => {
+    await openAlbum({ "POST /api/player/stream": withGain });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    expect(audio().volume).toBeCloseTo(0.501, 2);                                   // -6 dB
+    audio().fire("ended");
+    await waitFor(() => expect(audio().src).toContain("id-1"));
+    await waitFor(() => expect(audio().volume).toBe(1));                           // +3 dB can't go past full on an element
+    audio().fire("ended");
+    await waitFor(() => expect(audio().src).toContain("id-2"));
+    await waitFor(() => expect(audio().volume).toBeCloseTo(0.501, 2));             // untagged: a little lower
+    fireEvent.click(bar().getByRole("button", { name: "Previous" }));               // (under 3 s in: the one before)
+    await waitFor(() => expect(audio().src).toContain("id-1"));
+    fireEvent.click(bar().getByRole("button", { name: "Previous" }));
+    await waitFor(() => expect(audio().src).toContain("id-0"));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sound: volume, equalizer, crossfade" }));
+    const lv = within(screen.getByRole("radiogroup", { name: "Volume levelling" }));
+    fireEvent.click(lv.getByRole("radio", { name: "Album" }));
+    expect(audio().volume).toBeCloseTo(0.355, 2);                                   // -9 dB
+    fireEvent.click(lv.getByRole("radio", { name: "Off" }));
+    expect(audio().volume).toBe(1);
+  });
+
+  it("moves a track in the queue with the keys or by dragging, without restarting the one playing", async () => {
+    // jsdom has no PointerEvent, and the plain Event it falls back on carries no clientY.
+    vi.stubGlobal("PointerEvent", class extends MouseEvent { pointerId: number; constructor(t: string, i: PointerEventInit = {}) { super(t, i); this.pointerId = i.pointerId ?? 0; } });
+    const calls = await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Play queue" }));
+    const order = () => sheet.getAllByRole("button", { name: /^Play / }).map((b) => b.getAttribute("aria-label"));
+    fireEvent.keyDown(sheet.getByRole("button", { name: "Move Future Nostalgia" }), { key: "ArrowDown" });
+    expect(order()).toEqual(["Play Don't Start Now", "Play Future Nostalgia", "Play Cool"]);
+    const grip = sheet.getByRole("button", { name: "Move Cool" });
+    fireEvent.pointerDown(grip, { button: 0, clientY: 200, pointerId: 1 });
+    fireEvent.pointerMove(grip, { clientY: 96, pointerId: 1 });                     // two rows of 52 px up
+    fireEvent.pointerUp(grip, { pointerId: 1 });
+    expect(order()).toEqual(["Play Cool", "Play Don't Start Now", "Play Future Nostalgia"]);
+    expect(sheet.getByRole("button", { name: "Play Future Nostalgia" }).getAttribute("aria-current")).toBe("true");
+    expect(posted(calls, "/api/player/stream")).toHaveLength(1);
+    audio().fire("ended");                                                          // the queue's order now: nothing after it
+    expect(posted(calls, "/api/player/stream")).toHaveLength(1);
+    fireEvent.click(sheet.getByRole("button", { name: "Remove Cool from the queue" }));
+    expect(order()).toEqual(["Play Don't Start Now", "Play Future Nostalgia"]);
+  });
+
+  it("brings the queue back after a reload, paused where it was", async () => {
+    await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play Don't Start Now" }));
+    await waitFor(() => expect(audio()?.src).toContain("id-1"));
+    audio().currentTime = 42;
+    audio().fire("timeupdate");
+    cleanup();                                                                      // the page goes away
+    FakeAudio.made = [];
+    const calls = mockApi(routes());
+    renderApp(<App />, { route: "/library/albums/Dua%20Lipa/Future%20Nostalgia" });
+    await screen.findByRole("heading", { name: "Future Nostalgia" });
+    expect(bar().getByText("Don't Start Now")).toBeTruthy();
+    expect(FakeAudio.made).toHaveLength(0);                                         // nothing plays by itself
+    fireEvent.click(bar().getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(audio()?.src).toContain("id-1"));
+    expect(posted(calls, "/api/player/stream")).toEqual([{ path: PATHS[1] }]);
+    audio().fire("loadedmetadata");
+    expect(audio().currentTime).toBe(42);
+    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
+    expect(within(screen.getByRole("dialog", { name: "Play queue" })).getAllByRole("listitem")).toHaveLength(3);
+  });
+
+  it("stars and rates the track from the full-screen player", async () => {
+    const calls = await openAlbum({ "GET /api/player/track": { ...DETAILS, starred: false, rating: 0 },
+      "POST /api/player/star": { ok: true }, "POST /api/player/rate": { ok: true } });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
+    fireEvent.click(await np.findByRole("button", { name: "Star" }));
+    expect((await np.findByRole("button", { name: "Unstar" })).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(np.getByRole("radio", { name: "4 stars" }));
+    await waitFor(() => expect(np.getByRole("radio", { name: "4 stars" }).getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(np.getByRole("radio", { name: "4 stars" }));                   // again: cleared
+    await waitFor(() => expect(posted(calls, "/api/player/rate")).toEqual([{ path: PATHS[0], rating: 4 }, { path: PATHS[0], rating: 0 }]));
+    expect(posted(calls, "/api/player/star")).toEqual([{ path: PATHS[0], starred: true }]);
+  });
+
+  it("offers no star for a track the music server doesn't have", async () => {
+    await openAlbum({ "GET /api/player/track": { ...DETAILS, starred: null, rating: null } });
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
+    const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
+    await np.findByText("first line");
+    expect(np.queryByRole("button", { name: "Star" })).toBeNull();
+  });
+});
+
 describe("player helpers", () => {
+  it("names an EQ preset by its gains", () => {
+    expect(presetOf([0, 0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe("Flat");
+    expect(presetOf([1, 0, 0, 0, 0, 0, 0, 0, 0, 0])).toBe("Custom");
+  });
   it("shuffles without losing or adding tracks", () => {
     const xs = [1, 2, 3, 4, 5];
     expect([...shuffled(xs)].sort()).toEqual(xs);

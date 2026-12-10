@@ -521,14 +521,19 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def player_random():
         return jsonify(with_covers(ops.player_random(request.args.get("n", 100))))
 
+    @app.get("/api/player/similar")
+    def player_similar():
+        return jsonify(with_covers(ops.player_similar(request.args.get("path", ""), request.args.get("n", 40))))
+
     @app.post("/api/player/stream")
     def player_stream_url():
         """A signed, short-lived link to one track's audio (an <audio> element cannot send our login)."""
         owner = uid()                                 # the link plays through this account's own login
-        sid = ops.player_song((request.get_json(silent=True) or {}).get("path", ""), owner)["id"]
+        st = ops.player_song_state((request.get_json(silent=True) or {}).get("path", ""), owner)
+        sid = st["id"]
         name = quote(str(sid), safe="")
         signed = library_covers.query(stream_secret, f"{owner}/{sid}", ttl=STREAM_TTL)
-        return jsonify(url=f"/api/player/stream/{owner}/{name}?{signed}")
+        return jsonify(url=f"/api/player/stream/{owner}/{name}?{signed}", replay_gain=st["replay_gain"])
 
     @app.get("/api/player/stream/<int:owner>/<path:sid>")
     def player_stream(owner, sid):
@@ -550,6 +555,16 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def player_track():
         """The full-screen player's details for one track: tags, credited artists, lyrics."""
         return jsonify(ops.player_track(request.args.get("path", ""), uid()))
+
+    @app.post("/api/player/star")
+    def player_star():
+        body = request.get_json(silent=True) or {}
+        return jsonify(ops.player_star(body.get("path", ""), bool(body.get("starred")), uid()))
+
+    @app.post("/api/player/rate")
+    def player_rate():
+        body = request.get_json(silent=True) or {}
+        return jsonify(ops.player_rate(body.get("path", ""), body.get("rating"), uid()))
 
     @app.post("/api/player/scrobble")
     def player_scrobble():
