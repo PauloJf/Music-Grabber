@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.18.0 (2026-12-11)
 
 - **People and API keys moved to Settings.** They were on *Account*, mixed in with your own theme and password; now
   *Account* is only yours and every administration section is on *Settings*, which opens with a row of links to its
@@ -13,7 +13,7 @@
 - **Every on/off choice is a switch** instead of a checkbox: the settings, API key scopes, watching and mirroring a
   playlist, and the equalizer.
 - **BPM Tagger's admin can be picked as a person's BPM Tagger account.** BPM Tagger's admin now has a library of their
-  own (BPM Tagger's next release), so what you queue can go into it like anyone else's.
+  own (BPM Tagger 2.25.0), so what you queue can go into it like anyone else's.
 
 ## 1.17.1 (2026-12-10)
 
