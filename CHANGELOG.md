@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.18.0 (2026-12-11)
+
+- **People and API keys moved to Settings.** They were on *Account*, mixed in with your own theme and password; now
+  *Account* is only yours and every administration section is on *Settings*, which opens with a row of links to its
+  sections: People, Connections, Downloads, Filing, Notifications, New releases, API keys, System.
+- **Settings, regrouped.** ntfy has its own *Notifications* section (its *Ping for every finished track* switch used to
+  sit under BPM Tagger), the restart button and the server facts have their own *System* section at the end, and
+  *Filing* holds only the path template. Sections share one width, so fields no longer stretch across a wide screen.
+- **Options that depend on a switch stay hidden until it's on:** the parts of *New releases and suggestions* show only
+  once the feature is on.
+- **Every on/off choice is a switch** instead of a checkbox: the settings, API key scopes, watching and mirroring a
+  playlist, and the equalizer.
+- **BPM Tagger's admin can be picked as a person's BPM Tagger account.** BPM Tagger's admin now has a library of their
+  own (BPM Tagger 2.25.0), so what you queue can go into it like anyone else's.
+
 ## 1.17.1 (2026-12-10)
 
 - **Fix: music stopped when the app left the screen on iPhone and iPad.** The player sent every track through Web

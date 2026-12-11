@@ -206,3 +206,29 @@ export function TileCard({ children, ...tile }: Parameters<typeof Tile>[0] & { c
 export function CloseButton({ onClick, label = "Close" }: { onClick: () => void; label?: string }) {
   return <button className="btn quiet icon sm" aria-label={label} onClick={onClick}><X width={18} height={18} /></button>;
 }
+
+/** Every on/off choice is a switch, never a bare checkbox. A real checkbox underneath (role="switch"), so the
+ *  label text toggles it and keyboards and screen readers treat it as one. */
+export function Switch({ checked, onChange, disabled, label, hint, ariaLabel }: {
+  checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label?: ReactNode; hint?: ReactNode; ariaLabel?: string;
+}) {
+  const box = <input type="checkbox" role="switch" className="switch" aria-label={ariaLabel} checked={checked} disabled={disabled}
+    onChange={(e) => onChange(e.target.checked)} />;
+  if (label == null) return box;
+  return (
+    <label className={`switchrow${disabled ? " off" : ""}`}>
+      {box}
+      <span>{label}{hint && <> <span className="muted">{hint}</span></>}</span>
+    </label>
+  );
+}
+
+/** A titled block of a form page (Settings, Account). One width for every page's fields, so they line up. */
+export function Section({ id, title, hint, children }: { id?: string; title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section id={id} className="formsec">
+      <h2>{title}</h2>{hint && <p className="muted" style={{ margin: "2px 0 12px" }}>{hint}</p>}
+      <div className="stack" style={{ marginTop: 12 }}>{children}</div>
+    </section>
+  );
+}

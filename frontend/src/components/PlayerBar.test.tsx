@@ -305,10 +305,10 @@ describe("sound", () => {
     const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
     fireEvent.click(np.getByRole("button", { name: "Sound: volume, equalizer, crossfade" }));
     expect(np.getByText(/keeps playing in the background only while the equalizer and crossfade are off/)).toBeTruthy();
-    fireEvent.click(np.getByRole("checkbox", { name: "Equalizer" }));
+    fireEvent.click(np.getByRole("switch", { name: "Equalizer" }));
     await waitFor(() => expect(FakeAudioContext.made.flatMap((c) => c.sources)).toEqual([audio()]));   // routed now, still playing
     expect(audio().paused).toBe(false);
-    fireEvent.click(np.getByRole("checkbox", { name: "Equalizer" }));                   // off again: the next track plays plain
+    fireEvent.click(np.getByRole("switch", { name: "Equalizer" }));                   // off again: the next track plays plain
     fireEvent.click(np.getByRole("button", { name: "Next" }));
     await waitFor(() => expect(FakeAudio.made).toHaveLength(2));
     await waitFor(() => expect(FakeAudio.made[1].src).toContain("id-1"));

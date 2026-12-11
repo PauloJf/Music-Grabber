@@ -212,7 +212,7 @@ an account (below). See [`docs/security.md`](docs/security.md) for the review an
 ### Integration API (for other apps)
 
 To let another app (BPM Tagger, a script) request music without handing it the admin token, create an
-**API key**: Account page, or `python -m music_grabber keys create "BPM Tagger" --scopes request`. The key
+**API key**: Settings → API keys, or `python -m music_grabber keys create "BPM Tagger" --scopes request`. The key
 (`mgk_...`) is shown once, stored hashed, named, revocable (`keys revoke ID`), and limited to scopes:
 `request` (create and read requests), `browse` (search the catalogue), `library` (is it owned?) and
 `suggestions` (read the suggestions and new releases) and `stats` (read the dashboard numbers, below). A key can
@@ -248,7 +248,7 @@ account that queued them.
 
 The first time you open the web UI it asks you to create the administrator account (username and
 password; it also asks for `API_TOKEN` once, to prove you own the installation). After that everyone
-signs in with a username and password. Administrators add people on the **Account** page; a regular
+signs in with a username and password. Administrators add people on **Settings → People**; a regular
 user can browse, queue and use the Inbox but cannot open Settings. Sessions last 14 days from last
 use and end on Sign out, a password change or a reset. API clients keep using `Authorization:
 Bearer <API_TOKEN>` (an admin) or a session token from `POST /api/auth/login`.
@@ -528,7 +528,7 @@ account, and a file Music Grabber drops in has no owner there. In **Settings →
 them before you save. From then on, what a person queues (Browse, Discover, new releases) also joins
 their library on BPM Tagger, including songs the library already had. Which BPM Tagger account is theirs:
 
-- the one an administrator picks for them on **Account → People** (*BPM Tagger account*), else
+- the one an administrator picks for them on **Settings → People** (*BPM Tagger account*), else
 - the account their own library login proves, when that login (Account → *Your Navidrome login*) points at
   BPM Tagger's Subsonic API (the same server as `BPM_TAGGER_URL`): the Subsonic user name is the account.
 
