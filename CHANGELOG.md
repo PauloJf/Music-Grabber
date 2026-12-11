@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **The full-screen player's cover is no longer cropped.** In a short window the cover used to be squashed into a wide
+  strip with its top and bottom cut off; it now stays square and shrinks to fit.
+
 ## 1.18.0 (2026-12-11)
 
 - **People and API keys moved to Settings.** They were on *Account*, mixed in with your own theme and password; now

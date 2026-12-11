@@ -308,8 +308,10 @@ html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never
 .np-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; flex: none; }
 .np-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 4px 20px 16px; max-width: 1180px; width: 100%; margin: 0 auto; }
 .np-main { display: flex; flex-direction: column; justify-content: center; gap: 14px; flex: 1; min-height: 0; width: 100%; max-width: 440px; margin: 0 auto; }
-.np-art { display: flex; justify-content: center; min-height: 0; }
-.np-art .cover { width: min(100%, 52vh); border-width: 2px; box-shadow: 0 14px 40px color-mix(in srgb, var(--ink) 25%, transparent); }
+/* The cover stays square: its box gives up height when the window is short, and the cover takes the smaller side of the box
+   (it is never stretched to the box, which would crop it through object-fit). */
+.np-art { display: flex; justify-content: center; align-items: center; flex: 0 1 52vh; min-height: 0; container-type: size; }
+.np-art .cover { width: min(100cqw, 100cqh); height: auto; aspect-ratio: 1; border-width: 2px; box-shadow: 0 14px 40px color-mix(in srgb, var(--ink) 25%, transparent); }
 .np-art .cover.ph { font-size: 72px; }
 .np-title { font-size: clamp(24px, 5vw, 34px); line-height: 1.1; }
 .np-artists { margin: 6px 0 0; font-size: 17px; font-weight: 600; }
@@ -404,7 +406,6 @@ html.np-open, html.np-open body { overflow: hidden; }   /* the page behind never
   .np-body { display: grid; grid-template-columns: min(440px, 42vw) 1fr; grid-template-rows: 1fr auto auto 1fr;
     grid-template-areas: ". side" "main side" "controls side" ". side"; column-gap: 48px; overflow: hidden; row-gap: 18px; padding: 16px 40px; }
   .np-main { grid-area: main; flex: none; margin: 0; }
-  .np-art .cover { width: min(100%, 52vh); }
   .np-controls { grid-area: controls; margin: 0; max-width: none; }
   .np-side { grid-area: side; display: flex; max-width: none; }
   .np-modes { display: none; }
