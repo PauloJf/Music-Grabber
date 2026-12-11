@@ -66,12 +66,14 @@ describe("settings switches", () => {
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/settings")?.body).toEqual({ suggest_gaps: false });
   });
 
-  it("the parts are greyed out while the master switch is off", async () => {
+  it("the parts stay hidden while the master switch is off, and show once it is on", async () => {
     mockApi({ ...base, "GET /api/settings": { ...SETTINGS, settings: { ...SETTINGS.settings, releases_enabled: false, suggest_gaps: true, suggest_artists: true, suggest_stars: true } } });
     renderApp(<Settings />);
-    const gaps = await screen.findByLabelText(/Albums you're missing/);
-    expect((gaps as HTMLInputElement).disabled).toBe(true);
-    expect((screen.getByLabelText(/Artists you may like/) as HTMLInputElement).disabled).toBe(true);
+    const master = await screen.findByRole("switch", { name: /New releases and suggestions/ });
+    expect(screen.queryByLabelText(/Albums you're missing/)).toBeNull();
+    expect(screen.queryByLabelText(/Artists you may like/)).toBeNull();
+    fireEvent.click(master);
+    expect(screen.getByRole("switch", { name: /Albums you're missing/ })).toBeTruthy();
   });
 });
 

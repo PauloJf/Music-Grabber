@@ -6,6 +6,7 @@ import { ACTIVITY, STATUS, mockApi, renderApp } from "../test-utils";
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); document.documentElement.removeAttribute("data-theme"); });
 const user = (role: string, prefs = {}) => ({ user: { id: 1, username: "paulo", role, prefs, last_login: new Date().toISOString() }, via: "session" });
 const base = { "GET /api/status": STATUS, "GET /api/activity": ACTIVITY };
+const SETTINGS = { "GET /api/settings": { settings: {}, editable: {} } };
 const fill = (label: RegExp | string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe("account", () => {
@@ -42,8 +43,8 @@ describe("account", () => {
 
   it("admins manage people: add and list", async () => {
     const users = [{ id: 1, username: "paulo", role: "admin", prefs: {} }, { id: 2, username: "bob", role: "user", prefs: {}, last_login: null }];
-    const calls = mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users }, "POST /api/users": { user: users[1] } });
-    renderApp(<App />, { route: "/account" });
+    const calls = mockApi({ ...base, ...SETTINGS, "GET /api/me": user("admin"), "GET /api/users": { users }, "POST /api/users": { user: users[1] } });
+    renderApp(<App />, { route: "/settings" });
     await screen.findByText("bob");
     expect(screen.getByRole("button", { name: "Make admin" })).toBeTruthy();       // only for the other person
     fill("Username", "carol"); fill(/^Temporary password/, "temporary-pass");
@@ -58,36 +59,44 @@ describe("account", () => {
     const link = { configured: true, error: null, status: { claims: { pending: 3 }, last_run: null, last_error: "" },
       accounts: [{ owner: "admin", username: "admin", role: "admin", enabled: true, whole_pool: true },
         { owner: "player:4", username: "robert", role: "member", enabled: true, whole_pool: false }] };
-    const calls = mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users },
+    const calls = mockApi({ ...base, ...SETTINGS, "GET /api/me": user("admin"), "GET /api/users": { users },
       "GET /api/users/tagger-accounts": { status: 200, body: link }, "PATCH /api/users/2": { user: users[1] } });
-    renderApp(<App />, { route: "/account" });
+    renderApp(<App />, { route: "/settings" });
     const pick = await screen.findByLabelText("BPM Tagger account for bob") as HTMLSelectElement;
     expect(within(pick).getByText("bobby (their library login)")).toBeTruthy();
-    expect(within(pick).queryByText("admin")).toBeNull();                       // the admin has the whole pool
+    expect(within(pick).getByText("admin")).toBeTruthy();                      // BPM Tagger's admin has a library too
     expect(screen.getByText(/3 waiting for BPM Tagger/)).toBeTruthy();
     fireEvent.change(pick, { target: { value: "robert" } });
     await waitFor(() => expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ tagger_account: "robert" }));
   });
 
   it("hides the BPM Tagger picker until the link is set up", async () => {
-    mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users: [{ id: 2, username: "bob", role: "user", prefs: {} }] },
+    mockApi({ ...base, ...SETTINGS, "GET /api/me": user("admin"), "GET /api/users": { users: [{ id: 2, username: "bob", role: "user", prefs: {} }] },
       "GET /api/users/tagger-accounts": { status: 200, body: { configured: false, accounts: [], error: null, status: null } } });
-    renderApp(<App />, { route: "/account" });
+    renderApp(<App />, { route: "/settings" });
     await screen.findByText("bob");
     expect(screen.queryByLabelText("BPM Tagger account for bob")).toBeNull();
   });
 
   it("admins create an API key and see it once", async () => {
     const keys = [{ id: 1, name: "BPM Tagger", scopes: ["request"], last_used_at: null, revoked_at: null }];
-    const calls = mockApi({ ...base, "GET /api/me": user("admin"), "GET /api/users": { users: [] }, "GET /api/keys": { keys },
+    const calls = mockApi({ ...base, ...SETTINGS, "GET /api/me": user("admin"), "GET /api/users": { users: [] }, "GET /api/keys": { keys },
       "POST /api/keys": { key: keys[0], token: "mgk_secret-value" } });
-    renderApp(<App />, { route: "/account" });
+    renderApp(<App />, { route: "/settings" });
     await screen.findByText("BPM Tagger");
     fill("Name", "Other app");
-    fireEvent.click(screen.getByLabelText("Check the library"));
+    fireEvent.click(screen.getByRole("switch", { name: "Check the library" }));
     fireEvent.click(screen.getByRole("button", { name: /create key/i }));
     await screen.findByText(/mgk_secret-value/);
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/keys")?.body).toEqual({ name: "Other app", scopes: ["request", "library"] });
+  });
+
+  it("admins find People and API keys on Settings, not on Account", async () => {
+    mockApi({ ...base, "GET /api/me": user("admin") });
+    renderApp(<App />, { route: "/account" });
+    await screen.findByRole("heading", { name: "paulo" });
+    expect(screen.getByText(/moved to/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "People" })).toBeNull();
   });
 
   it("the API token session explains it has no profile", async () => {

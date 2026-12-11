@@ -1,3 +1,4 @@
+import { Switch } from "./ui";
 import { useEffect, useRef } from "react";
 import { useMusic } from "../lib/music";
 import { EQ_BANDS, EQ_MAX, EQ_PRESETS, XFADE_MAX, presetOf, soundGraph, wantsGraph, webAudioStopsInBackground, type Level, type Viz } from "../lib/sound";
@@ -102,7 +103,7 @@ export function SoundPanel({ onClose }: { onClose: () => void }) {
 
       <div className="np-sound-h">
         <label className="row tight">
-          <input type="checkbox" checked={sound.eqOn} disabled={!web} onChange={(e) => setSound({ eqOn: e.target.checked })} />
+          <Switch checked={sound.eqOn} disabled={!web} onChange={(v) => setSound({ eqOn: v })} />
           <span className="lbl">Equalizer</span>
         </label>
         <select aria-label="Equalizer preset" value={preset} disabled={!web}

@@ -1,12 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Banner, ErrorState, Pill, Skeleton } from "../components/ui";
+import { Banner, ErrorState, Skeleton } from "../components/ui";
 import { del, errorText, get, patch, post, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
-import type { ApiKey, NavidromeLogin, TaggerAccounts, User } from "../lib/types";
+import type { NavidromeLogin, User } from "../lib/types";
 import { ListenBrainzName } from "./Wrapped";
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
@@ -123,125 +123,6 @@ function ChangePassword() {
   );
 }
 
-/** Which BPM Tagger account a person's music goes to: the admin's pick, else their library login when it
- *  points at BPM Tagger. Only shown once BPM_TAGGER_URL and BPM_TAGGER_API_KEY are set. */
-function TaggerAccountPicker({ user, link, onChange }: { user: User; link: TaggerAccounts; onChange: (name: string) => void }) {
-  const manual = user.tagger_source === "manual" ? user.tagger_account ?? "" : "";
-  const names = link.accounts.filter((a) => a.role !== "admin").map((a) => a.username);
-  if (manual && !names.includes(manual)) names.unshift(manual);
-  const auto = user.tagger_source === "library_login" ? user.tagger_account : null;
-  return (
-    <label className="row tight" style={{ fontSize: 13 }}>
-      <span className="muted">BPM Tagger account</span>
-      <select aria-label={`BPM Tagger account for ${user.username}`} value={manual} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{auto ? `${auto} (their library login)` : "None"}</option>
-        {names.map((n) => <option key={n} value={n}>{n}</option>)}
-      </select>
-    </label>
-  );
-}
-
-function Users({ meId }: { meId: number | null }) {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const q = useQuery({ queryKey: ["users"], queryFn: () => get<{ users: User[] }>("/api/users") });
-  const link = useQuery({ queryKey: ["tagger-accounts"], queryFn: () => get<TaggerAccounts>("/api/users/tagger-accounts"), staleTime: 60_000 });
-  const [form, setForm] = useState({ username: "", password: "", role: "user" });
-  const [error, setError] = useState("");
-  const done = (text: string) => () => { toast.push({ kind: "ok", text }); qc.invalidateQueries({ queryKey: ["users"] }); };
-  const fail = (e: unknown) => toast.push({ kind: "err", text: errorText(e) });
-  const add = useMutation({ mutationFn: () => post("/api/users", form), onError: (e) => setError(errorText(e)),
-    onSuccess: () => { setForm({ username: "", password: "", role: "user" }); setError(""); done("Account created")(); } });
-  const update = useMutation({ mutationFn: ({ id, changes }: { id: number; changes: object }) => patch(`/api/users/${id}`, changes), onSuccess: done("Updated"), onError: fail });
-  const remove = useMutation({ mutationFn: (id: number) => del(`/api/users/${id}`), onSuccess: done("Account deleted"), onError: fail });
-  const reset = (u: User) => {
-    const pw = window.prompt(`New password for ${u.username} (at least 10 characters). They will be signed out everywhere.`);
-    if (pw) update.mutate({ id: u.id as number, changes: { password: pw } });
-  };
-  return (
-    <Section title="People" hint="Everyone here can browse and queue music. Administrators can also change settings and manage accounts. Only administrators see this section.">
-      {q.isLoading && <Skeleton rows={2} />}
-      {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
-      <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0, gap: 10 }}>
-        {(q.data?.users ?? []).map((u) => (
-          <li key={u.id} className="row" style={{ justifyContent: "space-between", borderBottom: "1px solid var(--rule)", paddingBottom: 10 }}>
-            <div><b>{u.username}</b> {u.id === meId && <span className="muted">(you)</span>}<br />
-              <span className="muted" style={{ fontSize: 13 }}>{u.last_login ? `last sign-in ${ago(u.last_login)}` : "never signed in"}</span>
-              {link.data?.configured && <div style={{ marginTop: 6 }}>
-                <TaggerAccountPicker user={u} link={link.data} onChange={(name) => update.mutate({ id: u.id as number, changes: { tagger_account: name } })} />
-              </div>}</div>
-            <div className="row tight">
-              <Pill kind={u.role === "admin" ? "signal" : "mute"}>{u.role}</Pill>
-              {u.id !== meId && <>
-                <button className="btn sm" onClick={() => update.mutate({ id: u.id as number, changes: { role: u.role === "admin" ? "user" : "admin" } })}>{u.role === "admin" ? "Make user" : "Make admin"}</button>
-                <button className="btn sm" onClick={() => reset(u)}>Reset password</button>
-                <button className="btn sm" onClick={() => { if (window.confirm(`Delete ${u.username}? Their sign-ins stop working.`)) remove.mutate(u.id as number); }}>Delete</button>
-              </>}
-            </div>
-          </li>
-        ))}
-      </ul>
-      {link.data?.configured && (link.data.error
-        ? <Banner kind="warn">BPM Tagger: {link.data.error.message}</Banner>
-        : <p className="muted" style={{ fontSize: 13, margin: 0 }}>What a person queues also goes into their BPM Tagger library.
-          {link.data.status?.claims?.pending ? ` ${link.data.status.claims.pending} waiting for BPM Tagger to have them.` : ""}</p>)}
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); setError(""); add.mutate(); }} aria-label="Add a person">
-        <h3 style={{ margin: "10px 0 0" }}>Add a person</h3>
-        {error && <div className="banner err" role="alert">{error}</div>}
-        <label className="field"><span>Username</span><input autoComplete="off" autoCapitalize="off" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required /></label>
-        <label className="field"><span>Temporary password</span><input type="password" autoComplete="new-password" minLength={10} value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required /></label>
-        <label className="field"><span>Role</span><select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}><option value="user">User</option><option value="admin">Administrator</option></select></label>
-        <div><button className="btn primary" disabled={add.isPending}>{add.isPending ? "Adding…" : "Add person"}</button></div>
-      </form>
-    </Section>
-  );
-}
-
-const KEY_SCOPES: { id: string; label: string }[] = [
-  { id: "request", label: "Request tracks" }, { id: "browse", label: "Search the catalogue" }, { id: "library", label: "Check the library" },
-  { id: "suggestions", label: "Read suggestions and new releases" }, { id: "stats", label: "Read dashboard stats" },
-];
-
-function ApiKeys() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const q = useQuery({ queryKey: ["api-keys"], queryFn: () => get<{ keys: ApiKey[] }>("/api/keys") });
-  const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<string[]>(["request"]);
-  const [shown, setShown] = useState("");
-  const [error, setError] = useState("");
-  const refresh = () => qc.invalidateQueries({ queryKey: ["api-keys"] });
-  const create = useMutation({ mutationFn: () => post<{ token: string }>("/api/keys", { name, scopes }), onError: (e) => setError(errorText(e)),
-    onSuccess: (d) => { setShown(d.token); setName(""); setError(""); refresh(); } });
-  const revoke = useMutation({ mutationFn: (id: number) => del(`/api/keys/${id}`), onSuccess: () => { toast.push({ kind: "ok", text: "Key revoked" }); refresh(); },
-    onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
-  const toggle = (id: string) => setScopes(scopes.includes(id) ? scopes.filter((s) => s !== id) : [...scopes, id]);
-  return (
-    <Section title="API keys" hint="Let another app (BPM Tagger, say) search and request music. A key only works on /api/v1, never on settings or accounts. Only administrators see this section.">
-      {q.isLoading && <Skeleton rows={2} />}
-      {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
-      <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0, gap: 10 }}>
-        {(q.data?.keys ?? []).map((k) => (
-          <li key={k.id} className="row" style={{ justifyContent: "space-between", borderBottom: "1px solid var(--rule)", paddingBottom: 10 }}>
-            <div><b>{k.name}</b><br /><span className="muted" style={{ fontSize: 13 }}>{k.scopes.join(", ")} · {k.last_used_at ? `used ${ago(k.last_used_at)}` : "never used"}</span></div>
-            {k.revoked_at ? <Pill kind="mute">revoked</Pill>
-              : <button className="btn sm" onClick={() => { if (window.confirm(`Revoke ${k.name}? The app using it stops working.`)) revoke.mutate(k.id); }}>Revoke</button>}
-          </li>
-        ))}
-      </ul>
-      {shown && <Banner kind="warn">Copy this key now, it is not shown again: <code style={{ wordBreak: "break-all" }}>{shown}</code></Banner>}
-      <form className="stack" onSubmit={(e) => { e.preventDefault(); setError(""); setShown(""); create.mutate(); }} aria-label="Create an API key">
-        <h3 style={{ margin: "10px 0 0" }}>Create a key</h3>
-        {error && <div className="banner err" role="alert">{error}</div>}
-        <label className="field"><span>Name</span><input autoComplete="off" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} required /></label>
-        <div className="stack" style={{ gap: 6 }}>{KEY_SCOPES.map((s) => (
-          <label key={s.id} className="row tight"><input type="checkbox" checked={scopes.includes(s.id)} onChange={() => toggle(s.id)} /> {s.label}</label>))}</div>
-        <div><button className="btn primary" disabled={create.isPending || scopes.length === 0}>{create.isPending ? "Creating…" : "Create key"}</button></div>
-      </form>
-    </Section>
-  );
-}
-
 export default function Account() {
   const { logout } = useAuth();
   const me = useMe();
@@ -263,8 +144,7 @@ export default function Account() {
           </Section>
           <Navidrome />
           <ChangePassword /></>}
-      {user.role === "admin" && <Users meId={user.id} />}
-      {user.role === "admin" && <ApiKeys />}
+      {user.role === "admin" && <div style={{ maxWidth: 560 }}><Banner kind="ok">People and API keys moved to <Link to="/settings#people">Settings</Link>, with the rest of the administration.</Banner></div>}
       <div className="row" style={{ margin: "10px 0 70px" }}>
         {user.role === "admin" && <Link className="btn" to="/settings">Settings</Link>}
         <button className="btn" onClick={logout}>Sign out</button>

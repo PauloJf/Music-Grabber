@@ -514,3 +514,22 @@ svg.pop { animation: pop .26s var(--ease); }
 .eq.on i:nth-child(2) { animation-duration: .7s; animation-delay: -.3s; } .eq.on i:nth-child(3) { animation-duration: 1.1s; animation-delay: -.6s; }
 @keyframes eq { 0% { height: 25%; } 50% { height: 100%; } 100% { height: 45%; } }
 .ord .eq { margin-right: 4px; }
+
+/* Switch (components/ui.tsx): a checkbox drawn as a toggle. Same ink border and square-ish weight as the inputs. */
+input.switch { appearance: none; -webkit-appearance: none; box-sizing: border-box; flex: none; margin: 0; cursor: pointer;
+  width: 40px; height: 22px; border: 1.5px solid var(--ink); border-radius: 999px; background: transparent; position: relative;
+  transition: background-color var(--t2) var(--ease), border-color var(--t2) var(--ease); }
+input.switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%;
+  background: var(--ink); transition: transform var(--t2) var(--ease), background-color var(--t2) var(--ease); }
+input.switch:checked { background: var(--signal); border-color: var(--signal); }
+input.switch:checked::before { transform: translateX(18px); background: var(--paper); }
+input.switch:disabled { opacity: .4; cursor: not-allowed; }
+input.switch:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.switchrow { display: flex; align-items: center; gap: 12px; cursor: pointer; line-height: 1.35; }
+.switchrow.off { cursor: not-allowed; opacity: .6; }
+/* Options that only matter once their switch is on sit indented under it. */
+.subopts { display: grid; gap: 14px; padding-left: 52px; }
+.formsec { margin: 30px 0; max-width: 760px; scroll-margin-top: 80px; }
+.secnav { margin-top: 18px; }
+
+.secnav .chip { padding: 4px 12px; }

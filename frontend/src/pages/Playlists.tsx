@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Empty, ErrorState, Pill, Skeleton } from "../components/ui";
+import { Empty, ErrorState, Pill, Skeleton, Switch } from "../components/ui";
 import { LibraryTabs } from "./Owned";
 import { del, errorText, get, patch, post } from "../lib/api";
 import { ago, useRefreshJobs } from "../lib/hooks";
@@ -52,7 +52,7 @@ export default function Playlists() {
         <ul className="list" style={{ marginTop: 14 }}>
           {lists.map((p) => (
             <li key={p.id} className={`item ${p.enabled ? "" : "dim"}`} style={{ gridTemplateColumns: "auto 1fr", alignItems: "start" }}>
-              <input type="checkbox" aria-label={`Watch ${p.name}`} checked={!!p.enabled} onChange={(e) => toggle.mutate({ id: p.id, enabled: e.target.checked })} />
+              <Switch ariaLabel={`Watch ${p.name}`} checked={!!p.enabled} onChange={(v) => toggle.mutate({ id: p.id, enabled: v })} />
               <div style={{ minWidth: 0 }}>
                 <Link className="t" to={`/playlists/${p.id}`} style={{ fontSize: 17 }}>{p.name}</Link>
                 <div className="row tight" style={{ margin: "5px 0 8px" }}>
@@ -62,9 +62,9 @@ export default function Playlists() {
                 </div>
                 {p.mirror && (
                   <div className="row tight" style={{ margin: "0 0 8px" }}>
-                    <label className="muted" style={{ fontSize: 12 }}>
-                      <input type="checkbox" aria-label={`Mirror ${p.name} to Navidrome`} checked={p.mirror.state !== "off"}
-                        onChange={(e) => mirror.mutate({ id: p.id, action: e.target.checked ? "on" : "off" })} /> Navidrome playlist
+                    <label className="row tight muted" style={{ fontSize: 12 }}>
+                      <Switch ariaLabel={`Mirror ${p.name} to Navidrome`} checked={p.mirror.state !== "off"}
+                        onChange={(v) => mirror.mutate({ id: p.id, action: v ? "on" : "off" })} /> Navidrome playlist
                     </label>
                     <Pill kind={p.mirror.state === "ok" ? "ok" : p.mirror.state === "off" ? "mute" : "warn"}>{MIRROR_TEXT[p.mirror.state]}</Pill>
                     {p.mirror.state === "ok" && <span className="muted" style={{ fontSize: 12 }}>

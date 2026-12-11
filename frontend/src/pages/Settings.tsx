@@ -1,17 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { Banner, ErrorState, Pill, Skeleton } from "../components/ui";
+import { ApiKeys, Users } from "../components/AdminSections";
+import { Banner, ErrorState, Pill, Section, Skeleton, Switch } from "../components/ui";
 import { errorText, get, post } from "../lib/api";
-import { ago, useStatus } from "../lib/hooks";
+import { ago, useMe, useStatus } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 
 interface Settings { settings: Record<string, string | number | boolean | null>; editable: Record<string, { kind: string; options: string[] | null }> }
 const MASK = "********";
 const PROVIDERS = [["deezer,ytdlp", "Deezer, then YouTube"], ["ytdlp", "YouTube only"], ["deezer", "Deezer only"]];
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return <section style={{ margin: "30px 0" }}><h2>{title}</h2>{hint && <p className="muted" style={{ margin: "2px 0 12px" }}>{hint}</p>}<div className="stack" style={{ marginTop: 12 }}>{children}</div></section>;
-}
+/** The page's sections, in order: who can use it, what it connects to, how it downloads and files, what it tells
+ *  you, then keys for other apps and the server itself. */
+const SECTIONS: [string, string][] = [["people", "People"], ["connections", "Connections"], ["downloads", "Downloads"], ["filing", "Filing"],
+  ["notifications", "Notifications"], ["discovery", "New releases"], ["api-keys", "API keys"], ["system", "System"]];
 const Field = ({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) => (
   <label className="field"><span>{label}</span>{children}{hint && <small className="muted">{hint}</small>}</label>
 );
@@ -20,6 +22,7 @@ export default function SettingsPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const status = useStatus();
+  const me = useMe();
   const q = useQuery({ queryKey: ["settings"], queryFn: () => get<Settings>("/api/settings") });
   const [draft, setDraft] = useState<Record<string, string | number | boolean | null>>({});
   useEffect(() => { if (q.data) setDraft(q.data.settings); }, [q.data]);
@@ -80,7 +83,13 @@ export default function SettingsPage() {
         </Banner>
       )}
 
-      <Section title="Connections">
+      <nav className="row tight secnav" aria-label="Settings sections">
+        {SECTIONS.map(([id, label]) => <a key={id} className="chip" href={`#${id}`}>{label}</a>)}
+      </nav>
+
+      <Users meId={me.data?.user.id ?? null} />
+
+      <Section id="connections" title="Connections">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <div><b>Spotify</b> <span className="muted">(for watching playlists)</span><div className="muted" style={{ fontSize: 13 }}>{!sp ? "…" : !sp.configured ? "Client not configured: add the Spotify app below (and SPOTIFY_REDIRECT_URI)" : sp.connected ? "Connected" : "Not connected"}{sp?.last_error ? ` · ${sp.last_error}` : ""}</div></div>
           {sp?.configured && (sp.connected ? <button className="btn" onClick={() => disconnect.mutate()}>Disconnect</button> : <button className="btn signal" disabled={connect.isPending} onClick={() => connect.mutate()}>Connect Spotify</button>)}
@@ -98,14 +107,7 @@ export default function SettingsPage() {
             <button className="btn" disabled={test.isPending} onClick={() => test.mutate("deezer")}>Test</button>
           </div>
         </Field>
-        <Field label="Notifications (ntfy)" hint="Get a ping when a track needs you or a download fails.">
-          <div className="row" style={{ flexWrap: "nowrap" }}>
-            <input value={str("ntfy_url")} placeholder="https://ntfy.sh" onChange={(e) => set("ntfy_url", e.target.value)} />
-            <input {...secretProps("ntfy_topic", "topic")} aria-label="ntfy topic" />
-            <button className="btn" disabled={test.isPending} onClick={() => test.mutate("ntfy")}>Send test</button>
-          </div>
-        </Field>
-        <Field label="BPM Tagger" hint="Each person's music joins their library on BPM Tagger (pick their account under Account → People). The address Music Grabber calls, and an API key with the ingest scope from BPM Tagger's Settings → Integrations → API keys. The key is stored on this server and never shown again. Empty: the environment's value.">
+        <Field label="BPM Tagger" hint="Each person's music joins their library on BPM Tagger (pick their account under People above). The address Music Grabber calls, and an API key with the ingest scope from BPM Tagger's Settings → Integrations → API keys. The key is stored on this server and never shown again. Empty: the environment's value.">
           <div className="row" style={{ flexWrap: "nowrap" }}>
             <input value={str("bpm_tagger_url")} placeholder="http://bpm-tagger:5000" aria-label="BPM Tagger address" onChange={(e) => set("bpm_tagger_url", e.target.value)} />
             <input {...secretProps("bpm_tagger_api_key", "API key (bpt_…)")} aria-label="BPM Tagger API key" />
@@ -113,10 +115,9 @@ export default function SettingsPage() {
             <button className="btn" disabled={test.isPending} onClick={() => test.mutate("tagger")}>Test</button>
           </div>
         </Field>
-        <label className="row"><input type="checkbox" checked={!!draft.ntfy_notify_done} onChange={(e) => set("ntfy_notify_done", e.target.checked)} /><span>Ping for every finished track <span className="muted">(off = only problems)</span></span></label>
       </Section>
 
-      <Section title="Downloads">
+      <Section id="downloads" title="Downloads">
         <Field label="Sources, in order"><select value={str("provider_order")} onChange={(e) => set("provider_order", e.target.value)}>
           {PROVIDERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}{!PROVIDERS.some(([v]) => v === str("provider_order")) && <option value={str("provider_order")}>{str("provider_order")}</option>}</select></Field>
         <div className="row" style={{ alignItems: "flex-start" }}>
@@ -127,14 +128,43 @@ export default function SettingsPage() {
           <div className="grow"><Field label="Auto-download above" hint="A match at or above this score downloads without asking"><input type="number" step="0.01" min="0" max="1" value={str("auto_accept_threshold")} onChange={(e) => set("auto_accept_threshold", e.target.value)} /></Field></div>
           <div className="grow"><Field label="Ask below" hint="Below this there's nothing worth asking about"><input type="number" step="0.01" min="0" max="1" value={str("ask_threshold")} onChange={(e) => set("ask_threshold", e.target.value)} /></Field></div>
         </div>
-        <label className="row"><input type="checkbox" checked={!!draft.grab_dry_run} onChange={(e) => set("grab_dry_run", e.target.checked)} /><span>Dry run <span className="muted">(search and score, never download)</span></span></label>
-        <label className="row"><input type="checkbox" checked={!!draft.lyrics_enabled} onChange={(e) => set("lyrics_enabled", e.target.checked)} /><span>Embed lyrics when available</span></label>
-        <label className="row"><input type="checkbox" checked={!!draft.fill_metadata} onChange={(e) => set("fill_metadata", e.target.checked)} /><span>Fill missing tags from Deezer <span className="muted">(track number, year, ISRC, genre; before each download)</span></span></label>
+        <Switch checked={!!draft.fill_metadata} onChange={(v) => set("fill_metadata", v)} label="Fill missing tags from Deezer" hint="(track number, year, ISRC, genre; before each download)" />
+        <Switch checked={!!draft.lyrics_enabled} onChange={(v) => set("lyrics_enabled", v)} label="Embed lyrics when available" />
+        <Switch checked={!!draft.grab_dry_run} onChange={(v) => set("grab_dry_run", v)} label="Dry run" hint="(search and score, never download)" />
       </Section>
 
-      <Section title="Filing" hint="Where finished files go, relative to your music folder.">
+      <Section id="filing" title="Filing" hint="Where finished files go, relative to your music folder.">
         <Field label="Path template"><input value={str("path_template")} onChange={(e) => set("path_template", e.target.value)} /></Field>
         <div className="mono ink2" style={{ fontSize: 13 }}>→ {example}</div>
+      </Section>
+
+      <Section id="notifications" title="Notifications" hint="A ping through ntfy when a track needs you or a download fails.">
+        <Field label="ntfy server and topic">
+          <div className="row" style={{ flexWrap: "nowrap" }}>
+            <input value={str("ntfy_url")} placeholder="https://ntfy.sh" aria-label="ntfy server" onChange={(e) => set("ntfy_url", e.target.value)} />
+            <input {...secretProps("ntfy_topic", "topic")} aria-label="ntfy topic" />
+            <button className="btn" disabled={test.isPending} onClick={() => test.mutate("ntfy")}>Send test</button>
+          </div>
+        </Field>
+        <Switch checked={!!draft.ntfy_notify_done} onChange={(v) => set("ntfy_notify_done", v)} label="Ping for every finished track" hint="(off = only problems)" />
+      </Section>
+
+      <Section id="discovery" title="New releases and suggestions" hint="Reads Deezer's public catalogue in the background and your own library. Each part can be switched off; what is already learned is kept.">
+        <Switch checked={!!draft.releases_enabled} onChange={(v) => set("releases_enabled", v)} label="New releases and suggestions" />
+        {/* The parts only matter with the feature on: hidden until then. */}
+        {!!draft.releases_enabled && (
+          <div className="subopts">
+            <Switch checked={!!draft.suggest_gaps} onChange={(v) => set("suggest_gaps", v)} label="Albums you're missing from artists you own" />
+            <Switch checked={!!draft.suggest_artists} onChange={(v) => set("suggest_artists", v)} label="Artists you may like" />
+            <Switch checked={!!draft.suggest_stars} onChange={(v) => set("suggest_stars", v)} label="Use the songs you starred in BPM Tagger or Navidrome" hint="(only with the OpenSubsonic library index)" />
+            <Switch checked={!!draft.releases_notify} onChange={(v) => set("releases_notify", v)} label="Send one ntfy ping when new releases turn up" hint="(needs ntfy above; one shared topic, so per-account hides don't apply)" />
+          </div>
+        )}
+      </Section>
+
+      <ApiKeys />
+
+      <Section id="system" title="System">
         {status.data && (
           <dl className="kv" style={{ margin: 0 }}>
             <dt>Library index</dt><dd>{status.data.library.index}, {status.data.library.tracks} tracks</dd>
@@ -148,14 +178,6 @@ export default function SettingsPage() {
           <button className="btn" disabled={restart.isPending} onClick={askRestart}>{restart.isPending ? "Restarting…" : "Restart Music Grabber"}</button>
           <span className="muted" style={{ fontSize: 13 }}>Applies what is read only at start, e.g. the BPM Tagger address for BPM analysis over its API.</span>
         </div>
-      </Section>
-
-      <Section title="New releases and suggestions" hint="Reads Deezer's public catalogue in the background and your own library. Each part can be switched off; what is already learned is kept.">
-        <label className="row"><input type="checkbox" checked={!!draft.releases_enabled} onChange={(e) => set("releases_enabled", e.target.checked)} /><span>New releases and suggestions <span className="muted">(the master switch)</span></span></label>
-        <label className="row"><input type="checkbox" disabled={!draft.releases_enabled} checked={!!draft.releases_notify} onChange={(e) => set("releases_notify", e.target.checked)} /><span>Send one ntfy ping when new releases turn up <span className="muted">(needs ntfy above; one shared topic, so per-account hides don't apply)</span></span></label>
-        <label className="row"><input type="checkbox" disabled={!draft.releases_enabled} checked={!!draft.suggest_gaps} onChange={(e) => set("suggest_gaps", e.target.checked)} /><span>Albums you're missing from artists you own</span></label>
-        <label className="row"><input type="checkbox" disabled={!draft.releases_enabled} checked={!!draft.suggest_artists} onChange={(e) => set("suggest_artists", e.target.checked)} /><span>Artists you may like</span></label>
-        <label className="row"><input type="checkbox" disabled={!draft.releases_enabled} checked={!!draft.suggest_stars} onChange={(e) => set("suggest_stars", e.target.checked)} /><span>Use the songs you starred in BPM Tagger or Navidrome <span className="muted">(only with the OpenSubsonic library index)</span></span></label>
       </Section>
 
       <div style={{ height: 70 }} />
