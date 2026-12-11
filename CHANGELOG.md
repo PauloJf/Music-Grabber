@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.18.1 (2026-12-11)
 
 - **The full-screen player's cover is no longer cropped.** In a short window the cover used to be squashed into a wide
   strip with its top and bottom cut off; it now stays square and shrinks to fit.
