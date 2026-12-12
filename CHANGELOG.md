@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.18.2 (2026-12-12)
 
 - **The installed app stays signed in.** Opening the home-screen app (iOS above all) asked for the password every
   time, even a few seconds after closing it: the session was kept for the browser tab only, and every launch is a new
