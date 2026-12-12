@@ -13,8 +13,9 @@
 - **The lock screen's cover should open Music Grabber, not some other installed web app.** The app now declares its own
   identity (`id` in the manifest) instead of the bare `/` that many web apps share and iOS appeared to mix up. Remove
   the app from the Home Screen and add it again once to pick this up.
-- **The Sign in button (and other filled buttons) stay readable under the pointer.** Hovering turned their background
-  to paper while the text stayed paper-coloured.
+- **The Sign in button, the player bar's Play/Pause and the other filled buttons stay readable.** Hovering (and on a
+  phone, the hover a tap leaves behind) turned their background to paper while the text or icon stayed paper-coloured;
+  touch screens no longer get hover styling on buttons at all.
 
 ## 1.18.1 (2026-12-11)
 
