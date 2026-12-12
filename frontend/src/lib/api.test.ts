@@ -31,6 +31,17 @@ describe("api", () => {
     await expect(api("GET", "/api/status")).rejects.toMatchObject({ code: "unreachable", status: 0 });
   });
 
+  it("keeps an account session across launches, the API token for this tab only", () => {
+    tokenStore.set("session-token");
+    expect(localStorage.getItem("mg.token")).toBe("session-token");
+    expect(sessionStorage.getItem("mg.token")).toBeNull();
+    tokenStore.set("api-token", false);
+    expect(localStorage.getItem("mg.token")).toBeNull();
+    expect(tokenStore.get()).toBe("api-token");
+    tokenStore.clear();
+    expect(tokenStore.get()).toBe("");
+  });
+
   it("survives blocked storage", () => {
     const real = Storage.prototype.getItem;
     Storage.prototype.getItem = () => { throw new Error("blocked"); };

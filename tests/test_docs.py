@@ -151,6 +151,9 @@ def test_the_page_links_an_installable_manifest_and_icons_that_exist():
     assert _png_size(public / "apple-touch-icon.png") == (180, 180)
     m = json.loads((public / "manifest.webmanifest").read_text(encoding="utf-8"))
     assert m["display"] == "standalone" and m["start_url"] == "/" and m["name"]
+    # Its own id, not the common "/": iOS can take another web app declaring "/" for this one (the lock screen's
+    # Now Playing opened an unrelated app).
+    assert m["id"] == "/music-grabber"
     sizes = {i["sizes"]: i for i in m["icons"] if i["purpose"] == "any"}
     assert {"192x192", "512x512"} <= set(sizes) and any(i["purpose"] == "maskable" for i in m["icons"])
     for i in m["icons"]:

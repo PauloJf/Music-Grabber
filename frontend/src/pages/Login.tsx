@@ -55,7 +55,7 @@ export default function Login() {
             {tokenOnly ? "Use my username and password" : "Use the API token instead"}
           </button>
         )}
-        <p className="muted" style={{ fontSize: 13, margin: 0 }}>Kept for this browser tab only.</p>
+        <p className="muted" style={{ fontSize: 13, margin: 0 }}>{tokenOnly ? "Kept for this browser tab only." : "This device stays signed in until you sign out."}</p>
       </form>
     </main>
   );

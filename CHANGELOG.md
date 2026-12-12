@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **The installed app stays signed in.** Opening the home-screen app (iOS above all) asked for the password every
+  time, even a few seconds after closing it: the session was kept for the browser tab only, and every launch is a new
+  tab there. An account's session is now kept on the device until *Sign out* or 14 days unused; signing in with the
+  API token still lasts for the tab only.
+- **Music starts again after another app took the sound.** Opening another app paused the player and Play then did
+  nothing: on iOS the sound engine is left "interrupted" (it was only woken when "suspended"), and the paused track's
+  stream could be dead. Play now wakes it, and fetches a fresh link and resumes at the same spot if it has to; a track
+  that dies while paused in the background is no longer skipped.
+- **The lock screen's cover should open Music Grabber, not some other installed web app.** The app now declares its own
+  identity (`id` in the manifest) instead of the bare `/` that many web apps share and iOS appeared to mix up. Remove
+  the app from the Home Screen and add it again once to pick this up.
+- **The Sign in button, the player bar's Play/Pause and the other filled buttons stay readable.** Hovering (and on a
+  phone, the hover a tap leaves behind) turned their background to paper while the text or icon stayed paper-coloured;
+  touch screens no longer get hover styling on buttons at all.
+
 ## 1.18.1 (2026-12-11)
 
 - **The full-screen player's cover is no longer cropped.** In a short window the cover used to be squashed into a wide

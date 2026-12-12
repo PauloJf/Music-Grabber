@@ -429,6 +429,23 @@ describe("levelling, the queue, stars", () => {
     expect(within(screen.getByRole("dialog", { name: "Play queue" })).getAllByRole("listitem")).toHaveLength(3);
   });
 
+  it("after the system took the audio away, Play fetches a fresh link and resumes where it stopped", async () => {
+    const calls = await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play Don't Start Now" }));
+    await waitFor(() => expect(audio()?.src).toContain("id-1"));
+    audio().currentTime = 73;
+    act(() => { audio().pause(); });                                               // another app took the speakers
+    Object.assign(audio(), { error: { code: 2 } });                                // and the element died meanwhile
+    audio().fire("error");
+    expect(bar().getByText("Don't Start Now")).toBeTruthy();                       // no skip to the next track
+    expect(posted(calls, "/api/player/stream")).toHaveLength(1);
+    fireEvent.click(bar().getByRole("button", { name: "Play" }));
+    await waitFor(() => expect(posted(calls, "/api/player/stream")).toEqual([{ path: PATHS[1] }, { path: PATHS[1] }]));
+    audio().fire("loadedmetadata");
+    expect(audio().currentTime).toBe(73);
+    expect(bar().getByRole("button", { name: "Pause" })).toBeTruthy();
+  });
+
   it("stars and rates the track from the full-screen player", async () => {
     const calls = await openAlbum({ "GET /api/player/track": { ...DETAILS, starred: false, rating: 0 },
       "POST /api/player/star": { ok: true }, "POST /api/player/rate": { ok: true } });

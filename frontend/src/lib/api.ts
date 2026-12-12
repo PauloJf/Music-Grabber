@@ -1,4 +1,4 @@
-// A thin fetch wrapper: bearer token from sessionStorage, typed errors, and a 401 hook so
+// A thin fetch wrapper: bearer token from localStorage, typed errors, and a 401 hook so
 // the app can drop back to the login page when the token is wrong or was rotated.
 
 const KEY = "mg.token";
@@ -9,23 +9,28 @@ export class ApiError extends Error {
   }
 }
 
+// An account's session token is kept in localStorage, so an installed app (an iOS home-screen PWA above all, which
+// starts with an empty sessionStorage at every launch) stays signed in; the server still expires an unused session
+// and Sign out revokes it. The API token (an always-admin key that never expires) stays in sessionStorage: this tab only.
 export const tokenStore = {
   get(): string {
     try {
-      return sessionStorage.getItem(KEY) ?? "";
+      return sessionStorage.getItem(KEY) || localStorage.getItem(KEY) || "";
     } catch {
       return "";
     }
   },
-  set(token: string) {
+  set(token: string, remember = true) {
     try {
-      sessionStorage.setItem(KEY, token);
+      localStorage.removeItem(KEY); sessionStorage.removeItem(KEY);
+      (remember ? localStorage : sessionStorage).setItem(KEY, token);
     } catch {
       /* storage blocked: the token then lives for this page load only */
     }
   },
   clear() {
     try {
+      localStorage.removeItem(KEY);
       sessionStorage.removeItem(KEY);
     } catch {
       /* ignore */

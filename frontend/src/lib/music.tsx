@@ -155,7 +155,12 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       }
     });
     on("ended", () => advance.current());
-    on("error", () => { if (hasSrc.current) { setLoading(false); if (++skips.current < MAX_SKIPS) advance.current(); } });
+    on("error", () => {
+      if (!hasSrc.current) return;
+      setLoading(false);
+      if (a.paused && a.currentTime > 0) return;            // died while paused (in the background): Play reloads it
+      if (++skips.current < MAX_SKIPS) advance.current();
+    });
     return a;
   }, [applySound, nextIndex, route]);
   /** The current deck, made on the first play (pages that never play make none). */
@@ -331,7 +336,13 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       if (i >= 0 && i < q.length) setPlayId((n) => n + 1);              // (not go: that forgets resumeAt)
       return;
     }
-    if (a.paused) { claimAudio("music"); soundGraph()?.wake(); Promise.resolve(a.play()).catch(() => undefined); } else pauseAll();
+    if (!a.paused) { pauseAll(); return; }
+    // After the system took the audio away (another app played, iOS suspended the page) the element can be dead:
+    // errored, or refusing to play its old link. Then fetch a fresh link and pick up where it stopped.
+    const reload = () => { resumeAt.current = a.currentTime || resumeAt.current; setPlayId((n) => n + 1); };
+    if (a.error) { reload(); return; }
+    claimAudio("music"); soundGraph()?.wake();
+    Promise.resolve(a.play()).catch((e) => { if (!(e instanceof DOMException && e.name === "NotAllowedError")) reload(); });
   }, [pauseAll]);
 
   const playNext = useCallback((tracks: PlayTrack[]) => {
