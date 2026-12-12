@@ -2,7 +2,7 @@
   "name": "Music Grabber",
   "short_name": "Music Grabber",
   "description": "Find it, then queue it: Deezer search and Spotify playlist watching for your Navidrome library.",
-  "id": "/",
+  "id": "/music-grabber",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

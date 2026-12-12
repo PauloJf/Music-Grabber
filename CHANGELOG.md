@@ -10,6 +10,9 @@
   nothing: on iOS the sound engine is left "interrupted" (it was only woken when "suspended"), and the paused track's
   stream could be dead. Play now wakes it, and fetches a fresh link and resumes at the same spot if it has to; a track
   that dies while paused in the background is no longer skipped.
+- **The lock screen's cover should open Music Grabber, not some other installed web app.** The app now declares its own
+  identity (`id` in the manifest) instead of the bare `/` that many web apps share and iOS appeared to mix up. Remove
+  the app from the Home Screen and add it again once to pick this up.
 - **The Sign in button (and other filled buttons) stay readable under the pointer.** Hovering turned their background
   to paper while the text stayed paper-coloured.
 
