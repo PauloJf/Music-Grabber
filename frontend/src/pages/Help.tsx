@@ -40,7 +40,7 @@ export default function Help() {
       <div style={{ maxWidth: 720 }}>
         <Section id="start" title="Getting started">
           <ol>
-            <li><b>Sign in</b> with your username and password. The very first visit asks you to create the administrator account, using the server's <code>API_TOKEN</code> to prove you own the installation. Your browser stays signed in for this tab; <b>Sign out</b> (on your <Link to="/account">Account</Link> page) ends it. The API token still works as a sign-in for scripts and recovery.</li>
+            <li><b>Sign in</b> with your username and password. The very first visit asks you to create the administrator account, using the server's <code>API_TOKEN</code> to prove you own the installation. This device stays signed in (also as an installed app) until you sign out or leave it unused for 14 days; <b>Sign out</b> (on your <Link to="/account">Account</Link> page) ends it. The API token still works as a sign-in for scripts and recovery.</li>
             <li>Open <Link to="/settings">Settings</Link> and add your <b>Deezer ARL</b> (the login cookie from your own Deezer account). Press <i>Test</i> to check it. Without it, downloads fall back to YouTube, which sounds worse.</li>
             <li>Check the <b>output format</b> and the <b>music folder layout</b>. Files are converted to one format so your library stays consistent.</li>
             <li>Optional: connect <b>Spotify</b> to watch playlists, and set a ntfy topic to get a phone notification when a song needs your decision.</li>

@@ -191,7 +191,7 @@ first (tab bar, thumb-sized targets, safe areas) and works as well on a desktop.
   with a live example; changes apply without a restart.
 
 Cover art and previews come from Deezer's CDN (the only external hosts the page may contact; strict
-CSP otherwise). It signs in with a username and password (the session is kept for that browser tab only). The Docker image
+CSP otherwise). It signs in with a username and password (the session is kept on that device until Sign out or 14 days unused; an API-token sign-in lasts for the tab only). The Docker image
 builds it; from a checkout: `cd frontend && npm ci && npm run build` (`npm run dev` proxies to
 `:8099`). Browsing needs Deezer's public catalogue to be reachable; queued downloads don't.
 

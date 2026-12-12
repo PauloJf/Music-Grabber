@@ -27,4 +27,5 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  localStorage.removeItem("mg.token");      // a signed-in token outlives the tab now: not the test
 });

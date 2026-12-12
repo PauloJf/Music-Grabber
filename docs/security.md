@@ -14,8 +14,9 @@ Yes, since phase 8. The web UI signs people in with a **username and password**:
   parameters stored with the hash). Login takes the same time for unknown usernames.
 - Sign-in returns a random 256-bit **session token**, stored server-side only as a SHA-256 hash,
   valid 14 days from the last use, revoked by Sign out, a password change (other devices) or an
-  admin reset/delete. The browser keeps it in `sessionStorage` and sends it as a bearer header; there
-  are no cookies, so still no CSRF surface.
+  admin reset/delete. The browser keeps it in `localStorage` (so an installed PWA stays signed in across launches) and sends
+  it as a bearer header; there are no cookies, so still no CSRF surface. Signing in with `API_TOKEN`
+  keeps it in `sessionStorage` instead: that tab only.
 - Roles: **admin** (everything, including Settings, Spotify and managing people) and **user**
   (browse, queue, Inbox, playlists, own account). The last administrator cannot be deleted or demoted.
 - `API_TOKEN` stays: it is an always-admin machine key for the CLI `--remote`, scripts and as

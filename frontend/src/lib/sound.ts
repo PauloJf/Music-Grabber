@@ -142,8 +142,9 @@ export class SoundGraph {
     this.pre.gain.setTargetAtTime(on ? db(-Math.max(0, ...gains)) : 1, now, 0.03);
   }
 
-  /** A suspended context plays silence: wake it whenever playback starts. */
-  wake() { if (this.ctx.state === "suspended") this.ctx.resume().catch(() => undefined); }
+  /** A suspended context plays silence: wake it whenever playback starts. iOS leaves it "interrupted" (not
+   *  "suspended") after another app took the audio, and it stays silent until resumed too. */
+  wake() { const st = this.ctx.state as string; if (st !== "running" && st !== "closed") this.ctx.resume().catch(() => undefined); }
 }
 
 let graph: SoundGraph | null | undefined;

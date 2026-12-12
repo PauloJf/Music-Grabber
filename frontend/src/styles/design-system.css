@@ -75,6 +75,9 @@ h2 { font-size: 22px; } h3 { font-size: 17px; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: var(--ink); color: var(--paper); }
 .btn.signal { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); }
+/* Filled buttons keep their fill on hover (the plain .btn:hover paper would leave paper-on-paper text). */
+.btn.primary:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+.btn.signal:hover:not(:disabled) { background: var(--signal); color: var(--signal-ink); }
 .btn.danger { color: var(--err); border-color: var(--err); }
 .btn.quiet { border-color: transparent; }
 .btn.sm { min-height: 32px; padding: 0 10px; font-size: 13px; }

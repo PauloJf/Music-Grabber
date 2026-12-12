@@ -34,14 +34,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // A 401 anywhere (session expired or revoked, token rotated) returns to the login.
   useEffect(() => onUnauthorized(drop), [drop]);
 
-  const enter = useCallback((token: string) => { tokenStore.set(token); setAuthed(true); }, []);
+  const enter = useCallback((token: string, remember = true) => { tokenStore.set(token, remember); setAuthed(true); }, []);
   const login = useCallback(async (username: string, password: string) => {
     const r = await api<{ token: string }>("POST", "/api/auth/login", { username: username.trim(), password }, "");
     enter(r.token);
   }, [enter]);
   const loginWithToken = useCallback(async (token: string) => {
     await api("GET", "/api/status", undefined, token.trim()); // throws ApiError on a bad token
-    enter(token.trim());
+    enter(token.trim(), false);                              // the admin key: this tab only
   }, [enter]);
   const setup = useCallback(async (username: string, password: string, apiToken: string) => {
     const r = await api<{ token: string }>("POST", "/api/auth/setup", { username: username.trim(), password, api_token: apiToken.trim() }, "");
