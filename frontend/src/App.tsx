@@ -16,6 +16,7 @@ import Owned from "./pages/Owned";
 import Playlists from "./pages/Playlists";
 import Queue from "./pages/Queue";
 import Releases from "./pages/Releases";
+import { ServerAlbumPage, ServerGenre, ServerGenres, ServerPlaylistPage, ServerPlaylists, ServerShares, ServerShelves, ServerStarred, ServerStations } from "./pages/ServerLibrary";
 import Settings from "./pages/Settings";
 import Wrapped from "./pages/Wrapped";
 
@@ -44,6 +45,15 @@ function Authed() {
         <Route path="/library/artists/:name" element={<LibraryArtist />} />
         <Route path="/library/albums" element={<LibraryAlbums />} />
         <Route path="/library/albums/:artist/:album" element={<LibraryAlbum />} />
+        <Route path="/library/server" element={<ServerShelves />} />
+        <Route path="/library/server/albums/:id" element={<ServerAlbumPage />} />
+        <Route path="/library/server/starred" element={<ServerStarred />} />
+        <Route path="/library/server/genres" element={<ServerGenres />} />
+        <Route path="/library/server/genres/:name" element={<ServerGenre />} />
+        <Route path="/library/server/playlists" element={<ServerPlaylists />} />
+        <Route path="/library/server/playlists/:id" element={<ServerPlaylistPage />} />
+        <Route path="/library/server/radio" element={<ServerStations />} />
+        <Route path="/library/server/shares" element={<ServerShares />} />
         <Route path="/playlists" element={<Playlists />} />
         <Route path="/playlists/owned" element={<Owned />} />
         <Route path="/playlists/:id" element={<PlaylistDetail />} />

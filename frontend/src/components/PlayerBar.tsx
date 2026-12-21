@@ -54,6 +54,8 @@ export default function PlayerBar() {
           <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
             <h2 style={{ margin: 0 }}>Queue</h2>
             <div className="row tight">
+              <button className="btn quiet sm" title="Take over the queue your music server keeps, from another device or app"
+                onClick={() => { m.resumeElsewhere().catch(() => undefined); }}>From another device</button>
               <button className="btn quiet sm" onClick={m.clear}>Clear</button>
               <button className="btn quiet icon sm" aria-label="Close the queue" onClick={() => setOpen(false)}><X width={16} height={16} /></button>
             </div>

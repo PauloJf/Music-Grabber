@@ -1,7 +1,7 @@
 import { Switch } from "./ui";
 import { useEffect, useRef } from "react";
 import { useMusic } from "../lib/music";
-import { EQ_BANDS, EQ_MAX, EQ_PRESETS, XFADE_MAX, presetOf, soundGraph, wantsGraph, webAudioStopsInBackground, type Level, type Viz } from "../lib/sound";
+import { EQ_BANDS, EQ_MAX, EQ_PRESETS, XFADE_MAX, presetOf, soundGraph, wantsGraph, webAudioStopsInBackground, type Level, type Viz, QUALITIES } from "../lib/sound";
 import { Muted, Volume, VolumeLow, X } from "./icons";
 
 /** Mute and a volume slider. */
@@ -140,6 +140,14 @@ export function SoundPanel({ onClose }: { onClose: () => void }) {
           ))}
         </div>
       </div>
+      <div className="np-sound-row">
+        <span className="lbl">Streaming</span>
+        <select aria-label="Streaming quality" value={sound.quality} onChange={(e) => setSound({ quality: Number(e.target.value) })}
+          title="Lower qualities ask your music server to convert to MP3: less data on a phone. Applies from the next track.">
+          {QUALITIES.map((q) => <option key={q} value={q}>{q ? `MP3 ${q} kbit/s` : "Original"}</option>)}
+        </select>
+      </div>
+
       {!web && <p className="muted" style={{ margin: 0, fontSize: 13 }}>This browser has no Web Audio, so only the volume works here.</p>}
       {web && webAudioStopsInBackground() && <p className="muted" style={{ margin: 0, fontSize: 13 }}>
         On iPhone and iPad, music keeps playing in the background only while the equalizer and crossfade are off: they

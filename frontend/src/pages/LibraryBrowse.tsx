@@ -8,6 +8,7 @@ import { fmtDuration, usePlayerOn } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
 import { useToast } from "../lib/toast";
 import type { LibAlbum, LibAlbumPage, LibArtist, LibArtistPage } from "../lib/types";
+import { AddToPlaylist, AlbumNotes, ArtistInfo, ItemStar, ShareButton } from "../components/ServerActions";
 import { BackLink } from "./Artist";
 import { LibraryTabs } from "./Owned";
 
@@ -111,9 +112,11 @@ export function LibraryArtist() {
           <h1>{a.name}</h1>
           <div className="muted mono">{plural(a.tracks, "track")}</div>
         </div>
+        <ItemStar kind="artist" artist={a.name} />
       </header>
       <PlayButtons label={`artist ${a.name}`} load={() => get<{ tracks: PlayTrack[] }>(`/api/player/artist?name=${enc(a.name)}`).then((r) => r.tracks)} />
       {a.dz_artist_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/artist/${a.dz_artist_id}`}>See everything on Deezer</Link></div>}
+      <ArtistInfo name={a.name} />
       {a.albums.length > 0 && (
         <section>
           <div className="sectionhead"><h2>Albums</h2></div>
@@ -181,8 +184,14 @@ export function LibraryAlbum() {
           <div><Link to={artistPath(a.artist)}>{a.artist}</Link></div>
           <div className="muted mono">{[a.year, plural(a.tracks, "track"), total ? fmtDuration(total) : "", a.discs > 1 ? plural(a.discs, "disc") : ""].filter(Boolean).join(" · ")}</div>
         </div>
+        {a.title !== NO_ALBUM && <ItemStar kind="album" artist={a.artist} album={a.title} />}
       </header>
       <PlayButtons label={`album ${a.title}`} load={async () => playable} />
+      {on && <div className="row tight" style={{ margin: "-6px 0 12px" }}>
+        <AddToPlaylist paths={() => playable.map((t) => t.path)} label={`album ${a.title}`} />
+        {a.title !== NO_ALBUM && <ShareButton body={{ kind: "album", artist: a.artist, album: a.title }} label={`album ${a.title}`} />}
+      </div>}
+      {a.title !== NO_ALBUM && <AlbumNotes artist={a.artist} album={a.title} />}
       {a.dz_album_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/album/${a.dz_album_id}`}>See on Deezer and queue what's missing</Link></div>}
       <ul className="list">
         {a.tracks_list.map((t, i) => (

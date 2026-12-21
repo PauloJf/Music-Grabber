@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, get, post } from "./api";
+import { ApiError, get, post, put } from "./api";
+import { useAuth } from "./auth";
 import { useFreshCover } from "./covers";
 import { levelGain, loadPrefs, loudness, savePrefs, soundGraph, wantsGraph, type ReplayGain, type SoundPrefs } from "./sound";
 import { useToast } from "./toast";
@@ -19,6 +20,8 @@ interface Music {
   /** Move the track at `from` to `to` (the playing track keeps playing). */
   move: (from: number, to: number) => void;
   setShuffle: (on: boolean) => void; shuffleAll: () => Promise<void>;
+  /** Take over the queue your music server keeps (another device's, or another app's) and play on from there. */
+  resumeElsewhere: () => Promise<void>;
   /** Put tracks right after the current one. */
   playNext: (tracks: PlayTrack[]) => void;
   /** Whether Next has somewhere to go (the queue goes on, or Repeat all wraps it). */
@@ -35,12 +38,29 @@ export const claimAudio = (who: "music" | "preview") => window.dispatchEvent(new
 const REFILL_AT = 5;            // Shuffle all fetches more when this few tracks are left
 const BATCH = 100;
 const MAX_SKIPS = 3;            // consecutive tracks that would not play before the player gives up
+const PRELOAD_AT = 30;          // this many seconds before the end, the next track is fetched and buffered on a spare deck
+const BOOKMARK_MIN = 600;       // tracks this long (a mix, a talk) remember on the server where you stopped
+const MARK_EVERY = 60;          // ...saved this often while they play, and on pause
+const QUEUE_SYNC_MAX = 1000;    // the most of the queue kept on the server (around the current track)
+const SYNC_DELAY = 4000;        // the queue goes to the server this long after it last changed
+
+/** A signed stream link, and how it plays: a transcode (`bitrate`) starts `offset` seconds in, and with
+ *  `offset_seek` seeking it asks for a new link at that second (a transcode has no byte ranges to seek by). */
+interface StreamLink { url: string; replay_gain?: ReplayGain | null; bitrate?: number; offset?: number; offset_seek?: boolean; bookmark_ms?: number | null }
+/** What a deck is playing: its track's path and length, and where its link starts within it. */
+interface DeckInfo { path: string; base: number; offsetSeek: boolean; transcoded: boolean; dur: number }
+interface ServerQueue { tracks: PlayTrack[]; index: number; position_ms: number; changed_by: string; missing: number }
 
 export function shuffled<T>(xs: T[], rnd: () => number = Math.random): T[] {
   const a = [...xs];
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
 }
+
+const clockOf = (sec: number) => {
+  const s = Math.floor(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+};
 
 /** The part a listen must reach to count (as Last.fm and ListenBrainz do): half the track, at most four minutes. */
 export const scrobbleAt = (duration: number) => Math.min(240, (duration || 0) / 2);
@@ -66,6 +86,7 @@ function saveQueue(s: Saved) {
 
 export function MusicProvider({ children }: { children: ReactNode }) {
   const toast = useToast();
+  const { authed } = useAuth();
   const audio = useRef<HTMLAudioElement | null>(null);
   const [saved] = useState(loadQueue);
   const [queue, setQueue] = useState<PlayTrack[]>(() => saved?.queue ?? []);
@@ -86,7 +107,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const savedAt = useRef(0);
   const persist = useCallback(() => {
     const { queue: q, index: i, refill: r, original: o } = state.current;
-    const t = audio.current && hasSrc.current ? audio.current.currentTime : resumeAt.current;
+    const t = audio.current && hasSrc.current ? pos(audio.current) : resumeAt.current;
     savedAt.current = t;
     saveQueue({ queue: q, index: i, time: t, original: o, refill: r });
   }, []);
@@ -103,6 +124,46 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const fadeTimer = useRef(0);
   const gains = useRef(new Map<HTMLAudioElement, ReplayGain | null>());    // each deck's track's ReplayGain
   const levelOf = useCallback((d: HTMLAudioElement) => levelGain(gains.current.get(d), soundRef.current.level), []);
+  // The next track, already linked and buffering on a spare deck, so it starts the moment this one ends.
+  const preload = useRef<{ path: string; deck: HTMLAudioElement; link: StreamLink; quality: number } | null>(null);
+  const preloading = useRef("");                                           // the path a preload link was asked for
+  const preloadRef = useRef<() => void>(() => undefined);
+  const info = useRef(new Map<HTMLAudioElement, DeckInfo>());
+  /** Where a deck is in its track, and how long the track is: a transcode that started mid-track counts from there,
+   *  and its own length is only an estimate, so the track's is used. */
+  const pos = useCallback((a: HTMLAudioElement) => (info.current.get(a)?.base ?? 0) + (a.currentTime || 0), []);
+  const len = useCallback((a: HTMLAudioElement) => {
+    const i = info.current.get(a);
+    if (i?.transcoded && i.dur > 0) return i.dur;
+    return Number.isFinite(a.duration) && a.duration > 0 ? a.duration : i?.dur ?? 0;
+  }, []);
+  const link = useCallback((path: string, offset = 0) => {
+    const q = soundRef.current.quality;
+    return post<StreamLink>("/api/player/stream", q ? { path, bitrate: q, offset: Math.floor(offset) } : { path });
+  }, []);
+  // Long tracks keep their place on the server (a bookmark), saved as they play and forgotten once played through.
+  const markedAt = useRef(-1e9);
+  const mark = useCallback((path: string, sec: number) => {
+    markedAt.current = sec;
+    post("/api/player/bookmark", { path, position_ms: Math.round(sec * 1000) }).catch(() => undefined);
+  }, []);
+  const syncRef = useRef<() => void>(() => undefined);
+  const syncedAt = useRef(0);
+  const seekToken = useRef(0);
+  /** Go to a second of the deck's track: within its link, or (a transcode the server can start anywhere) a new link. */
+  const seekTo = useCallback((a: HTMLAudioElement, sec: number, play = false) => {
+    const i = info.current.get(a);
+    if (!i || !i.transcoded || !i.offsetSeek) { a.currentTime = Math.max(0, sec); if (play) Promise.resolve(a.play()).catch(() => undefined); return; }
+    const mine = ++seekToken.current, was = play || !a.paused;
+    setTime(sec); setLoading(true);
+    link(i.path, sec).then((r) => {
+      if (mine !== seekToken.current || a !== audio.current) return;
+      i.base = r.offset ?? 0;
+      a.src = r.url;
+      if (was) return a.play();
+      setLoading(false);
+    }).catch(() => { if (mine === seekToken.current) setLoading(false); });
+  }, [link]);
 
   /** Where Next goes: the next track, the first again under Repeat all, or nowhere (-1). */
   const nextIndex = useCallback(() => {
@@ -134,41 +195,76 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     on("playing", () => {
       setPlaying(true); setLoading(false); skips.current = 0;
       const t = state.current.queue[state.current.index];
-      if (t && a.currentTime < 1) post("/api/player/scrobble", { path: t.path, submission: false }).catch(() => undefined);
+      if (t && pos(a) < 1) post("/api/player/scrobble", { path: t.path, submission: false }).catch(() => undefined);
     });
-    on("pause", () => setPlaying(false));
+    on("pause", () => {
+      setPlaying(false);
+      const i = info.current.get(a), p = pos(a), L = len(a);
+      if (i && L >= BOOKMARK_MIN && !a.ended && p > 30 && L - p > 30) mark(i.path, p);
+      syncRef.current();
+    });
     on("waiting", () => setLoading(true));
-    on("durationchange", () => setDuration(Number.isFinite(a.duration) ? a.duration : 0));
+    on("durationchange", () => setDuration(len(a)));
     on("timeupdate", () => {
-      setTime(a.currentTime);
-      if (Math.abs(a.currentTime - savedAt.current) >= 5) persistRef.current();
+      const p = pos(a), L = len(a);
+      setTime(p);
+      if (Math.abs(p - savedAt.current) >= 5) persistRef.current();
       const xf = soundRef.current.crossfade;
-      if (xf > 0 && routed.current.has(a) && !fadeAsked.current && !a.paused && Number.isFinite(a.duration) && a.duration > xf * 2
-          && a.duration - a.currentTime <= xf && soundRef.current.repeat !== "one" && nextIndex() >= 0) {
+      if (xf > 0 && routed.current.has(a) && !fadeAsked.current && !a.paused && L > xf * 2
+          && L - p <= xf && soundRef.current.repeat !== "one" && nextIndex() >= 0) {
         fadeAsked.current = true; fadeNext.current = true;
         goRef.current(nextIndex());
       }
+      if (!fadeAsked.current && L > 0 && L - p <= PRELOAD_AT && !a.paused && soundRef.current.repeat !== "one") preloadRef.current();
+      const i = info.current.get(a);
+      if (i && L >= BOOKMARK_MIN && !a.paused && Math.abs(p - markedAt.current) >= MARK_EVERY) mark(i.path, p);
+      if (!a.paused && Math.abs(p - syncedAt.current) >= MARK_EVERY) syncRef.current();
       const t = state.current.queue[state.current.index];
-      const need = scrobbleAt(a.duration || (t?.duration_ms ?? 0) / 1000);
-      if (t && !scrobbled.current && need > 0 && a.currentTime >= need) {
+      const need = scrobbleAt(L || (t?.duration_ms ?? 0) / 1000);
+      if (t && !scrobbled.current && need > 0 && p >= need) {
         scrobbled.current = true;
         post("/api/player/scrobble", { path: t.path, submission: true }).catch(() => undefined);
       }
     });
-    on("ended", () => advance.current());
+    on("ended", () => {
+      const i = info.current.get(a);
+      if (i && len(a) >= BOOKMARK_MIN && markedAt.current > 0) mark(i.path, 0);          // played through: forget the place
+      advance.current();
+    });
     on("error", () => {
       if (!hasSrc.current) return;
       setLoading(false);
-      if (a.paused && a.currentTime > 0) return;            // died while paused (in the background): Play reloads it
+      if (a.paused && pos(a) > 0) return;                 // died while paused (in the background): Play reloads it
       if (++skips.current < MAX_SKIPS) advance.current();
     });
     return a;
-  }, [applySound, nextIndex, route]);
+  }, [applySound, nextIndex, route, pos, len, mark]);
   /** The current deck, made on the first play (pages that never play make none). */
   const el = useCallback(() => (audio.current ??= makeDeck()), [makeDeck]);
   /** A deck other than the current one, for the next track to fade in on. */
   const spare = useCallback(() => decks.current.find((d) => d !== audio.current) ?? makeDeck(), [makeDeck]);
   const pauseAll = useCallback(() => { window.clearTimeout(fadeTimer.current); for (const d of decks.current) d.pause(); }, []);
+  const dropPreload = useCallback(() => {
+    const p = preload.current;
+    preload.current = null; preloading.current = "";
+    if (p && p.deck !== audio.current) { p.deck.removeAttribute("src"); p.deck.load(); }      // stop buffering it
+  }, []);
+  preloadRef.current = () => {
+    const n = nextIndex();
+    const t = n >= 0 ? state.current.queue[n] : undefined;
+    if (!t || n === state.current.index || preloading.current === t.path || preload.current?.path === t.path) return;
+    preloading.current = t.path;
+    const quality = soundRef.current.quality;
+    link(t.path)
+      .then((r) => {
+        if (preloading.current !== t.path) return;
+        const d = spare();
+        if (wantsGraph(soundRef.current)) route(d);
+        d.preload = "auto"; d.src = r.url; d.load();
+        preload.current = { path: t.path, deck: d, link: r, quality };
+      })
+      .catch(() => { if (preloading.current === t.path) preloading.current = ""; });
+  };
 
   // A track starts only when asked to (play, next, previous, jump, or the one after a removed current track); editing
   // the queue around it never restarts it.
@@ -180,9 +276,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   goRef.current = go;
   const stop = useCallback(() => {
     token.current++;
-    pauseAll(); hasSrc.current = false;
+    pauseAll(); dropPreload(); hasSrc.current = false;
     setPlaying(false); setLoading(false); setTime(0); setDuration(0);
-  }, [pauseAll]);
+  }, [pauseAll, dropPreload]);
 
   const next = useCallback(() => {
     const n = nextIndex();
@@ -191,14 +287,14 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, [go, nextIndex]);
   advance.current = () => {                                                // a track ended by itself
     const a = audio.current;
-    if (soundRef.current.repeat === "one" && a) { a.currentTime = 0; scrobbled.current = false; Promise.resolve(a.play()).catch(() => undefined); }
+    if (soundRef.current.repeat === "one" && a) { scrobbled.current = false; seekTo(a, 0, true); }
     else next();
   };
   const prev = useCallback(() => {
     const a = audio.current;
-    if (a && (a.currentTime > 3 || state.current.index <= 0)) a.currentTime = 0;
+    if (a && (pos(a) > 3 || state.current.index <= 0)) seekTo(a, 0);
     else if (state.current.index > 0) go(state.current.index - 1);
-  }, [go]);
+  }, [go, pos, seekTo]);
 
   // Get the current track's signed stream link and play it.
   useEffect(() => {
@@ -217,29 +313,48 @@ export function MusicProvider({ children }: { children: ReactNode }) {
       routed.current.delete(old); gains.current.delete(old);
       audio.current = null; old = null;
     }
-    const a = fade ? spare() : el();
+    // The track buffered ahead, unless it failed meanwhile, or it went through the graph that the EQ and crossfade no
+    // longer need (a plain deck is routed below when they do).
+    let pre = preload.current?.path === path && preload.current.deck !== audio.current && !preload.current.deck.error ? preload.current : null;
+    if (pre && routed.current.has(pre.deck) && !wantsGraph(soundRef.current)) pre = null;
+    if (pre && pre.quality !== soundRef.current.quality) pre = null;      // the quality changed since
+    if (!pre) dropPreload();
+    preload.current = null; preloading.current = "";
+    const a = pre ? pre.deck : fade ? spare() : el();
     if (wantsGraph(soundRef.current)) route(a);
-    if (fade) audio.current = a;                                           // the old deck fades out unwatched
-    else for (const d of decks.current) if (d !== a) d.pause();            // a skip cuts any fade still going
+    if (fade || pre) audio.current = a;                                    // the old deck fades out (or stops) unwatched
+    if (!fade) for (const d of decks.current) if (d !== a) d.pause();      // a skip cuts any fade still going
     const mine = ++token.current;
+    seekToken.current++;
     const from = resumeAt.current;
     resumeAt.current = 0;
-    scrobbled.current = false;
-    setLoading(true); setTime(from); setDuration(0);
-    post<{ url: string; replay_gain?: ReplayGain | null }>("/api/player/stream", { path })
-      .then(({ url, replay_gain }) => {
+    scrobbled.current = false; markedAt.current = -1e9;
+    const dur = (state.current.queue[state.current.index]?.duration_ms ?? 0) / 1000;
+    setLoading(true); setTime(from); setDuration(dur);
+    (pre ? Promise.resolve(pre.link) : link(path, soundRef.current.quality ? from : 0))
+      .then((r) => {
         if (mine !== token.current) return;
         claimAudio("music");
-        a.src = url;
+        if (!pre) a.src = r.url;                                           // a preloaded deck keeps what it buffered
         hasSrc.current = true;
-        gains.current.set(a, replay_gain ?? null);
-        if (from > 0) a.addEventListener("loadedmetadata", () => { a.currentTime = from; }, { once: true });
+        gains.current.set(a, r.replay_gain ?? null);
+        const base = r.offset ?? 0;
+        info.current.set(a, { path, base, offsetSeek: !!r.offset_seek, transcoded: !!r.bitrate, dur });
+        let start = from - base;                                           // what is left to seek within this link
+        let later = 0;                                                     // a bookmark a transcode needs a new link for
+        const bm = (r.bookmark_ms ?? 0) / 1000;
+        if (!from && bm > 0 && (!dur || dur - bm > 30)) {
+          if (r.bitrate && r.offset_seek) later = bm; else start = bm;
+          toast.push({ kind: "info", text: `Picking up where you stopped (${clockOf(bm)})` });
+        }
+        if (start > 0.5) a.addEventListener("loadedmetadata", () => { a.currentTime = start; }, { once: true });
+        if (later) window.setTimeout(() => { if (audio.current === a && mine === token.current) seekTo(a, later); }, 0);
         applySound();
         const g = routed.current.has(a) ? soundGraph() : null;
         if (g) {
           g.wake();
           if (fade && old) {
-            const left = Number.isFinite(old.duration) ? old.duration - old.currentTime : 0;
+            const left = len(old) - pos(old);
             const sec = Math.max(0.5, Math.min(soundRef.current.crossfade, left));
             g.crossfade(old, a, sec, levelOf(a));
             fadeTimer.current = window.setTimeout(() => { if (old !== audio.current) old.pause(); }, sec * 1000 + 250);
@@ -255,7 +370,50 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         toast.push({ kind: "err", text: `“${state.current.queue[state.current.index]?.title ?? "This track"}” ${why}` });
         if (++skips.current < MAX_SKIPS) next();
       });
-  }, [playId, el, spare, next, stop, toast, applySound, levelOf, route]);
+  }, [playId, el, spare, next, stop, toast, applySound, levelOf, route, dropPreload, link, pos, len, seekTo]);
+
+  // The queue on the server: saved a little after it changes, on pause and now and then while playing, so another
+  // device (or another Subsonic app) can carry on; and a fresh browser with no queue of its own starts from it.
+  const syncOff = useRef(false);
+  const syncTimer = useRef(0);
+  syncRef.current = () => {
+    window.clearTimeout(syncTimer.current);
+    const { queue: q, index: i } = state.current;
+    if (syncOff.current || !authed || !q.length || i < 0) return;     // an empty queue would wipe another device's
+    const start = Math.max(0, Math.min(i - 100, q.length - QUEUE_SYNC_MAX));
+    const a = audio.current, t = a && hasSrc.current ? pos(a) : resumeAt.current;
+    syncedAt.current = t;
+    put("/api/player/queue", { paths: q.slice(start, start + QUEUE_SYNC_MAX).map((x) => x.path), index: i - start, position_ms: Math.round(t * 1000) })
+      .catch((e) => { if (e instanceof ApiError && [404, 409].includes(e.status)) syncOff.current = true; });   // no player
+  };
+  const adopt = useCallback((r: ServerQueue) => {
+    token.current++; pauseAll(); dropPreload(); hasSrc.current = false;
+    setQueue(r.tracks); setOriginal(null); setRefill(false); setIndex(r.index);
+    resumeAt.current = r.position_ms / 1000;
+    setPlaying(false); setLoading(false); setTime(r.position_ms / 1000); setDuration((r.tracks[r.index]?.duration_ms ?? 0) / 1000);
+  }, [pauseAll, dropPreload]);
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (!authed || loaded.current) return;
+    loaded.current = true;
+    if (state.current.queue.length) return;
+    get<ServerQueue>("/api/player/queue").then((r) => {
+      if (!state.current.queue.length && r.tracks?.length && r.index >= 0) adopt(r);
+    }).catch(() => undefined);
+  }, [authed, adopt]);
+  useEffect(() => {
+    if (!loaded.current || !queue.length) return;
+    window.clearTimeout(syncTimer.current);
+    syncTimer.current = window.setTimeout(() => syncRef.current(), SYNC_DELAY);
+    return () => window.clearTimeout(syncTimer.current);
+  }, [queue, index]);
+  const resumeElsewhere = useCallback(async () => {
+    const r = await get<ServerQueue>("/api/player/queue");
+    if (!r.tracks.length || r.index < 0) { toast.push({ kind: "info", text: "Your music server has no queue to carry on with" }); return; }
+    adopt(r);
+    setPlayId((n) => n + 1);                                             // plays from where it was (resumeAt)
+    toast.push({ kind: "ok", text: `Carrying on from ${r.changed_by || "your music server"}${r.missing ? ` (${r.missing} not in your library left out)` : ""}` });
+  }, [adopt, toast]);
 
   // Shuffle all: fetch more before the queue runs out.
   useEffect(() => {
@@ -278,8 +436,9 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   // Keep the queue as it changes, and the position when the page goes away.
   useEffect(() => { persist(); }, [queue, index, original, refill, persist]);
   useEffect(() => {
-    window.addEventListener("pagehide", persist);
-    return () => window.removeEventListener("pagehide", persist);
+    const away = () => { persist(); syncRef.current(); };
+    window.addEventListener("pagehide", away);
+    return () => window.removeEventListener("pagehide", away);
   }, [persist]);
 
   // The sound settings reach the speakers at once, and are kept for next time. Turning the EQ or crossfade on where
@@ -340,11 +499,11 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (!a.paused) { pauseAll(); return; }
     // After the system took the audio away (another app played, iOS suspended the page) the element can be dead:
     // errored, or refusing to play its old link. Then fetch a fresh link and pick up where it stopped.
-    const reload = () => { resumeAt.current = a.currentTime || resumeAt.current; setPlayId((n) => n + 1); };
+    const reload = () => { resumeAt.current = pos(a) || resumeAt.current; setPlayId((n) => n + 1); };
     if (a.error) { reload(); return; }
     claimAudio("music"); soundGraph()?.wake();
     Promise.resolve(a.play()).catch((e) => { if (!(e instanceof DOMException && e.name === "NotAllowedError")) reload(); });
-  }, [pauseAll]);
+  }, [pauseAll, pos]);
 
   const playNext = useCallback((tracks: PlayTrack[]) => {
     if (!tracks.length) return;
@@ -398,7 +557,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     setQueue(nq); setIndex(ni);
   }, []);
   const clear = useCallback(() => { stop(); setQueue([]); setOriginal(null); setIndex(-1); setRefill(false); }, [stop]);
-  const seek = useCallback((sec: number) => { if (audio.current) audio.current.currentTime = sec; }, []);
+  const seek = useCallback((sec: number) => { if (audio.current) seekTo(audio.current, sec); }, [seekTo]);
 
   // Lock screen and headset controls.
   const artwork = useFreshCover(current?.cover_url);
@@ -418,10 +577,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Music>(() => ({
     queue, index, current, playing, loading, time, duration, shuffle: original !== null || refill,
-    play, add, toggle, next, prev, seek, jump, remove, clear, move, setShuffle, shuffleAll, playNext,
+    play, add, toggle, next, prev, seek, jump, remove, clear, move, setShuffle, shuffleAll, playNext, resumeElsewhere,
     hasNext: index + 1 < queue.length || (sound.repeat === "all" && queue.length > 0) || refill, sound, setSound,
   }), [queue, index, current, playing, loading, time, duration, original, refill, play, add, toggle, next, prev, seek, jump, remove, clear, move,
-    setShuffle, shuffleAll, playNext, sound, setSound]);
+    setShuffle, shuffleAll, playNext, resumeElsewhere, sound, setSound]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

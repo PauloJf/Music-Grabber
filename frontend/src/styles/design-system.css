@@ -538,3 +538,20 @@ input.switch:focus-visible { outline: 2px solid var(--signal); outline-offset: 2
 .secnav { margin-top: 18px; }
 
 .secnav .chip { padding: 4px 12px; }
+
+/* Add to playlist: a small menu of your playlists on the music server, plus a new one. */
+.addpl { position: relative; display: inline-block; }
+.addpl-menu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; min-width: 240px; max-height: 320px; overflow: auto;
+  background: var(--paper); border: 1.5px solid var(--ink); border-radius: 3px; padding: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); }
+.np-mine .addpl-menu { left: auto; right: 0; top: auto; bottom: calc(100% + 4px); color: var(--ink); }
+.addpl-menu form input { min-width: 0; flex: 1; }
+.addpl-item { display: flex; width: 100%; justify-content: space-between; gap: 10px; border: 0; background: transparent; text-align: left;
+  padding: 8px 6px; min-height: 36px; cursor: pointer; color: var(--ink); font: inherit; }
+.addpl-item:hover, .addpl-item:focus-visible { background: var(--paper-2); }
+
+/* An artist's biography and an album's notes from the music server. */
+.bio p { margin: 0 0 6px; white-space: pre-line; line-height: 1.5; color: var(--ink-2); max-width: 70ch; }
+.bio .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.artist-info { margin: 0 0 14px; }
+.nowlist .item { grid-template-columns: auto 1fr auto; }
+nav.seg[aria-label="Listening"] { max-width: 100%; overflow-x: auto; }

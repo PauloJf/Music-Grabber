@@ -36,12 +36,14 @@ function ShuffleAll() {
 }
 
 function LibraryNav() {
+  const on = usePlayerOn();          // Listening reads your music server, through the player's login
   return (
     <nav className="seg" aria-label="Library">
       <NavLink to="/playlists" end className={({ isActive }) => (isActive ? "on" : "")}>Playlists</NavLink>
       <NavLink to="/library/artists" className={({ isActive }) => (isActive ? "on" : "")}>Artists</NavLink>
       <NavLink to="/library/albums" className={({ isActive }) => (isActive ? "on" : "")}>Albums</NavLink>
       <NavLink to="/playlists/owned" className={({ isActive }) => (isActive ? "on" : "")}>Tracks</NavLink>
+      {on && <NavLink to="/library/server" className={({ isActive }) => (isActive ? "on" : "")}>Listening</NavLink>}
     </nav>
   );
 }

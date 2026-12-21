@@ -12,6 +12,7 @@ import { ChevronDown, ListIcon, LyricsIcon, Next, Pause, Play, Prev, Heart, Radi
 import { SoundPanel, Visualizer, VolumeControl } from "./Sound";
 import QueueList from "./QueueList";
 import { Cover } from "./ui";
+import { AddToPlaylist, DownloadButton, ShareButton } from "./ServerActions";
 import type { PlayTrack } from "../lib/music";
 import type { Repeat as RepeatMode } from "../lib/sound";
 
@@ -209,6 +210,21 @@ interface Similar {
   tracks: PlayTrack[];
 }
 
+/** Songs like this one by your music server's lights (Last.fm, through it), from your library, to play next. */
+function ServerRadio({ path }: { path: string }) {
+  const m = useMusic();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const go = () => {
+    setBusy(true);
+    get<{ tracks: PlayTrack[] }>(`/api/player/radio?path=${encodeURIComponent(path)}`)
+      .then(({ tracks }) => (tracks.length ? m.playNext(tracks) : toast.push({ kind: "info", text: "Your music server knows no songs like this one that you have" })))
+      .catch(() => toast.push({ kind: "err", text: "Your music server's radio isn't available" }))
+      .finally(() => setBusy(false));
+  };
+  return <button className="btn quiet sm" disabled={busy} onClick={go} title="Songs like this one, chosen by your music server">Server radio</button>;
+}
+
 /** Artists like this one (Deezer's "fans also like"): yours link to your library and make a radio of your own tracks,
  *  the others link to their Deezer page, where they can be grabbed. */
 function SimilarPane({ path, onLeave }: { path: string; onLeave: () => void }) {
@@ -236,6 +252,7 @@ function SimilarPane({ path, onLeave }: { path: string; onLeave: () => void }) {
           <Radio width={16} height={16} /> Play similar next{s.tracks.length ? ` (${s.tracks.length})` : ""}
         </button>
         <button className="btn quiet sm" disabled={!s.tracks.length} onClick={() => m.add(s.tracks)}>Add to the end</button>
+        <ServerRadio path={path} />
       </div>
       {s.related.length === 0 && <p className="muted np-empty">Deezer knows no artists like {s.artist?.name ?? "this one"}.</p>}
       {mine.length > 0 && <><h3 className="eyebrow">In your library</h3><ol className="list">{mine.map(row)}</ol></>}
@@ -262,6 +279,9 @@ function Mine({ path, d }: { path: string; d?: TrackDetails }) {
         onClick={() => save({ starred: !d.starred }, () => post("/api/player/star", { path, starred: !d.starred }))}>
         <Heart width={20} height={20} />
       </button>
+      <AddToPlaylist paths={() => [path]} label="this track" small />
+      <ShareButton body={{ kind: "track", path }} label="this track" small />
+      <DownloadButton path={path} label="this track" />
       <div className="np-stars" role="radiogroup" aria-label="Rating">
         {[1, 2, 3, 4, 5].map((n) => (
           <button key={n} role="radio" aria-checked={n === rating} className={n <= rating ? "on" : ""}

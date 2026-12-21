@@ -8,11 +8,13 @@ are ``OpsError`` with a stable ``code`` (the API maps it to an HTTP status).
 import logging
 import os
 import random
+import re
 import secrets
 import threading
 import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from html import unescape
 from typing import Optional
 from urllib.parse import urlsplit
 
@@ -61,6 +63,13 @@ class OpsError(Exception):
 
 def _not_found(what="item") -> OpsError:
     return OpsError("not_found", f"{what} not found", 404)
+
+
+def _plain(html_text) -> str:
+    """A biography or album notes as plain text: links (Last.fm's "Read more") and tags dropped, entities decoded."""
+    text = re.sub(r"<a\b[^>]*>.*?</a>", "", str(html_text or ""), flags=re.S | re.I)
+    text = unescape(re.sub(r"<[^>]+>", "", text))
+    return re.sub(r"[ \t]+", " ", text).strip()
 
 
 # Settings that can be changed at runtime. kind: str | bool | int | float | secret | enum.
@@ -162,6 +171,7 @@ class Ops:
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
         self._players: dict = {}                         # user id -> (their login, their SubsonicPlayer)
+        self._matcher: Optional[tuple] = None            # (built at, SongIndex over the library, rows by path)
         self._lyrics: OrderedDict = OrderedDict()        # library path -> lyrics (or None), the last few looked up
         self._lock = threading.Lock()
 
@@ -1603,10 +1613,10 @@ class Ops:
             raise OpsError("subsonic_error", str(exc), 502) from None
         return {"ok": True, "rating": rating}
 
-    def player_open(self, song_id: str, range_header: str = "", user_id: int = 0):
+    def player_open(self, song_id: str, range_header: str = "", user_id: int = 0, bitrate: int = 0, offset: int = 0):
         """The server's audio response for a song id (the API relays it and closes it)."""
         try:
-            return self._need_player(user_id).open_stream(str(song_id), range_header)
+            return self._need_player(user_id).open_stream(str(song_id), range_header, int(bitrate or 0), int(offset or 0))
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
 
@@ -1663,6 +1673,465 @@ class Ops:
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
         return {"ok": True}
+
+    # ── browsing the Subsonic server: shelves, favourites, genres, its playlists ──
+    # The server's lists name songs by its own ids; the player plays library files. Each server song is named as one of
+    # our files by the playlist mirror's rules, run the other way (same path, path suffix, ISRC, artist + title near
+    # the duration). A song that names no file exactly is left out and counted as ``missing``.
+    MATCHER_TTL = 60
+
+    def _library_matcher(self) -> tuple:
+        now = time.monotonic()
+        if self._matcher is None or now - self._matcher[0] > self.MATCHER_TTL:
+            from .mirror import SongIndex
+            rows = self.db.library_match_rows()
+            songs = [{"id": r["path"], "path": r["path"], "isrc": r.get("isrc"), "title": r.get("title"),
+                      "artist": r.get("artist"), "duration": str((r.get("duration_ms") or 0) // 1000 or "")} for r in rows]
+            self._matcher = (now, SongIndex(songs), {r["path"]: r for r in rows})
+        return self._matcher[1], self._matcher[2]
+
+    def _server_call(self, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except SubsonicError as exc:
+            if exc.code == 70:
+                raise _not_found("item") from None
+            raise OpsError("subsonic_error", str(exc), 502) from None
+
+    def _server_tracks(self, p, songs: list) -> tuple[list[dict], int]:
+        """The library tracks a server's songs name, in its order (each with ``pos``, its place in the server's
+        list), and how many named none of our files."""
+        index, rows = self._library_matcher()
+        out, missing = [], 0
+        for pos, s in enumerate(songs):
+            isrc = s.get("isrc")
+            isrc = isrc[0] if isinstance(isrc, list) and isrc else isrc
+            dur = s.get("duration")
+            path = index.find(s.get("path") or "", {
+                "isrc": isrc if isinstance(isrc, str) else None, "norm_artist": normalize_artist(s.get("artist")),
+                "norm_title": normalize_title(s.get("title")),
+                "duration_ms": int(dur) * 1000 if isinstance(dur, (int, float)) and not isinstance(dur, bool) else None})
+            if not path or path not in rows:
+                missing += 1
+                continue
+            p.remember(path, s.get("id"))
+            out.append({**self._play_view(rows[path]), "pos": pos})
+        return out, missing
+
+    def _server_albums(self, albums: list) -> list[dict]:
+        """A server's albums as tiles: ``local`` when the library has the album (its page and its own cover then)."""
+        groups = library_browse._album_groups(self.db.browse_rows())
+        out = []
+        for a in albums:
+            key = (library_browse.akey(a.get("artist")), library_browse.albkey(a.get("name")))
+            local = groups.get(key)
+            v = {"id": str(a.get("id") or ""), "title": a.get("name") or "", "artist": a.get("artist") or "",
+                 "year": a.get("year"), "songs": a.get("songCount"), "play_count": a.get("playCount"),
+                 "starred": bool(a.get("starred")), "local": bool(local), "cover_id": str(a.get("coverArt") or "")}
+            if local:
+                first = sorted(local, key=lambda r: (r.get("disc_no") or 1, r.get("track_no") or 10_000))[:3]
+                v["cover_paths"] = [r["path"] for r in first]
+            out.append(v)
+        return out
+
+    @staticmethod
+    def _count(n, default: int, top: int) -> int:
+        try:
+            return max(1, min(int(n), top))
+        except (TypeError, ValueError):
+            return default
+
+    def player_shelf(self, kind: str, size=20, offset=0, genre: str = "", from_year=None, to_year=None,
+                     user_id: int = 0) -> dict:
+        """One of the server's album lists (getAlbumList2): newest, recent, frequent, highest, random, starred..."""
+        from .player import ALBUM_LISTS
+        if kind not in ALBUM_LISTS:
+            raise OpsError("invalid_list", f"list must be one of: {', '.join(ALBUM_LISTS)}", 400)
+        if kind == "byGenre" and not str(genre or "").strip():
+            raise OpsError("invalid_list", "byGenre needs a genre", 400)
+        years = []
+        if kind == "byYear":
+            try:
+                years = [int(from_year), int(to_year)]
+            except (TypeError, ValueError):
+                raise OpsError("invalid_list", "byYear needs from and to years", 400) from None
+        p = self._need_player(user_id)
+        try:
+            offset = max(0, int(offset or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        got = self._server_call(p.album_list, kind, self._count(size, 20, 500), offset, str(genre or "").strip(), *years)
+        return {"type": kind, "albums": self._server_albums(got)}
+
+    def player_server_album(self, album_id: str, user_id: int = 0) -> dict:
+        """One server album and the library tracks it names (for an album the library does not hold as one)."""
+        p = self._need_player(user_id)
+        a = self._server_call(p.album, str(album_id or ""))
+        if not a:
+            raise _not_found("album")
+        tracks, missing = self._server_tracks(p, a.get("song") or [])
+        return {"album": self._server_albums([a])[0], "tracks": tracks, "missing": missing}
+
+    def player_starred(self, user_id: int = 0) -> dict:
+        """The account's favourites on the server: songs (as library tracks), albums and artists."""
+        p = self._need_player(user_id)
+        s = self._server_call(p.starred)
+        tracks, missing = self._server_tracks(p, s["song"])
+        have = {library_browse.akey(n) for r in self.db.browse_rows() for n in library_browse.credited(r)}
+        artists = [{"id": str(a.get("id") or ""), "name": a.get("name") or "", "albums": a.get("albumCount"),
+                    "local": library_browse.akey(a.get("name")) in have, "cover_id": str(a.get("coverArt") or "")}
+                   for a in s["artist"]]
+        return {"tracks": tracks, "missing": missing, "albums": self._server_albums(s["album"]), "artists": artists}
+
+    def player_genres(self, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        got = self._server_call(p.genres)
+        genres = [{"name": str(g.get("value") or g.get("name") or ""), "songs": g.get("songCount") or 0,
+                   "albums": g.get("albumCount") or 0} for g in got]
+        genres = [g for g in genres if g["name"]]
+        genres.sort(key=lambda g: (-g["songs"], g["name"].casefold()))
+        return {"genres": genres}
+
+    def player_genre(self, name: str, n=200, offset=0, user_id: int = 0) -> dict:
+        """A genre's songs on the server, as library tracks."""
+        name = str(name or "").strip()
+        if not name:
+            raise OpsError("invalid_genre", "name a genre", 400)
+        p = self._need_player(user_id)
+        try:
+            offset = max(0, int(offset or 0))
+        except (TypeError, ValueError):
+            offset = 0
+        songs = self._server_call(p.songs_by_genre, name, self._count(n, 200, 500), offset)
+        tracks, missing = self._server_tracks(p, songs)
+        return {"genre": name, "tracks": tracks, "missing": missing}
+
+    # The server's playlists. The ones the playlist mirror writes are its own (``managed``): edited here, the next
+    # mirror would overwrite the change, so only the mirror edits them. Others' public playlists are read-only.
+    def _playlist_view(self, p, pl: dict, managed: set) -> dict:
+        owner = str(pl.get("owner") or "")
+        pid = str(pl.get("id") or "")
+        return {"id": pid, "name": pl.get("name") or "", "songs": pl.get("songCount") or 0,
+                "duration_s": pl.get("duration") or 0, "owner": owner, "public": bool(pl.get("public")),
+                "comment": pl.get("comment") or "", "managed": pid in managed,
+                "mine": not p.user or not owner or owner == p.user, "cover_id": str(pl.get("coverArt") or ""),
+                "changed": pl.get("changed")}
+
+    def _managed_playlists(self) -> set:
+        return {str(m["remote_id"]) for m in self.db.list_mirrors().values() if m.get("remote_id")}
+
+    def player_playlists(self, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        managed = self._managed_playlists()
+        lists = [self._playlist_view(p, pl, managed) for pl in self._server_call(p.playlists)]
+        lists.sort(key=lambda x: (not x["mine"], x["name"].casefold()))
+        return {"playlists": lists}
+
+    def player_playlist(self, playlist_id: str, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        pl = self._server_call(p.playlist, str(playlist_id or ""))
+        if not pl:
+            raise _not_found("playlist")
+        tracks, missing = self._server_tracks(p, pl.get("entry") or [])
+        return {"playlist": self._playlist_view(p, pl, self._managed_playlists()), "tracks": tracks, "missing": missing}
+
+    def _song_ids(self, paths, user_id: int) -> tuple[list[str], int]:
+        if not isinstance(paths, list) or len(paths) > 1000:
+            raise OpsError("invalid_tracks", "tracks must be a list of at most 1000 library paths", 400)
+        ids, missing = [], 0
+        for path in paths:
+            try:
+                ids.append(self.player_song(str(path), user_id)["id"])
+            except OpsError as exc:
+                if exc.code == "subsonic_error":
+                    raise
+                missing += 1                                        # not in the library, or not on the server yet
+        return ids, missing
+
+    def _editable_playlist(self, p, playlist_id: str) -> dict:
+        pl = self._server_call(p.playlist, str(playlist_id or ""))
+        if not pl:
+            raise _not_found("playlist")
+        view = self._playlist_view(p, pl, self._managed_playlists())
+        if view["managed"]:
+            raise OpsError("playlist_managed", "this playlist mirrors a watched Spotify playlist: change it there", 409)
+        if not view["mine"]:
+            raise OpsError("playlist_not_yours", "only its owner can change this playlist", 403)
+        return pl
+
+    def player_playlist_create(self, name, paths, user_id: int = 0) -> dict:
+        name = str(name or "").strip()
+        if not name or len(name) > 200:
+            raise OpsError("invalid_name", "give the playlist a name (at most 200 characters)", 400)
+        p = self._need_player(user_id)
+        ids, missing = self._song_ids(paths if paths is not None else [], user_id)
+        pl = self._server_call(p.playlist_create, name, ids)
+        return {"ok": True, "id": str(pl.get("id") or ""), "added": len(ids), "missing": missing}
+
+    def player_playlist_update(self, playlist_id: str, name=None, add=None, remove=None, user_id: int = 0) -> dict:
+        """Rename, append library tracks to, or take positions (as the server lists them) out of one playlist."""
+        p = self._need_player(user_id)
+        pl = self._editable_playlist(p, playlist_id)
+        if name is not None:
+            name = str(name).strip()
+            if not name or len(name) > 200:
+                raise OpsError("invalid_name", "give the playlist a name (at most 200 characters)", 400)
+        ids, missing = self._song_ids(add, user_id) if add else ([], 0)
+        size = len(pl.get("entry") or [])
+        try:
+            positions = sorted({int(i) for i in (remove or [])})
+        except (TypeError, ValueError):
+            raise OpsError("invalid_tracks", "remove must list positions in the playlist", 400) from None
+        if any(not 0 <= i < size for i in positions):
+            raise OpsError("invalid_tracks", "a position to remove is outside the playlist", 400)
+        if name is None and not ids and not positions:
+            return {"ok": True, "added": 0, "removed": 0, "missing": missing}
+        self._server_call(p.playlist_update, str(playlist_id), name=name, add=ids, remove=positions)
+        return {"ok": True, "added": len(ids), "removed": len(positions), "missing": missing}
+
+    def player_playlist_delete(self, playlist_id: str, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        self._editable_playlist(p, playlist_id)
+        self._server_call(p.playlist_delete, str(playlist_id))
+        return {"ok": True}
+
+    # Stars on albums and artists: the library names them by artist and title; the server is asked for its own id.
+    def _server_item(self, p, kind: str, artist: str, album: str = "") -> dict:
+        if kind == "album":
+            found = self._server_call(p.find_album, artist, album)
+        elif kind == "artist":
+            found = self._server_call(p.find_artist, artist)
+        else:
+            raise OpsError("invalid_kind", "kind must be album or artist", 400)
+        if not found:
+            raise OpsError("not_on_server", f"the Subsonic server has no such {kind} (yet)", 404)
+        return found
+
+    def player_item_state(self, kind: str, artist: str, album: str = "", user_id: int = 0) -> dict:
+        found = self._server_item(self._need_player(user_id), kind, str(artist or ""), str(album or ""))
+        return {"id": str(found.get("id") or ""), "starred": bool(found.get("starred"))}
+
+    def player_item_star(self, kind: str, artist: str, album: str, starred: bool, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        found = self._server_item(p, kind, str(artist or ""), str(album or ""))
+        self._server_call(p.star_item, kind, str(found["id"]), bool(starred))
+        return {"ok": True, "starred": bool(starred)}
+
+    def player_cover(self, cover_id: str, size=0, user_id: int = 0):
+        """The server's picture for a cover art id (the API relays it and closes it)."""
+        try:
+            size = max(0, min(int(size or 0), 1200))
+        except (TypeError, ValueError):
+            size = 0
+        return self._server_call(self._need_player(user_id).open_cover, str(cover_id), size)
+
+    # ── streaming quality, the server's play queue, more on artists and albums, the server's radio ──
+    BOOKMARK_MIN_MS = 10 * 60_000          # tracks this long remember where you stopped (a mix, a talk, an audiobook)
+    QUEUE_MAX = 1000
+
+    def player_stream(self, path: str, bitrate=0, offset=0, user_id: int = 0) -> dict:
+        """What a stream link is signed from: the song id, the stream settings and the track's loudness. ``bitrate``
+        (kbit/s, 0 for the file as it is) transcodes; ``offset_seek`` says the server can start a transcode mid-track
+        (seeking one then asks for a new link at that second). A long track also carries the account's bookmark."""
+        from .player import BITRATES
+        try:
+            bitrate, offset = int(bitrate or 0), max(0, int(float(offset or 0)))
+        except (TypeError, ValueError):
+            raise OpsError("invalid_stream", "bitrate and offset must be numbers", 400) from None
+        if bitrate not in BITRATES:
+            raise OpsError("invalid_stream", f"bitrate must be one of {', '.join(map(str, BITRATES))}", 400)
+        st = self.player_song_state(path, user_id)
+        p = self._need_player(user_id)
+        seek = bool(bitrate) and "transcodeOffset" in p.extensions()
+        out = {"id": st["id"], "replay_gain": st["replay_gain"], "bitrate": bitrate, "offset": offset if seek else 0,
+               "offset_seek": seek, "bookmark_ms": None}
+        row = self.db.library_track(str(path or ""))
+        if row and (row.get("duration_ms") or 0) >= self.BOOKMARK_MIN_MS:
+            try:
+                bm = next((b for b in p.bookmarks() if str((b.get("entry") or {}).get("id") or "") == st["id"]), None)
+                out["bookmark_ms"] = int(bm["position"]) if bm and bm.get("position") else None
+            except (SubsonicError, TypeError, ValueError):
+                pass
+        return out
+
+    def player_queue(self, user_id: int = 0) -> dict:
+        """The play queue the server keeps for the account (another device's, or this one's), as library tracks:
+        where it was and how far in. Songs that name none of our files are left out (and counted)."""
+        p = self._need_player(user_id)
+        try:
+            q = self._server_call(p.play_queue)
+        except OpsError as exc:
+            if exc.code != "not_found":
+                raise
+            q = {}                                               # no queue saved yet
+        entries = q.get("entry") or []
+        tracks, missing = self._server_tracks(p, entries)
+        cur = str(q.get("current") or "")
+        at = next((i for i, e in enumerate(entries) if str(e.get("id") or "") == cur), None)
+        index = next((i for i, t in enumerate(tracks) if t["pos"] == at), None)
+        return {"tracks": [{k: v for k, v in t.items() if k != "pos"} for t in tracks],
+                "index": index if index is not None else (0 if tracks else -1),
+                "position_ms": int(q.get("position") or 0) if index is not None else 0,
+                "changed": q.get("changed"), "changed_by": str(q.get("changedBy") or ""), "missing": missing}
+
+    def player_queue_save(self, paths, index=0, position_ms=0, user_id: int = 0) -> dict:
+        """Keep this queue on the server, so another device (or another Subsonic app) can carry on with it."""
+        if not isinstance(paths, list) or len(paths) > self.QUEUE_MAX:
+            raise OpsError("invalid_tracks", f"the queue must be a list of at most {self.QUEUE_MAX} library paths", 400)
+        try:
+            index, position_ms = int(index), max(0, int(position_ms or 0))
+        except (TypeError, ValueError):
+            raise OpsError("invalid_tracks", "index and position must be numbers", 400) from None
+        paths = [str(x) for x in paths]
+        p = self._need_player(user_id)
+        tags = self.db.library_tags(paths)
+        ids = self._server_call(p.song_ids, {x: tags[x] for x in paths if x in tags})
+        song_ids = [ids[x] for x in paths if x in ids]
+        current = ids.get(paths[index]) if 0 <= index < len(paths) else None
+        self._server_call(p.save_play_queue, song_ids, current, position_ms)
+        return {"ok": True, "saved": len(song_ids), "missing": len(paths) - len(song_ids)}
+
+    def _local_artist_keys(self) -> set:
+        return {library_browse.akey(n) for r in self.db.browse_rows() for n in library_browse.credited(r)}
+
+    def player_artist_info(self, name: str, user_id: int = 0) -> dict:
+        """What the server knows about an artist (from Last.fm, through it): a biography, artists like them (marked
+        when the library has them) and their most played songs that the library holds."""
+        p = self._need_player(user_id)
+        found = self._server_item(p, "artist", str(name or ""))
+        info = self._server_call(p.artist_info, str(found["id"]), 12)
+        top, missing = self._server_tracks(p, self._server_call(p.top_songs, found.get("name") or str(name), 10))
+        have = self._local_artist_keys()
+        similar = [{"id": str(a.get("id") or ""), "name": a.get("name") or "",
+                    "local": library_browse.akey(a.get("name")) in have} for a in info.get("similarArtist") or [] if a.get("name")]
+        return {"id": str(found["id"]), "name": found.get("name") or str(name), "bio": _plain(info.get("biography")),
+                "lastfm_url": info.get("lastFmUrl") or "", "musicbrainz_id": info.get("musicBrainzId") or "",
+                "similar": similar, "top": [{k: v for k, v in t.items() if k != "pos"} for t in top], "top_missing": missing}
+
+    def player_album_info(self, artist: str, album: str, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        found = self._server_item(p, "album", str(artist or ""), str(album or ""))
+        info = self._server_call(p.album_info, str(found["id"]))
+        return {"id": str(found["id"]), "notes": _plain(info.get("notes")), "lastfm_url": info.get("lastFmUrl") or "",
+                "musicbrainz_id": info.get("musicBrainzId") or ""}
+
+    def player_radio(self, path: str = "", artist: str = "", n=50, user_id: int = 0) -> dict:
+        """The server's own radio (songs like a track, or like an artist, from Last.fm through it), as library tracks."""
+        p = self._need_player(user_id)
+        n = self._count(n, 50, 200)
+        if path:
+            sid = self.player_song(str(path), user_id)["id"]
+            songs = self._server_call(p.similar_songs, sid, n)
+        elif artist:
+            found = self._server_item(p, "artist", str(artist))
+            songs = self._server_call(p.similar_songs_by_artist, str(found["id"]), n)
+        else:
+            raise OpsError("invalid_radio", "name a track (path) or an artist", 400)
+        tracks, missing = self._server_tracks(p, songs)
+        return {"tracks": [{k: v for k, v in t.items() if k != "pos"} for t in tracks if t["path"] != path],
+                "missing": missing}
+
+    # ── others listening, downloads, shares, bookmarks, the scan, internet radio ──
+    def player_now_playing(self, user_id: int = 0) -> dict:
+        """What every account on the server is playing now (the library's track when it holds the song)."""
+        p = self._need_player(user_id)
+        out = []
+        for e in self._server_call(p.now_playing):
+            mine, _ = self._server_tracks(p, [e])
+            v = {"user": str(e.get("username") or ""), "minutes_ago": e.get("minutesAgo") or 0,
+                 "player": str(e.get("playerName") or ""), "title": e.get("title") or "", "artist": e.get("artist") or "",
+                 "album": e.get("album") or "", "path": mine[0]["path"] if mine else None,
+                 "cover_id": "" if mine else str(e.get("coverArt") or "")}
+            if mine:
+                v["cover_paths"] = [mine[0]["path"]]
+            out.append(v)
+        return {"playing": out}
+
+    def player_download_id(self, path: str, user_id: int = 0) -> dict:
+        """The song id a download link is signed for, and the file name the browser saves it as."""
+        sid = self.player_song(str(path or ""), user_id)["id"]
+        return {"id": sid, "filename": str(path).rsplit("/", 1)[-1]}
+
+    def player_open_download(self, song_id: str, user_id: int = 0):
+        return self._server_call(self._need_player(user_id).open_download, str(song_id))
+
+    @staticmethod
+    def _share_view(s: dict) -> dict:
+        entries = s.get("entry") or []
+        first = entries[0] if entries else {}
+        return {"id": str(s.get("id") or ""), "url": s.get("url") or "", "description": s.get("description") or "",
+                "created": s.get("created"), "expires": s.get("expires"), "last_visited": s.get("lastVisited"),
+                "visits": s.get("visitCount") or 0, "items": len(entries),
+                "title": first.get("album") if len(entries) > 1 and first.get("album") else first.get("title") or ""}
+
+    def player_shares(self, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        return {"shares": [self._share_view(s) for s in self._server_call(p.shares)]}
+
+    def player_share_create(self, kind: str, path: str = "", artist: str = "", album: str = "", playlist_id: str = "",
+                            description: str = "", days=None, user_id: int = 0) -> dict:
+        """A public link on the server for a track, an album or a playlist (the server must allow sharing)."""
+        p = self._need_player(user_id)
+        if kind == "track":
+            ids = [self.player_song(str(path or ""), user_id)["id"]]
+        elif kind == "album":
+            ids = [str(self._server_item(p, "album", str(artist or ""), str(album or ""))["id"])]
+        elif kind == "playlist" and str(playlist_id or "").strip():
+            ids = [str(playlist_id).strip()]
+        else:
+            raise OpsError("invalid_share", "share a track (path), an album (artist and album) or a playlist", 400)
+        expires = None
+        if days not in (None, "", 0):
+            try:
+                days = int(days)
+            except (TypeError, ValueError):
+                days = 0
+            if not 1 <= days <= 365:
+                raise OpsError("invalid_share", "a link lasts 1 to 365 days (or leave it open)", 400)
+            expires = int((time.time() + days * 86400) * 1000)
+        share = self._server_call(p.share_create, ids, str(description or "").strip()[:200], expires)
+        if not share:
+            raise OpsError("subsonic_error", "the server made no share (is sharing turned on there?)", 502)
+        return {"ok": True, "share": self._share_view(share)}
+
+    def player_share_delete(self, share_id: str, user_id: int = 0) -> dict:
+        self._server_call(self._need_player(user_id).share_delete, str(share_id))
+        return {"ok": True}
+
+    def player_bookmark(self, path: str, position_ms, user_id: int = 0) -> dict:
+        """Remember where a long track stopped (0 forgets it: the track was played to the end)."""
+        try:
+            position_ms = max(0, int(position_ms or 0))
+        except (TypeError, ValueError):
+            raise OpsError("invalid_position", "position must be a number of milliseconds", 400) from None
+        sid = self.player_song(str(path or ""), user_id)["id"]
+        p = self._need_player(user_id)
+        if position_ms:
+            self._server_call(p.bookmark_set, sid, position_ms)
+        else:
+            try:
+                self._server_call(p.bookmark_delete, sid)
+            except OpsError as exc:
+                if exc.code != "not_found":
+                    raise
+        return {"ok": True, "position_ms": position_ms}
+
+    def player_server(self, user_id: int = 0) -> dict:
+        """The music server itself: what it supports, and its library scan."""
+        p = self._need_player(user_id)
+        try:
+            sc = p.scan_status()
+            scan = {"scanning": bool(sc.get("scanning")), "count": sc.get("count"), "folders": sc.get("folderCount"),
+                    "last_scan": sc.get("lastScan")}
+        except SubsonicError:
+            scan = None
+        return {"server": p.label, "extensions": sorted(p.extensions()), "scan": scan}
+
+    def player_stations(self, user_id: int = 0) -> dict:
+        p = self._need_player(user_id)
+        return {"stations": [{"id": str(r.get("id") or ""), "name": r.get("name") or "", "stream_url": r.get("streamUrl") or "",
+                              "homepage": r.get("homePageUrl") or ""}
+                             for r in self._server_call(p.radio_stations) if r.get("streamUrl")]}
 
     # ── activity (the always-visible tray) ────────────────────────────────────
     def activity(self) -> dict:
