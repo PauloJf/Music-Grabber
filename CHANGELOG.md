@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.18.3 (2026-12-21)
 
 - **The player no longer loses album covers.** Your own albums' covers are short-lived signed links, and a queue kept
   in the browser (or a page left open for hours) outlived them, so the player showed a letter instead of the cover; an
