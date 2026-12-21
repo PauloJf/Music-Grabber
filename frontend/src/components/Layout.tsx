@@ -5,6 +5,7 @@ import { get } from "../lib/api";
 import { enter } from "../lib/motion";
 import { useActivity, useMe, useStatus } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
+import { useScrollMemory } from "../lib/scroll";
 import ActivityTray from "./ActivityTray";
 import PlayerBar from "./PlayerBar";
 import type { WrappedYears } from "../lib/types";
@@ -41,6 +42,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const { data: act } = useActivity();
   const nav = useNavigate();
   const loc = useLocation();
+  useScrollMemory();
   // A new page fades in (not the first one, and not a change of query string only).
   const page = useRef<HTMLElement>(null);
   const seen = useRef(loc.pathname);

@@ -24,6 +24,9 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
   }
 }
 
+// jsdom can't scroll and says so on every call; the layout scrolls to the top of each new page.
+if (typeof window !== "undefined") window.scrollTo = () => {};
+
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
