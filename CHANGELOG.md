@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.0 (2026-12-21)
 
 - **Listening: your music server's own lists in the Library.** A new *Listening* tab (shown while the player is on)
   reads your Navidrome: shelves of the albums you played lately, added recently, play most and rate highest, plus a
