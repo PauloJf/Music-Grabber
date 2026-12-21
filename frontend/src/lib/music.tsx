@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, get, post } from "./api";
+import { useFreshCover } from "./covers";
 import { levelGain, loadPrefs, loudness, savePrefs, soundGraph, wantsGraph, type ReplayGain, type SoundPrefs } from "./sound";
 import { useToast } from "./toast";
 
@@ -400,19 +401,20 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   const seek = useCallback((sec: number) => { if (audio.current) audio.current.currentTime = sec; }, []);
 
   // Lock screen and headset controls.
+  const artwork = useFreshCover(current?.cover_url);
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
     const ms = navigator.mediaSession;
     ms.metadata = current ? new MediaMetadata({
       title: current.title, artist: current.artist, album: current.album,
-      artwork: current.cover_url ? [{ src: new URL(current.cover_url, window.location.href).href }] : [],
+      artwork: artwork ? [{ src: new URL(artwork, window.location.href).href }] : [],
     }) : null;
     const handlers: [MediaSessionAction, MediaSessionActionHandler | null][] = [
       ["play", () => toggle()], ["pause", () => toggle()], ["nexttrack", () => next()], ["previoustrack", () => prev()],
       ["seekto", (d) => { if (d.seekTime != null) seek(d.seekTime); }],
     ];
     for (const [action, fn] of handlers) { try { ms.setActionHandler(action, fn); } catch { /* not supported here */ } }
-  }, [current, toggle, next, prev, seek]);
+  }, [current, artwork, toggle, next, prev, seek]);
 
   const value = useMemo<Music>(() => ({
     queue, index, current, playing, loading, time, duration, shuffle: original !== null || refill,

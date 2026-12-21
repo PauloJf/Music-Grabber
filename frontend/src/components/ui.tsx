@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { errorText, get, post } from "../lib/api";
+import { coverName, resignCover, useFreshCover } from "../lib/covers";
 import { fmtDuration, useRefreshJobs } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import { useQueueing } from "../lib/queueing";
@@ -12,10 +13,21 @@ import { Check, Explicit, Pause, Play, Plus, Retry, X } from "./icons";
 const NO_PREVIEW_HINT = "Deezer has no preview for this track. That usually means Deezer can't download it either, so it will have to come from YouTube.";
 
 export function Cover({ src, name, size = "", round = false }: { src?: string; name: string; size?: "lg" | "xl" | ""; round?: boolean }) {
+  // Keyed by the picture: a cover that failed must not keep the next track's (the player bar stays mounted) blank.
+  return <CoverOf key={src ?? ""} src={src} name={name} cls={`cover ${size} ${round ? "round" : ""}`} />;
+}
+
+function CoverOf({ src, name, cls }: { src?: string; name: string; cls: string }) {
+  const current = useFreshCover(src);
+  const [again, setAgain] = useState<string | null>(null);   // signed again after the link was refused
   const [bad, setBad] = useState(false);
-  const cls = `cover ${size} ${round ? "round" : ""}`;
-  if (!src || bad) return <div className={`${cls} ph`} aria-hidden>{(name || "?").trim().charAt(0).toUpperCase()}</div>;
-  return <CoverImg key={src} cls={cls} src={src} onBad={() => setBad(true)} />;
+  const url = again ?? current;
+  const failed = () => {
+    if (again === null && url && coverName(url)) resignCover(url, true).then((u) => (u && u !== url ? setAgain(u) : setBad(true)), () => setBad(true));
+    else setBad(true);
+  };
+  if (!url || bad) return <div className={`${cls} ph`} aria-hidden>{(name || "?").trim().charAt(0).toUpperCase()}</div>;
+  return <CoverImg key={url} cls={cls} src={url} onBad={failed} />;
 }
 
 /** A cover fades in once it has loaded (a new src is a new image, so it fades in too). */

@@ -506,6 +506,13 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         resp.headers["Cache-Control"] = "private, max-age=3600"
         return resp
 
+    @app.get("/api/library/cover-link/<name>")
+    def library_cover_link(name):
+        """A fresh link for a cover whose signed link expired (a queue kept in the browser outlives it)."""
+        if not library_covers.decode(name):
+            return jsonify(error="not_found", message="no such cover"), 404
+        return jsonify(cover_url=f"/api/library/cover/{name}?{library_covers.query(cover_secret, name)}")
+
     @app.get("/api/library/related")
     def library_related():
         return jsonify(ops.library_related(request.args.get("path", "")))
