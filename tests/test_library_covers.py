@@ -147,3 +147,15 @@ def test_an_expired_link_and_a_path_the_index_does_not_know_are_refused(env):
     write_flac(str(ops.covers.root + "/Dua Lipa/Future Nostalgia/03.flac"))
     tagging.embed_cover(ops.covers.root + "/Dua Lipa/Future Nostalgia/03.flac", jpeg())
     assert client.get(f"/api/library/cover/{ghost}?{lc.query(secret, ghost)}").status_code == 404
+
+
+def test_an_expired_link_is_signed_again_but_only_for_someone_signed_in(env):
+    _, _, client, _ = env
+    name = lc.encode(["Dua Lipa/Future Nostalgia/02.flac"], "")
+    assert client.get(f"/api/library/cover-link/{name}").status_code == 401                # not an open route
+    fresh = client.get(f"/api/library/cover-link/{name}", headers=H)
+    assert fresh.status_code == 200
+    url = fresh.json["cover_url"]
+    assert url.startswith(f"/api/library/cover/{name}?") and "sig=" in url
+    assert client.get(url).status_code == 200
+    assert client.get("/api/library/cover-link/%25%25not-base64", headers=H).status_code == 404

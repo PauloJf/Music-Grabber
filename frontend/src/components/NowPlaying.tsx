@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { get, post } from "../lib/api";
 import { useToast } from "../lib/toast";
 import { reducedMotion } from "../lib/motion";
+import { useFreshCover } from "../lib/covers";
 import { useMusic } from "../lib/music";
 import type { LyricLine, TrackDetails } from "../lib/types";
 import { albumPath, artistPath } from "../pages/LibraryBrowse";
@@ -41,6 +42,7 @@ const REPEAT_SAYS: Record<RepeatMode, string> = { off: "Repeat: off", all: "Repe
 export default function NowPlaying({ onClose }: { onClose: () => void }) {
   const m = useMusic();
   const t = m.current;
+  const bg = useFreshCover(t?.cover_url);
   const [view, setView] = useState<View>("art");
   const [leaving, setLeaving] = useState(false);
   const [soundOpen, setSoundOpen] = useState(false);
@@ -84,7 +86,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
 
   return (
     <section className={`np np-v-${view} ${leaving ? "leaving" : ""}`} role="dialog" aria-modal="true" aria-label="Now playing">
-      {t.cover_url && <div key={t.cover_url} className="np-bg" style={{ backgroundImage: `url("${t.cover_url}")` }} aria-hidden />}
+      {bg && <div key={bg} className="np-bg" style={{ backgroundImage: `url("${bg}")` }} aria-hidden />}
       <header className="np-top">
         <button ref={closeBtn} className="btn quiet icon" aria-label="Close the full-screen player" onClick={() => leave.current()}><ChevronDown /></button>
         <span className="eyebrow">Now playing{m.queue.length > 1 ? ` · ${m.index + 1} of ${m.queue.length}` : ""}</span>

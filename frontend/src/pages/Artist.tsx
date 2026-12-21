@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Back, Plus } from "../components/icons";
 import { Cover, ErrorState, Pill, Skeleton, Tile, TrackRow } from "../components/ui";
 import { get, put } from "../lib/api";
@@ -37,7 +36,10 @@ function ArtistPrefs({ id, name }: { id: string; name: string }) {
 export default function Artist() {
   const { id } = useParams();
   const { queueTracks, pending } = useQueueing();
-  const [kind, setKind] = useState<"album" | "single">("album");
+  // The tab lives in the address (replacing it, so it adds no step to Back): coming back to the artist keeps it.
+  const [params, setParams] = useSearchParams();
+  const kind: "album" | "single" = params.get("tab") === "singles" ? "single" : "album";
+  const setKind = (k: "album" | "single") => setParams((p) => { const n = new URLSearchParams(p); if (k === "single") n.set("tab", "singles"); else n.delete("tab"); return n; }, { replace: true });
   const q = useQuery({ queryKey: ["browse", "artist", id], queryFn: () => get<Page>(`/api/browse/artist/${id}`),
     refetchInterval: (query) => (hasLive(query.state.data?.top) ? 2000 : false) });
   if (q.isLoading) return <><BackLink /><Skeleton /></>;

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **The player no longer loses album covers.** Your own albums' covers are short-lived signed links, and a queue kept
+  in the browser (or a page left open for hours) outlived them, so the player showed a letter instead of the cover; an
+  expired link is now signed again (new `GET /api/library/cover-link/<name>`, signed-in only). And one cover that
+  failed no longer keeps the next tracks' covers blank in the player bar.
+- **Going Back lands where you were.** Coming back from an album or a single to an artist (or any page) returns to
+  the same scroll position instead of the top, and the artist page keeps the *Albums* or *Singles & EPs* tab you chose
+  (it is now in the address, `?tab=singles`). Opening a new page starts at its top.
+
 ## 1.18.2 (2026-12-12)
 
 - **The installed app stays signed in.** Opening the home-screen app (iOS above all) asked for the password every

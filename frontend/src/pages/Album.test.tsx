@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Album from "./Album";
 import Artist from "./Artist";
@@ -81,6 +81,23 @@ describe("artist page", () => {
     expect(screen.getAllByText(/in library/i)).toHaveLength(3);                           // none of Nothing / Plain
     const chips = screen.getByRole("link", { name: /dojja/i }).parentElement!;
     expect(chips.style.flexWrap).toBe("wrap");
+  });
+
+  it("keeps the chosen tab in the address, so coming back from a release shows it again", async () => {
+    mockApi({ ...base, ...page([]), "GET /api/browse/artist/7": { artist, top: [], related: [],
+      albums: [ALBUM, { ...ALBUM, dz_id: "58", title: "Levitating (Single)", kind: "single" }] } });
+    function Back() { const nav = useNavigate(); const loc = useLocation(); return <><button onClick={() => nav(-1)}>Go back</button><output data-testid="at">{loc.pathname + loc.search}</output></>; }
+    renderApp(<><Back /><Routes><Route path="/artist/:id" element={<Artist />} /><Route path="/album/:id" element={<Album />} /></Routes></>, { route: "/artist/7" });
+    await screen.findByRole("heading", { name: "Dua Lipa" });
+    fireEvent.click(screen.getByRole("tab", { name: /singles/i }));
+    expect(screen.getByTestId("at").textContent).toBe("/artist/7?tab=singles");
+    fireEvent.click(screen.getByRole("link", { name: /levitating \(single\)/i }));
+    expect(screen.getByTestId("at").textContent).toBe("/album/58");
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    await screen.findByRole("heading", { name: "Dua Lipa" });
+    expect(screen.getByRole("tab", { name: /singles/i }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: /albums/i }));
+    expect(screen.getByTestId("at").textContent).toBe("/artist/7");
   });
 
   it("an unknown artist shows the error with a retry", async () => {
