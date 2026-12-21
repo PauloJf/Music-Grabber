@@ -21,7 +21,7 @@ from flask import Flask, Response, g, jsonify, redirect, request, send_file, sen
 
 from .. import library_covers
 from ..ops import Ops, OpsError
-from ..player import STREAM_HEADERS
+from ..player import COVER_HEADERS, STREAM_HEADERS
 from ..preview_clips import signed_query, valid_signature
 
 log = logging.getLogger(__name__)
@@ -120,10 +120,13 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         return (jsonify(error="too_many_attempts", message=f"too many wrong attempts; retry in {wait}s"),
                 429, {"Retry-After": str(wait)})
 
+    # Opened by <img>, <audio> or a download link, which cannot send our login: each checks its own signature.
+    SIGNED_PATHS = ("/api/clips/", "/api/library/cover/", "/api/player/stream/", "/api/player/cover/", "/api/player/download/")
+
     @app.before_request
     def _auth():
         g.principal, g.bearer = None, ""
-        if request.path in open_paths or not request.path.startswith("/api/") or request.path.startswith(("/api/clips/", "/api/library/cover/", "/api/player/stream/")):
+        if request.path in open_paths or not request.path.startswith("/api/") or request.path.startswith(SIGNED_PATHS):
             return None                  # open routes, the UI's static files, and signed clips, covers and streams
         who = request.remote_addr or "?"
         locked = too_many(who)
@@ -540,17 +543,28 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def player_stream_url():
         """A signed, short-lived link to one track's audio (an <audio> element cannot send our login)."""
         owner = uid()                                 # the link plays through this account's own login
-        st = ops.player_song_state((request.get_json(silent=True) or {}).get("path", ""), owner)
-        sid = st["id"]
+        d = request.get_json(silent=True) or {}
+        st = ops.player_stream(d.get("path", ""), d.get("bitrate", 0), d.get("offset", 0), owner)
+        sid, b, o = st["id"], st["bitrate"], st["offset"]
         name = quote(str(sid), safe="")
-        signed = library_covers.query(stream_secret, f"{owner}/{sid}", ttl=STREAM_TTL)
-        return jsonify(url=f"/api/player/stream/{owner}/{name}?{signed}", replay_gain=st["replay_gain"])
+        extra = f"b={b}&o={o}&" if b else ""          # a transcode: its settings are signed with the link
+        signed = library_covers.query(stream_secret, stream_name(owner, sid, b, o), ttl=STREAM_TTL)
+        return jsonify(url=f"/api/player/stream/{owner}/{name}?{extra}{signed}", replay_gain=st["replay_gain"],
+                       bitrate=b, offset=o, offset_seek=st["offset_seek"], bookmark_ms=st["bookmark_ms"])
+
+    def stream_name(owner, sid, bitrate, offset) -> str:
+        return f"{owner}/{sid}" if not bitrate else f"{owner}/{sid}?b={bitrate}&o={offset}"
 
     @app.get("/api/player/stream/<int:owner>/<path:sid>")
     def player_stream(owner, sid):
-        if not library_covers.valid(stream_secret, f"{owner}/{sid}", request.args.get("exp", ""), request.args.get("sig", "")):
+        try:
+            b, o = int(request.args.get("b", 0)), int(request.args.get("o", 0))
+        except ValueError:
+            b = o = -1
+        if b < 0 or o < 0 or not library_covers.valid(stream_secret, stream_name(owner, sid, b, o), request.args.get("exp", ""),
+                                                      request.args.get("sig", "")):
             return jsonify(error="not_found", message="no such stream"), 404
-        upstream = ops.player_open(sid, request.headers.get("Range", ""), owner)
+        upstream = ops.player_open(sid, request.headers.get("Range", ""), owner, b, o)
 
         def body():
             try:
@@ -581,6 +595,190 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def player_scrobble():
         d = request.get_json(silent=True) or {}
         return jsonify(ops.player_scrobble(d.get("path", ""), bool(d.get("submission")), uid()))
+
+    # ── browsing the Subsonic server (shelves, favourites, genres, its playlists) ──
+    def server_cover(item: dict, owner: int) -> dict:
+        """An album, artist or playlist's picture: the library's own when it holds the album, else the server's (a
+        signed link like the streams', through the account's own login)."""
+        cid = item.pop("cover_id", "")
+        if item.get("cover_paths"):
+            return local_cover(item)
+        if cid:
+            name = quote(str(cid), safe="")
+            item["cover_url"] = f"/api/player/cover/{owner}/{name}?{library_covers.query(stream_secret, f'cover/{owner}/{cid}')}"
+        return item
+
+    def tracks_out(out: dict) -> dict:
+        return with_covers(out) if "tracks" in out else out
+
+    @app.get("/api/player/shelf")
+    def player_shelf():
+        a = request.args
+        out = ops.player_shelf(a.get("type", ""), a.get("size", 20), a.get("offset", 0), a.get("genre", ""),
+                               a.get("from"), a.get("to"), uid())
+        for x in out["albums"]:
+            server_cover(x, uid())
+        return jsonify(out)
+
+    @app.get("/api/player/server-album")
+    def player_server_album():
+        out = ops.player_server_album(request.args.get("id", ""), uid())
+        server_cover(out["album"], uid())
+        return jsonify(tracks_out(out))
+
+    @app.get("/api/player/starred")
+    def player_starred():
+        out = ops.player_starred(uid())
+        for x in out["albums"] + out["artists"]:
+            server_cover(x, uid())
+        return jsonify(tracks_out(out))
+
+    @app.get("/api/player/genres")
+    def player_genres():
+        return jsonify(ops.player_genres(uid()))
+
+    @app.get("/api/player/genre")
+    def player_genre():
+        a = request.args
+        return jsonify(tracks_out(ops.player_genre(a.get("name", ""), a.get("n", 200), a.get("offset", 0), uid())))
+
+    @app.get("/api/player/playlists")
+    def player_playlists():
+        out = ops.player_playlists(uid())
+        for x in out["playlists"]:
+            server_cover(x, uid())
+        return jsonify(out)
+
+    @app.post("/api/player/playlists")
+    def player_playlist_create():
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_playlist_create(d.get("name"), d.get("paths"), uid()))
+
+    @app.get("/api/player/playlists/<path:pid>")
+    def player_playlist(pid):
+        out = ops.player_playlist(pid, uid())
+        server_cover(out["playlist"], uid())
+        return jsonify(tracks_out(out))
+
+    @app.patch("/api/player/playlists/<path:pid>")
+    def player_playlist_update(pid):
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_playlist_update(pid, d.get("name"), d.get("add"), d.get("remove"), uid()))
+
+    @app.delete("/api/player/playlists/<path:pid>")
+    def player_playlist_delete(pid):
+        return jsonify(ops.player_playlist_delete(pid, uid()))
+
+    @app.get("/api/player/item")
+    def player_item_state():
+        a = request.args
+        return jsonify(ops.player_item_state(a.get("kind", ""), a.get("artist", ""), a.get("album", ""), uid()))
+
+    @app.post("/api/player/item/star")
+    def player_item_star():
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_item_star(d.get("kind", ""), d.get("artist", ""), d.get("album", ""),
+                                            bool(d.get("starred")), uid()))
+
+    @app.get("/api/player/cover/<int:owner>/<path:cid>")
+    def player_cover(owner, cid):
+        if not library_covers.valid(stream_secret, f"cover/{owner}/{cid}", request.args.get("exp", ""), request.args.get("sig", "")):
+            return jsonify(error="not_found", message="no such cover"), 404
+        upstream = ops.player_cover(cid, request.args.get("size", 0), owner)
+        try:
+            data = upstream.content
+        finally:
+            upstream.close()
+        headers = {k: upstream.headers[k] for k in COVER_HEADERS if upstream.headers.get(k) and k != "Content-Length"}
+        headers["Cache-Control"] = "private, max-age=86400"
+        return Response(data, status=200, headers=headers)
+
+    # ── the play queue on the server, artist and album info, the server's radio ──
+    @app.get("/api/player/queue")
+    def player_queue():
+        return jsonify(with_covers(ops.player_queue(uid())))
+
+    @app.put("/api/player/queue")
+    def player_queue_save():
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_queue_save(d.get("paths"), d.get("index", 0), d.get("position_ms", 0), uid()))
+
+    @app.get("/api/player/artist-info")
+    def player_artist_info():
+        out = ops.player_artist_info(request.args.get("name", ""), uid())
+        for t in out["top"]:
+            t["cover_paths"] = [t["path"]]
+            local_cover(t)
+        return jsonify(out)
+
+    @app.get("/api/player/album-info")
+    def player_album_info():
+        return jsonify(ops.player_album_info(request.args.get("artist", ""), request.args.get("album", ""), uid()))
+
+    @app.get("/api/player/radio")
+    def player_radio():
+        a = request.args
+        return jsonify(with_covers(ops.player_radio(a.get("path", ""), a.get("artist", ""), a.get("n", 50), uid())))
+
+    # ── others listening, downloads, shares, bookmarks, the server, internet radio ──
+    @app.get("/api/player/now-playing")
+    def player_now_playing():
+        out = ops.player_now_playing(uid())
+        for x in out["playing"]:
+            server_cover(x, uid())
+        return jsonify(out)
+
+    @app.post("/api/player/download")
+    def player_download_link():
+        """A signed link that saves one track's original file (a plain link cannot send our login)."""
+        owner = uid()
+        got = ops.player_download_id((request.get_json(silent=True) or {}).get("path", ""), owner)
+        name = quote(str(got["id"]), safe="")
+        signed = library_covers.query(stream_secret, f"download/{owner}/{got['id']}", ttl=3600)
+        return jsonify(url=f"/api/player/download/{owner}/{name}?{signed}&name={quote(got['filename'], safe='')}")
+
+    @app.get("/api/player/download/<int:owner>/<path:sid>")
+    def player_download(owner, sid):
+        if not library_covers.valid(stream_secret, f"download/{owner}/{sid}", request.args.get("exp", ""), request.args.get("sig", "")):
+            return jsonify(error="not_found", message="no such file"), 404
+        upstream = ops.player_open_download(sid, owner)
+
+        def body():
+            try:
+                yield from upstream.iter_content(64 * 1024)
+            finally:
+                upstream.close()
+        headers = {k: upstream.headers[k] for k in ("Content-Type", "Content-Length", "Last-Modified") if upstream.headers.get(k)}
+        fname = os.path.basename(request.args.get("name", "")) or "track"
+        headers["Content-Disposition"] = f"attachment; filename*=UTF-8''{quote(fname, safe='')}"
+        return Response(stream_with_context(body()), status=200, headers=headers, direct_passthrough=True)
+
+    @app.get("/api/player/shares")
+    def player_shares():
+        return jsonify(ops.player_shares(uid()))
+
+    @app.post("/api/player/shares")
+    def player_share_create():
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_share_create(d.get("kind", ""), d.get("path", ""), d.get("artist", ""), d.get("album", ""),
+                                               d.get("playlist_id", ""), d.get("description", ""), d.get("days"), uid()))
+
+    @app.delete("/api/player/shares/<path:share_id>")
+    def player_share_delete(share_id):
+        return jsonify(ops.player_share_delete(share_id, uid()))
+
+    @app.post("/api/player/bookmark")
+    def player_bookmark():
+        d = request.get_json(silent=True) or {}
+        return jsonify(ops.player_bookmark(d.get("path", ""), d.get("position_ms", 0), uid()))
+
+    @app.get("/api/player/server")
+    def player_server():
+        return jsonify(ops.player_server(uid()))
+
+    @app.get("/api/player/stations")
+    def player_stations():
+        return jsonify(ops.player_stations(uid()))
 
     @app.post("/api/library/refresh")
     def library_refresh():

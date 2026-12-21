@@ -21,7 +21,9 @@ export type Viz = "bars" | "wave" | "off";
 export type Repeat = "off" | "all" | "one";
 /** Volume levelling from ReplayGain: each track's own gain, the album's (keeps an album's quiet songs quiet), or none. */
 export type Level = "track" | "album" | "off";
-export interface SoundPrefs { volume: number; muted: boolean; eqOn: boolean; eq: number[]; crossfade: number; viz: Viz; repeat: Repeat; level: Level }
+/** Streaming quality: the file as it is (0), or the server transcodes to MP3 at most this many kbit/s. */
+export const QUALITIES = [0, 320, 256, 192, 128, 96] as const;
+export interface SoundPrefs { volume: number; muted: boolean; eqOn: boolean; eq: number[]; crossfade: number; viz: Viz; repeat: Repeat; level: Level; quality: number }
 export interface ReplayGain { track_gain?: number; album_gain?: number; track_peak?: number; album_peak?: number }
 
 const KEY = "mg.sound";
@@ -39,6 +41,7 @@ export function loadPrefs(): SoundPrefs {
     viz: raw.viz === "bars" || raw.viz === "wave" || raw.viz === "off" ? raw.viz : reduced ? "off" : "bars",
     repeat: raw.repeat === "all" || raw.repeat === "one" ? raw.repeat : "off",
     level: raw.level === "album" || raw.level === "off" ? raw.level : "track",
+    quality: (QUALITIES as readonly number[]).includes(raw.quality as number) ? (raw.quality as number) : 0,
   };
 }
 export function savePrefs(p: SoundPrefs) {

@@ -215,3 +215,22 @@ export interface TrackDetails {
   /** The account's star and 0-5 rating on its music server; null when the server doesn't have the track. */
   starred?: boolean | null; rating?: number | null;
 }
+
+// ── the Subsonic server's own lists (the Library's Listening pages) ─────────────
+/** A library track a server list names; `pos` is its place in the server's list (a playlist's, for removing it). */
+export type ServerTrack = PlayTrack & { pos: number };
+export interface ServerAlbum {
+  id: string; title: string; artist: string; year: number | null; songs: number | null; play_count: number | null;
+  starred: boolean; local: boolean; cover_url?: string;
+}
+export interface ServerArtist { id: string; name: string; albums: number | null; local: boolean; cover_url?: string }
+export interface ServerPlaylist {
+  id: string; name: string; songs: number; duration_s: number; owner: string; public: boolean; comment: string;
+  managed: boolean; mine: boolean; cover_url?: string; changed?: string | null;
+}
+export interface Genre { name: string; songs: number; albums: number }
+export interface Starred { tracks: ServerTrack[]; missing: number; albums: ServerAlbum[]; artists: ServerArtist[] }
+export interface NowPlayingEntry { user: string; minutes_ago: number; player: string; title: string; artist: string; album: string; path: string | null; cover_url?: string }
+export interface ServerInfo { server: string; extensions: string[]; scan: { scanning: boolean; count: number | null; folders: number | null; last_scan: string | null } | null }
+export interface Station { id: string; name: string; stream_url: string; homepage: string }
+export interface ServerShare { id: string; url: string; description: string; created?: string; expires?: string | null; last_visited?: string | null; visits: number; items: number; title: string }

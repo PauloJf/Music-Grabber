@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+- **Listening: your music server's own lists in the Library.** A new *Listening* tab (shown while the player is on)
+  reads your Navidrome: shelves of the albums you played lately, added recently, play most and rate highest, plus a
+  random handful; your **favourites** (starred songs, albums and artists); its **genres**, each with its albums and
+  songs; and its **playlists**, yours and the ones others share. Everything plays from your library as before: a server
+  song is matched to one of your files by the playlist mirror's rules (path, ISRC, artist + title near the duration),
+  and the few that match none are counted and left out. An album the library index doesn't hold as one opens on a page
+  of its own; covers come from your files, else from the server.
+- **Your own playlists on the server.** *Add to playlist* on an album page and in the full-screen player adds the
+  tracks to one of your Navidrome playlists, or to a new one; a playlist's page renames it, takes tracks out or deletes
+  it. Playlists the Spotify mirror writes stay read-only here (the next mirror would undo the change), and so do other
+  people's.
+- **Hearts for albums and artists.** Album and artist pages in the Library star them on your music server, next to
+  the song heart the full-screen player already had.
+- **The next track starts at once.** Thirty seconds before a track ends, the next one's stream is fetched and buffered
+  on a second player, so there is no wait for the network between tracks (crossfade uses the same buffered track).
+- **Streaming quality.** The sound panel's new *Streaming* setting asks your music server to convert to MP3 at
+  96 to 320 kbit/s (less data on a phone), from the next track on; *Original* (the default) plays the files as they
+  are. A converted track has no byte ranges to seek by, so seeking it asks for a new stream from that second where the
+  server supports it (OpenSubsonic `transcodeOffset`, which the player now looks up).
+- **Carry on from another device.** The queue is kept on your music server too (`savePlayQueue`), a few seconds
+  after it changes, on pause and every minute while playing; a browser with no queue of its own starts from it, paused
+  where it was, and *From another device* in the queue takes over whatever another device or Subsonic app saved last.
+- **Long tracks remember where you stopped.** A track of ten minutes or more (a mix, a talk) keeps a bookmark on the
+  server as it plays and when you pause, picks up from there next time, and forgets it once played through.
+- **More about an artist or album, and the server's own radio.** An artist page shows the biography, their most played
+  songs you have, similar artists (yours link to your library, the others to Discover) and *Artist radio*; an album
+  page shows its notes. All of it comes from Last.fm through your music server, so it needs the server's Last.fm set
+  up. The full-screen player's Similar tab gets *Server radio*: songs like this one, chosen by the server.
+- **Listening now, the scan, internet radio, shares and downloads.** Listening shows who is playing what on the server
+  right now (yours play from here) and the library scan as it runs; two new tabs list the server's internet radio
+  stations (they play straight from the station) and your public share links (copy, take down). *Share* on a track, an
+  album or a playlist makes such a link (the server must allow sharing), and the full-screen player can download the
+  track's original file.
+- New API routes (signed-in, through the account's own Navidrome login): `GET /api/player/shelf`,
+  `/server-album`, `/starred`, `/genres`, `/genre`, `/item`; `GET|POST /api/player/playlists`,
+  `GET|PATCH|DELETE /api/player/playlists/<id>`; `POST /api/player/item/star`; and the signed
+  `GET /api/player/cover/<owner>/<id>` for the server's cover art. Then `GET|PUT /api/player/queue`,
+  `/artist-info`, `/album-info`, `/radio`, `/now-playing`, `/server`, `/stations`, `GET|POST /api/player/shares`,
+  `DELETE /api/player/shares/<id>`, `POST /api/player/bookmark`, `POST /api/player/download` (a signed
+  `GET /api/player/download/<owner>/<id>` link), and `POST /api/player/stream` takes `bitrate` and `offset`.
+
 ## 1.18.3 (2026-12-21)
 
 - **The player no longer loses album covers.** Your own albums' covers are short-lived signed links, and a queue kept

@@ -9,7 +9,9 @@ import { ACTIVITY, STATUS, mockApi, renderApp, type Call } from "../test-utils";
 /** A stand-in <audio>: records what it was asked to play and lets a test fire its events. */
 class FakeAudio extends EventTarget {
   static made: FakeAudio[] = [];
-  src = ""; currentTime = 0; duration = 200; paused = true; volume = 1;
+  src = ""; currentTime = 0; duration = 200; paused = true; volume = 1; preload = ""; error = null;
+  load = vi.fn();
+  removeAttribute = vi.fn((name: string) => { if (name === "src") this.src = ""; });
   constructor() { super(); FakeAudio.made.push(this); }
   play = vi.fn(async () => { this.paused = false; this.dispatchEvent(new Event("playing")); });
   pause = vi.fn(() => { this.paused = true; this.dispatchEvent(new Event("pause")); });
@@ -290,6 +292,39 @@ describe("sound", () => {
     expect(bar().getByText("Don't Start Now")).toBeTruthy();
     FakeAudio.made[0].fire("ended");                                                // the old deck no longer drives the player
     expect(posted(calls, "/api/player/stream")).toHaveLength(2);
+  });
+
+  it("buffers the next track on a spare deck near the end, so it starts at once", async () => {
+    const calls = await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    audio().currentTime = 170;                                                      // 30 s left
+    audio().fire("timeupdate");
+    await waitFor(() => expect(FakeAudio.made[1]?.src).toContain("id-1"));
+    expect(FakeAudio.made[1].paused).toBe(true);
+    expect(FakeAudio.made[1].load).toHaveBeenCalled();
+    audio().fire("timeupdate");                                                     // asked for once
+    expect(posted(calls, "/api/player/stream")).toHaveLength(2);
+    FakeAudio.made[0].fire("ended");
+    await waitFor(() => expect(FakeAudio.made[1].paused).toBe(false));
+    expect(FakeAudio.made[0].paused).toBe(true);
+    expect(posted(calls, "/api/player/stream")).toHaveLength(2);                   // no new link: it was buffered
+    expect(bar().getByText("Don't Start Now")).toBeTruthy();
+    FakeAudio.made[0].fire("ended");                                                // the old deck no longer drives the player
+    expect(posted(calls, "/api/player/stream")).toHaveLength(2);
+  });
+
+  it("drops the buffered track when the queue moves elsewhere", async () => {
+    const calls = await openAlbum();
+    fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
+    await waitFor(() => expect(audio()?.paused).toBe(false));
+    audio().currentTime = 175;
+    audio().fire("timeupdate");
+    await waitFor(() => expect(FakeAudio.made[1]?.src).toContain("id-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Play Cool" }));             // not the buffered one
+    await waitFor(() => expect(audio().src).toContain("id-2"));
+    expect(posted(calls, "/api/player/stream")).toHaveLength(3);
+    expect(FakeAudio.made.filter((d) => !d.paused).map((d) => d.src)).toEqual([audio().src]);
   });
 
   it("on an iPhone plays plain <audio>, which keeps playing in the background, until the EQ needs Web Audio", async () => {
