@@ -24,6 +24,16 @@ describe("for you", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/suggest/artist/20/dismiss")).toBe(true));
   });
 
+  it("says why there are no songs yet, and lets an administrator check now", async () => {
+    const calls = mockApi({ ...base, "GET /api/suggest": reply({ ...on, songs_enabled: true, songs: [], status: { more_to_do: false, last_error: "Deezer is unreachable (Timeout)" } }),
+      "POST /api/releases/refresh": { ok: true, started: true } });
+    renderApp(<App />, { route: "/" });
+    await screen.findByText(/Deezer is unreachable \(Timeout\)/);
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    await screen.findByText(/Checking your artists/);
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/releases/refresh")).toBe(true);
+  });
+
   it("a switched-off part is not shown, and everything off says so", async () => {
     mockApi({ ...base, "GET /api/suggest": reply({ ...on, gaps_enabled: false, gaps: [] }) });
     renderApp(<App />, { route: "/" });

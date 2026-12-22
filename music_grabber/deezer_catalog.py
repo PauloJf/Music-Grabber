@@ -121,7 +121,11 @@ def track_by_isrc(isrc: str) -> dict:
 # unreachable" rather than show an empty result that looks like "no such artist".
 
 class CatalogError(Exception):
-    """Deezer could not be reached or answered with an error."""
+    """Deezer could not be reached or answered with an error (``no_data``: only that it has nothing there)."""
+
+    def __init__(self, message: str = "", no_data: bool = False):
+        super().__init__(message)
+        self.no_data = no_data
 
 
 def _call(path: str, params: Optional[dict] = None) -> dict:
@@ -131,7 +135,7 @@ def _call(path: str, params: Optional[dict] = None) -> dict:
         raise CatalogError(f"Deezer is unreachable ({type(exc).__name__})") from None
     err = d.get("error") if isinstance(d, dict) else None
     if err:
-        raise CatalogError(err.get("message") or "Deezer returned an error")
+        raise CatalogError(err.get("message") or "Deezer returned an error", no_data=err.get("code") == 800)
     return d
 
 
@@ -243,8 +247,14 @@ def artist_albums(dz_id: str, limit: int = 100) -> list:
 
 
 def artist_radio(dz_id: str) -> list:
-    """Deezer's mix of songs around an artist: its own and similar artists'."""
-    return [track_view(x) for x in _call(f"artist/{dz_id}/radio").get("data", []) if x and x.get("id")]
+    """Deezer's mix of songs around an artist: its own and similar artists'. Empty when it has none."""
+    try:
+        data = _call(f"artist/{dz_id}/radio").get("data", [])
+    except CatalogError as exc:
+        if not exc.no_data:
+            raise
+        data = []
+    return [track_view(x) for x in data if x and x.get("id")]
 
 
 def artist_info(dz_id: str) -> dict:

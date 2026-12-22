@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: *Songs to try* could stay empty.** One failed Deezer lookup (it has no mix for some artists) threw away the
+  whole list, and the next try was a day later. A failed lookup is now skipped, and a short list or a failed check is
+  tried again within the hour. The empty list says what went wrong, and administrators can check again from there.
+
 ## 1.21.0 (2026-12-22)
 
 - **A page of your own: Me.** Your picture replaces your name at the top of every page and opens it: Wrapped first (it no

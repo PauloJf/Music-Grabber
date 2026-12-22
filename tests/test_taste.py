@@ -139,6 +139,33 @@ def test_songs_are_picked_once_a_day_and_again_when_the_source_changes(env, deez
     assert [s["title"] for s in svc.db.song_suggestions(uid)] == ["Lydia"]
 
 
+def test_one_failed_lookup_does_not_empty_the_songs_and_a_short_list_is_retried_soon(env, deezer, monkeypatch):
+    svc, ops, _ = env
+    uid = account(ops)
+    svc.releases.lb = FakeLB(songs=[{"artist": "Dauwd", "title": "Lydia"}])
+    real = dc._get
+
+    def no_mix(path, params=None):
+        if path.endswith("/radio"):
+            return {"error": {"type": "DataException", "message": "no data", "code": 800}}
+        return real(path, params)
+    monkeypatch.setattr(dc, "_get", no_mix)
+    assert svc.releases.refresh()["ok"] and svc.releases.retry_soon
+    assert [s["title"] for s in ops.suggestions(uid)["songs"]] == ["Lydia"]
+
+    asked = []
+    def down(path, params=None):
+        asked.append(path)
+        raise OSError("down")
+    monkeypatch.setattr(dc, "_get", down)
+    svc.releases.lb.songs = [{"artist": "A", "title": str(i)} for i in range(30)]
+    stats = {"failed": 0}
+    svc.releases._read_songs(stats, True)
+    people = len(svc.releases._people())
+    assert stats["failed"] == people and svc.releases.last_error and len(asked) <= 3 * people       # gives up early
+    assert [s["title"] for s in ops.suggestions(uid)["songs"]] == ["Lydia"]                          # and keeps the last ones
+
+
 def test_the_music_server_stands_in_without_listenbrainz_and_a_failure_keeps_the_last_read(env, deezer, monkeypatch):
     svc, ops, _ = env
     uid = account(ops, lb="")

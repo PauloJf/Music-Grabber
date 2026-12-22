@@ -51,6 +51,7 @@ SONGS_KEPT = 60               # ... how many, from how many recommendations and 
 SONGS_LOOKED_UP = 40
 MIX_SEEDS = 8
 SONGS_PER_ARTIST = 2
+RETRY_SECONDS = 3600          # the next pass after one that failed somewhere or left someone short of songs
 IDLE_SECONDS = 300            # how often a switched-off tracker looks at its switch
 
 
@@ -68,6 +69,7 @@ class ReleaseTracker:
         self.last_run: Optional[str] = None
         self.last_error = ""
         self.more_to_do = False
+        self.retry_soon = False
 
     @property
     def refresh_hours(self) -> float:
@@ -97,6 +99,7 @@ class ReleaseTracker:
         except Exception as exc:                                    # a bad pass must not kill the thread
             log.exception("release refresh failed")
             self.last_error = type(exc).__name__
+            self.retry_soon = True
             return {"ok": False, "error": self.last_error}
         finally:
             self._lock.release()
@@ -156,11 +159,11 @@ class ReleaseTracker:
             self._map_played(retry_before, stats)
         if self.config.get("suggest_artists", True):
             self._read_related(stats, force)
-        if self.config.get("suggest_songs", True):
-            self._read_songs(stats, force)
+        short = self._read_songs(stats, force) if self.config.get("suggest_songs", True) else False
         if self.config.get("releases_notify"):
             stats["notified"] = self._notify()
         stats["ok"] = stats["failed"] == 0                         # a partial pass is reported, and retried next time
+        self.retry_soon = short or not stats["ok"]
         if stats["ok"]:
             self.last_error = ""
         self.last_run = datetime.now(timezone.utc).isoformat()
@@ -348,23 +351,40 @@ class ReleaseTracker:
                     continue
                 self.db.save_artist_map(norm, a["name"], dz_id, conf, how, active=False, image_url=image)
 
-    def _read_songs(self, stats: dict, force: bool) -> None:
+    def _read_songs(self, stats: dict, force: bool) -> bool:
         """Pick songs to try for each person, once a day: ListenBrainz's recommendations (matched on Deezer exactly or
-        left out) alternating with Deezer's mixes around the artists they play and like most."""
+        left out) alternating with Deezer's mixes around the artists they play and like most. True when someone who
+        has artists to go by is still short of songs, so the next pass should not wait a day."""
+        short = False
         for uid in self._people():
             hours = SONGS_HOURS if len(self.db.song_suggestions(uid)) >= SONGS_ENOUGH else 1      # still learning: sooner
             if not force and time.time() - self.db.songs_read_at(uid) < hours * 3600:
                 continue
-            try:
-                songs = self._pick_songs(uid)
-            except dz.CatalogError as exc:
-                self.last_error = str(exc)
+            songs, error = self._pick_songs(uid)
+            if error and not songs:                                # Deezer is down, not out of ideas: keep the last ones
+                self.last_error = error
                 stats["failed"] += 1
-                return
+                continue
+            short = short or (len(songs) < SONGS_ENOUGH and bool(seeds(self.db, 1, uid)))
             self.db.save_song_suggestions(uid, songs)
             stats["songs"] = stats.get("songs", 0) + len(songs)
+        return short
 
-    def _pick_songs(self, uid: int) -> list[dict]:
+    def _pick_songs(self, uid: int) -> tuple[list[dict], str]:
+        """(songs, the last Deezer error or ""). A lookup that fails is left out (Deezer has no mix for some artists);
+        three in a row mean Deezer itself is failing, and no more are made."""
+        error, misses = "", 0
+
+        def ask(fn, *args, **kw) -> list:
+            nonlocal error, misses
+            if misses >= FAILURES_BEFORE_GIVING_UP:
+                return []
+            try:
+                found, misses = fn(*args, **kw), 0
+                return found
+            except dz.CatalogError as exc:
+                error, misses = str(exc), misses + 1
+                return []
         own = self.db.library_song_keys()
         picked, mixes = [], []
         name = self._listenbrainz_names().get(uid) if self.config.get("suggest_plays", True) else None
@@ -373,13 +393,13 @@ class ReleaseTracker:
                 for want in self.lb.recommended(name, limit=SONGS_LOOKED_UP):
                     if (normalize_artist(want["artist"]), normalize_title(want["title"])) in own:
                         continue
-                    hit = taste.same_song(want, dz.search("track", f"{want['artist']} {want['title']}", limit=5))
+                    hit = taste.same_song(want, ask(dz.search, "track", f"{want['artist']} {want['title']}", limit=5))
                     if hit:
                         picked.append({**hit, "source": "listenbrainz", "because": ""})
             except ListenBrainzError as exc:
                 log.warning("Could not read recommendations for account %s: %s", uid, exc)
         for s in seeds(self.db, MIX_SEEDS, uid):
-            others = [t for t in dz.artist_radio(s["dz_id"]) if t["artist_id"] != s["dz_id"]]
+            others = [t for t in ask(dz.artist_radio, s["dz_id"]) if t["artist_id"] != s["dz_id"]]
             mixes += [(s["weight"] / (1 + i / 4), {**t, "source": s["why"], "because": s["name"]}) for i, t in enumerate(others)]
         mixes = [t for _, t in sorted(mixes, key=lambda x: -x[0])]
         out, seen, per_artist = [], set(own), Counter()
@@ -392,7 +412,7 @@ class ReleaseTracker:
             out.append(t)
             if len(out) >= SONGS_KEPT:
                 break
-        return out
+        return out, error
 
     def _stars_of(self, user_id: int, url: str, **auth) -> None:
         try:
@@ -435,7 +455,7 @@ class ReleaseTracker:
         while not self._stop.is_set():
             if self.config.get("releases_enabled"):
                 self.refresh()
-                wait = 600 if self.more_to_do else self.refresh_hours * 3600
+                wait = 600 if self.more_to_do else min(self.refresh_hours * 3600, RETRY_SECONDS if self.retry_soon else 1e9)
             else:
                 wait = IDLE_SECONDS                                # off: look at the switch now and then
             self._wake.wait(wait)

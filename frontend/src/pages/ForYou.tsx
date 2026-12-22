@@ -40,6 +40,9 @@ export default function ForYou() {
   const hideArtist = useMutation({ mutationFn: ({ id, name, on }: { id: string; name: string; on: boolean }) => put(`/api/artist-prefs/${id}`, { hide_suggestions: on, name }),
     onSuccess: (_d, v) => { toast.push({ kind: "ok", text: v.on ? `No more suggestions for ${v.name}` : `${v.name} is back`, action: v.on ? { label: "Undo", run: () => hideArtist.mutate({ ...v, on: false }) } : undefined }); refresh(); }, onError: fail });
 
+  const isAdmin = useMe().data?.user.role === "admin";
+  const check = useMutation({ mutationFn: () => post("/api/releases/refresh"), onError: fail,
+    onSuccess: () => toast.push({ kind: "ok", text: "Checking your artists. Come back in a few minutes." }) });
   const [allSongs, setAllSongs] = useState(false);
   const d = q.data;
   if (d && !d.enabled) return <Navigate to="/discover" replace />;          // the home page only exists while this is on
@@ -60,7 +63,11 @@ export default function ForYou() {
         <section>
           <div className="sectionhead"><h2>Songs to try</h2></div>
           {!d.songs?.length
-            ? <Empty title="Nothing yet">Songs are picked once a day, after the first pass over your artists{d.status?.more_to_do ? " (still working through them)" : ""}.</Empty>
+            ? <Empty title="Nothing yet">
+              {d.status?.last_error ? <>The last check had a problem: {d.status.last_error}. It tries again within the hour.</>
+                : d.status?.more_to_do ? "Still working through your artists; songs come after that." : "Songs are picked in the background, after a check of all your artists."}
+              {isAdmin && <div style={{ marginTop: 12 }}><button className="btn sm" disabled={check.isPending} onClick={() => check.mutate()}>Check now</button></div>}
+            </Empty>
             : <ul className="list">{(allSongs ? d.songs : d.songs.slice(0, SONGS)).map((t) => (
               <TrackRow key={t.dz_id} track={t} note={songWhy(t)} actions={
                 <button className="btn quiet icon sm" aria-label={`Not interested in ${t.title}`} title="Not interested" onClick={() => dismiss.mutate({ kind: "song", id: t.dz_id, on: true })}><X width={16} height={16} /></button>} />))}</ul>}

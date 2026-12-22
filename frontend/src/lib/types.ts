@@ -154,7 +154,7 @@ export interface Suggestions {
   enabled: boolean; gaps_enabled: boolean; artists_enabled: boolean; gaps: AlbumGap[]; artists: SuggestedArtist[];
   songs_enabled?: boolean; songs?: SuggestedSong[]; played?: PlayedArtist[];
   based_on?: { plays: number; source: "listenbrainz" | "server" | ""; top: string[]; likes: boolean };
-  status: { more_to_do: boolean } | null;
+  status: { more_to_do: boolean; last_error?: string } | null;
 }
 export interface SuggestHidden {
   artists: { dz_artist_id: string; name: string; hide_suggestions?: number }[];
