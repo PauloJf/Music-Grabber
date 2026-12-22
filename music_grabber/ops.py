@@ -343,7 +343,8 @@ class Ops:
             raise OpsError("spotify_auth", str(exc), 401) from None
         except SpotifyError as exc:
             raise OpsError("spotify_error", str(exc), 502) from None
-        return {"ok": True, **self.playlists_list(), "queue": self.db.get_queue_counts()}
+        return {"ok": True, "error": "" if pid is not None else self.svc.sync.last_error,
+                **self.playlists_list(), "queue": self.db.get_queue_counts()}
 
     def enqueue_missing(self, pid: int) -> dict:
         self._playlist(pid)

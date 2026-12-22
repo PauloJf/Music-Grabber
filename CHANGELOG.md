@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed: "synced 74 d ago" on a playlist that syncs all the time.** The time shown was when the playlist last
+  changed on Spotify; it is now when it was last checked successfully.
+- **Fixed: a playlist that could not be synced failed silently.** Its error was cleared at the end of the same sync, and
+  *Sync* answered "Synced". The Playlists page now names the playlist and the reason, and *Sync* reports the failure.
+
 ## 1.20.0 (2026-12-22)
 
 - **Suggestions follow what you listen to.** *For you* now goes by what each account played in the last three months

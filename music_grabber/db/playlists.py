@@ -76,6 +76,12 @@ class PlaylistsMixin:
                      "duration_ms", "isrc", "track_no", "disc_no", "year", "cover_url",
                      "added_at", "norm_title", "norm_artist", "spotify_track_id")
 
+    def mark_playlist_checked(self, playlist_id: int) -> None:
+        """A sync got through, whether or not the playlist had changed."""
+        with self._connect() as conn:
+            conn.execute("UPDATE playlists SET last_synced_at=? WHERE id=?",
+                         (datetime.now(timezone.utc).isoformat(), playlist_id))
+
     def sync_playlist_tracks(self, playlist_id: int, tracks: list[dict]) -> tuple[int, int]:
         """Diff incoming source tracks against stored rows, keyed by source_track_id.
 

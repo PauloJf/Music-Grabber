@@ -65,12 +65,18 @@ class SpotifySync(threading.Thread):
         with self._lock:
             self._refresh_index()
             playlists = self.db.get_enabled_playlists()
+            errors = []
             for pl in playlists:
                 if self._stop.is_set():
                     break
-                self._sync_one(pl)
+                try:
+                    self._sync_one(pl)
+                except SpotifyAuthError:
+                    raise
+                except SpotifyError as exc:              # one bad playlist does not stop the others
+                    errors.append(f"{pl.get('name') or pl['spotify_id']}: {exc}")
             self.last_synced_epoch = time.time()
-            self.last_error = ""
+            self.last_error = "; ".join(errors)
         self._synced()
 
     def _refresh_index(self):
@@ -117,6 +123,7 @@ class SpotifySync(threading.Thread):
                          meta["name"], len(tracks), added, removed)
             # Always re-match: the library changes even when the playlist doesn't.
             self._match_playlist(pl["id"])
+            self.db.mark_playlist_checked(pl["id"])
         except SpotifyAuthError as exc:
             self.last_error = str(exc)
             log.error("Spotify disconnected during sync: %s", exc)
@@ -134,6 +141,7 @@ class SpotifySync(threading.Thread):
         except SpotifyError as exc:
             self.last_error = str(exc)
             log.warning("Playlist sync error (%s): %s", pl.get("name"), exc)
+            raise
 
     def queue_paused(self) -> bool:
         """Is automatic queueing held back because the library index looks unmounted?"""

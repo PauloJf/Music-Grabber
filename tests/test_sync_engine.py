@@ -222,3 +222,23 @@ def test_service_uses_library_dir_for_the_filesystem_index(tmp_path):
                               "library_dir": str(lib)}, db)
     assert service.index.root == str(lib) and service.index.source.root == str(lib)
     assert not os.path.exists(tmp_path / "raw")      # constructing creates nothing
+
+
+def test_an_unchanged_playlist_still_counts_as_synced_and_a_failing_one_does_not(db):
+    from music_grabber.spotify import SpotifyError
+    from test_ops import FakeClient
+    client = FakeClient()
+    pid = db.add_playlist("PL1", "Road Trip", "", 1)
+    db.update_playlist_sync(pid, "s", "Road Trip", "", 1)                     # same snapshot: nothing changed
+    old = "2026-01-01T00:00:00+00:00"
+    with db._connect() as conn:
+        conn.execute("UPDATE playlists SET last_synced_at=?", (old,))
+    sync = _sync(db, client)
+    client.raise_on_meta = SpotifyError("not found")
+    sync.sync_all()
+    assert db.get_playlist(pid)["last_synced_at"] == old and sync.last_error == "Road Trip: not found"
+    with pytest.raises(SpotifyError):
+        sync.sync_playlist(pid)                                               # asked for by hand: say so
+    client.raise_on_meta = None
+    sync.sync_all()
+    assert db.get_playlist(pid)["last_synced_at"] > old and sync.last_error == ""
