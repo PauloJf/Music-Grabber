@@ -398,6 +398,20 @@ The web UI can play your own library through your Subsonic server, Navidrome:
   `{url, username, password}` (an empty password keeps the saved one; `400 bad_login` when Navidrome refuses it), and
   remove your login; `POST /api/me/navidrome/test` checks the same fields without saving them (the Test button).
 
+## Me: your listening, week by week
+
+What you listened to this week, and every week before it back to the start of last year, per account. It reads the same
+ListenBrainz history as Wrapped (below), so it only needs the account's ListenBrainz user name. It is on the *Me* page,
+behind your picture in the header, together with Wrapped, your photo and the way to Account.
+
+- **A week** runs Monday to Sunday (Europe/Lisbon): minutes and plays, plays per day and hour, top 5 artists and albums, the
+  top 10 tracks (played from your library when you have them), and artists with no earlier play in the years read.
+- **Compared** with the week before; a week still in progress is compared with the same point of that week.
+- **Photo:** cropped and shrunk to 256 px in the browser (which drops location data) and kept in the database;
+  `PUT /api/me/avatar` with `{image: "data:image/jpeg;base64,…"}`, or an empty `image` to remove it.
+- **API:** `GET /api/weeks` (one line per week with plays, newest first; `202` while the first read runs),
+  `GET /api/weeks/<monday>` (or `current`), `POST /api/weeks/refresh`.
+
 ## Wrapped
 
 A Spotify-style year in review, built from your [ListenBrainz](https://listenbrainz.org) history, per account. Add your
@@ -405,7 +419,7 @@ ListenBrainz user name on the Wrapped page or on Account; ListenBrainz listens a
 nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBrainz setting) or from Navidrome (its
 "Scrobble to ListenBrainz" setting) count once they reach ListenBrainz.
 
-- **When:** the current year opens on 1 December (Europe/Lisbon) and gets a Wrapped tab for the month. Earlier years
+- **When:** the current year opens on 1 December (Europe/Lisbon) and is on top of the *Me* page. Earlier years
   with plays on ListenBrainz are always at `/wrapped/<year>`.
 - **What:** minutes and plays, distinct tracks/artists/albums, top 10 artists (with the Deezer photo when New releases
   has matched them) and tracks, top 5 albums (Cover Art Archive), month-by-month and hour-of-day bars, the longest daily

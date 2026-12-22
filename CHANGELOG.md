@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A page of your own: Me.** Your picture replaces your name at the top of every page and opens it: Wrapped first (it no
+  longer takes a tab in December), then your listening week by week, then *Account settings*. Add a photo there, or keep
+  your initial.
+- **Your listening, week by week.** This week's minutes and plays against the week before, each day, your top artists,
+  tracks and albums, and artists new to you, with a list of the previous weeks back to the start of last year. It reads
+  your ListenBrainz history, like Wrapped.
+- **Fixed: Wrapped could say "Reading…" forever** when ListenBrainz could not be read; it now shows the error.
 - **Fixed: "synced 74 d ago" on a playlist that syncs all the time.** The time shown was when the playlist last
   changed on Spotify; it is now when it was last checked successfully.
 - **Fixed: a playlist that could not be synced failed silently.** Its error was cleared at the end of the same sync, and

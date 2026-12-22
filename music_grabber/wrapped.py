@@ -29,6 +29,7 @@ FINAL_AFTER = timedelta(days=7)      # a year is frozen a week after it ends
 FULL_EVERY = timedelta(hours=24)
 TOPUP_EVERY = timedelta(minutes=30)
 YEARS_TTL = timedelta(hours=12)
+RETRY_AFTER = timedelta(minutes=1)   # a failed read is reported this long before a visit starts another
 CACHE_VERSION = 2                    # 2: listens carry artist MBIDs (for fan ranks); older caches are re-read
 MORE_VERSION = 1                     # bump to look up the extra cards' data again for every cached year
 FAN_CANDIDATES = 8                   # top artists whose ListenBrainz listener ranks are looked up
@@ -286,6 +287,8 @@ class WrappedService:
             job = self._jobs.get(key)
             if job and job["state"] == "running":
                 return dict(job)
+            if job and job["state"] == "error" and not force and self.clock() - job["at"] < RETRY_AFTER:
+                return dict(job)                 # pages poll: starting over at once would hide the error for good
             mode = self._due(user, year, force)
             if not mode:
                 return dict(job) if job else None
@@ -298,10 +301,10 @@ class WrappedService:
             self._fetch(user, year, mode, job)
             job["state"] = "done"
         except ListenBrainzError as exc:
-            job.update(state="error", error=str(exc))
+            job.update(at=self.clock(), error=str(exc), state="error")
         except Exception as exc:  # pragma: no cover - a bug must not kill the thread silently
             log.exception("Wrapped fetch for %s %s failed", user, year)
-            job.update(state="error", error=f"{type(exc).__name__}: {exc}")
+            job.update(at=self.clock(), error=f"{type(exc).__name__}: {exc}", state="error")
 
     def _fetch(self, user: str, year: int, mode: str, job: dict) -> None:
         start_dt, end_dt = window(year, self.tz)

@@ -21,6 +21,7 @@ const Account = lazyPage(() => import("./pages/Account"), (m) => m.default);
 const Help = lazyPage(() => import("./pages/Help"), (m) => m.default);
 const Inbox = lazyPage(() => import("./pages/Inbox"), (m) => m.default);
 const Settings = lazyPage(() => import("./pages/Settings"), (m) => m.default);
+const Me = lazyPage(() => import("./pages/Me"), (m) => m.default);
 const Wrapped = lazyPage(() => import("./pages/Wrapped"), (m) => m.default);
 const server = () => import("./pages/ServerLibrary");
 const ServerAlbumPage = lazyPage(server, (m) => m.ServerAlbumPage);
@@ -71,6 +72,8 @@ function Authed() {
         <Route path="/playlists" element={<Playlists />} />
         <Route path="/playlists/owned" element={<Owned />} />
         <Route path="/playlists/:id" element={<PlaylistDetail />} />
+        <Route path="/me" element={<Me />} />
+        <Route path="/me/:start" element={<Me />} />
         <Route path="/wrapped" element={<Wrapped />} />
         <Route path="/wrapped/:year" element={<Wrapped />} />
         <Route path="/wrapped/:year/story" element={<Wrapped />} />

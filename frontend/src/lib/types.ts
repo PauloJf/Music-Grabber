@@ -128,6 +128,8 @@ export interface QueueResult { ok: boolean; queued: number; item_ids: number[]; 
 /** An account's own Navidrome login. The password is never sent back: only whether one is saved. */
 export interface NavidromeLogin { url: string; username: string; password_set: boolean; default_url: string; updated_at?: string | null }
 export interface User { id: number | null; username: string; role: "admin" | "user"; prefs: { theme?: "system" | "light" | "dark"; preview_volume?: number; listenbrainz_user?: string }; created_at?: string | null; last_login?: string | null;
+  /** Their photo as a data: URL, "" without one (only on /api/me). */
+  avatar?: string;
   /** The BPM Tagger account their music goes to (admin's People list only). */
   tagger_account?: string | null; tagger_source?: "manual" | "library_login" | null }
 export interface TaggerAccount { owner: string; username: string; role: string; enabled: boolean; whole_pool: boolean }
@@ -197,6 +199,18 @@ export interface Wrapped {
   on_repeat?: { title: string; artist: string; plays: number; date: string }; first_listen?: { title: string; artist: string; at: string };
   social?: WrappedSocial;
   more?: WrappedMore | null;
+}
+// ── Insights: week by week ─────────────────────────────────────────────────────
+export interface WeekLine { start: string; end: string; plays: number; minutes: number; top_artist: string }
+export interface WeekList {
+  listenbrainz_user: string; state: "ready" | "fetching" | "error"; current: string; reading: boolean; fetched: number; error: string;
+  updated_at: string; weeks: WeekLine[];
+}
+/** ``previous`` is the week before; for the week in progress, only up to the same point. */
+export interface Week {
+  start: string; end: string; in_progress: boolean; state: "ready" | "fetching" | "error"; error: string;
+  stats?: Wrapped; tracks?: WrappedTopTrack[]; previous?: { plays: number; minutes: number } | null;
+  new?: { count: number; since: string; top: { name: string; plays: number }[] } | null;
 }
 export interface WrappedShare { name: string; share: number; plays?: number; code?: string }
 export interface WrappedMore {

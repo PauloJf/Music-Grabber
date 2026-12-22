@@ -9,6 +9,7 @@ const SECTIONS = [
   ["inbox", "Queue and Inbox"],
   ["playlists", "Watching Spotify playlists"],
   ["listen", "Listening to your library"],
+  ["insights", "Me: your weeks"],
   ["wrapped", "Wrapped"],
   ["account", "Accounts and people"],
   ["settings", "Settings"],
@@ -101,15 +102,20 @@ export default function Help() {
           <p>The queue is kept on your music server as well: another browser with no queue of its own starts from it, and <i>From another device</i> in the queue takes over the one another device or Subsonic app saved last. Tracks of ten minutes or more remember where you stopped. <i>Streaming</i> in the sound panel lowers the quality (the server converts to MP3) to use less data; seeking such a track takes a moment while the server starts again from there.</p>
         </Section>
 
+        <Section id="insights" title="Me: your weeks">
+          <p><Link to="/me">Me</Link> (your picture at the top of every page) opens with your Wrapped, then shows what you listened to this week, Monday to Sunday: minutes and plays, how that compares with the week before (up to the same day and time while the week is still going), each day, your top artists, tracks and albums, and the artists that were new to you. The tracks you have in your library can be played from there, and the others can be looked up. Below it are the <b>previous weeks</b>, back to the start of last year; tap one to open it.</p>
+          <p>It reads the same <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a> history as Wrapped, so it needs your ListenBrainz user name, and the first visit takes a minute or so. New plays show up within half an hour, or with <i>Refresh</i>.</p>
+        </Section>
+
         <Section id="wrapped" title="Wrapped">
-          <p><Link to="/wrapped">Wrapped</Link> is your year of listening: minutes, top artists, tracks and albums, your busiest month and hour, your longest streak, and how much of it Music Grabber filed. It reads your plays from <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a>, so add your ListenBrainz user name on the Wrapped page or on <Link to="/account">Account</Link> (listens there are public: no password needed). This year's Wrapped opens on 1 December and gets its own tab for the month; earlier years are always on the page. The first visit to a year reads it from ListenBrainz, which takes a minute for a busy year. <i>Refresh</i> reads it again, for example after importing older plays.</p>
+          <p><Link to="/wrapped">Wrapped</Link> is your year of listening: minutes, top artists, tracks and albums, your busiest month and hour, your longest streak, and how much of it Music Grabber filed. It reads your plays from <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a>, so add your ListenBrainz user name on the Wrapped page or on <Link to="/account">Account</Link> (listens there are public: no password needed). This year's Wrapped opens on 1 December and is on top of your <Link to="/me">Me</Link> page; earlier years are always on the page. The first visit to a year reads it from ListenBrainz, which takes a minute for a busy year. <i>Refresh</i> reads it again, for example after importing older plays.</p>
           <p>A minute or two later, more cards appear: your <b>sonic age</b> (how old your music sounds), how many <b>genres</b> you played and what kind of listener that makes you, the <b>languages</b> your albums are sung in, <b>where your music is from</b>, your <b>discoveries</b> (artists new to you that year), your longest <b>listening session</b>, and <b>a song from your soulmate</b>, the closest listener to you on ListenBrainz. These come from ListenBrainz and MusicBrainz; a card is left out when they know too little about your plays.</p>
           <p><i>Play your year</i> shows it as a full-screen story with previews of your top songs: tap the right side for the next card and the left side to go back, hold to pause, and swipe down (or press Escape) to close. It also tells you which artist you are the biggest fan of on ListenBrainz, who your taste twins are there, and how close your year was to the other people here who added a ListenBrainz name.</p>
         </Section>
 
         <Section id="account" title="Accounts and people">
           <ul>
-            <li>On <Link to="/account">Account</Link> (your name in the header) you can pick a light or dark theme, set the preview volume and change your password. Changing it signs your other devices out.</li>
+            <li>On <Link to="/me">Me</Link> (your picture in the header) you can add a photo. On <Link to="/account">Account settings</Link>, a button there, you can pick a light or dark theme, set the preview volume and change your password. Changing it signs your other devices out.</li>
             <li><b>Administrators</b> can also add people, make someone an administrator or a regular user, reset a password and delete an account. Regular users can search, queue and handle the Inbox, but can't open Settings.</li>
             <li>Forgot the only administrator's password? On the server run <code>python -m music_grabber users passwd NAME</code>.</li>
           </ul>

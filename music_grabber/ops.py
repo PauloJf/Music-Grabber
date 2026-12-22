@@ -13,7 +13,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from html import unescape
 from typing import Optional
@@ -175,6 +175,7 @@ class Ops:
         self.covers = CoverCache(config.get("library_dir") or config.get("music_dir") or "",
                                  os.path.join(os.path.dirname(os.path.abspath(config["db_path"])), "covers"))
         self._wrapped = None                             # WrappedService, made on first use
+        self._weekly = None                              # Weeks, over the same service
         self._media: dict = {}                           # (ListenBrainz user, year) -> (when, Deezer previews/photos)
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
@@ -729,6 +730,15 @@ class Ops:
         self.db.set_user_password(user_id, accounts.hash_password(new))
         self.db.delete_user_sessions(user_id, keep_token)          # other devices sign in again
         return {"ok": True}
+
+    def avatar_set(self, user_id: int, image) -> dict:
+        """Save the account's photo (a small JPEG or PNG ``data:`` URL), or remove it with an empty one."""
+        try:
+            data = accounts.clean_avatar(image) if image else ""
+        except ValueError as exc:
+            raise OpsError("invalid_image", str(exc)) from None
+        self.db.set_avatar(user_id, data)
+        return {"ok": True, "avatar": data}
 
     def prefs_update(self, user_id: int, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes:
@@ -1388,7 +1398,7 @@ class Ops:
         from .wrapped import is_open, opens_on
         lb_user = self._lb_user(user_id)
         if not lb_user:
-            raise OpsError("no_listenbrainz_user", "add your ListenBrainz user name on the Wrapped page or in Account", 409)
+            raise OpsError("no_listenbrainz_user", "add your ListenBrainz user name on your Me page or in Account", 409)
         try:
             year = int(year)
         except (TypeError, ValueError):
@@ -1412,6 +1422,12 @@ class Ops:
         ranked = self.wrapped.top_tracks(lb_user, year, n)
         if ranked is None:
             return {"state": "fetching", "year": year, "tracks": [], "found": 0, "missing": 0}
+        tracks = self._in_library(ranked)
+        found = sum(1 for t in tracks if t["play"])
+        return {"state": "ready", "year": year, "tracks": tracks, "found": found, "missing": len(tracks) - found}
+
+    def _in_library(self, ranked: list[dict]) -> list[dict]:
+        """Ranked listens (``rank_tracks``), each with ``play``: the library file the player can play, or None."""
         tracks = []
         for i, t in enumerate(ranked, 1):
             path = library_match({"title": t["title"], "artist": t["artist"], "album": t["album"],
@@ -1419,8 +1435,39 @@ class Ops:
             row = self.db.library_track(path) if path else None
             tracks.append({"rank": i, "title": t["title"], "artist": t["artist"], "plays": t["plays"],
                            "cover_url": t["cover_url"], "play": self._play_view(row) if row else None})
-        found = sum(1 for t in tracks if t["play"])
-        return {"state": "ready", "year": year, "tracks": tracks, "found": found, "missing": len(tracks) - found}
+        return tracks
+
+    # ── listening insights: week by week, from the same listens ───────────────
+    @property
+    def weekly(self):
+        if self._weekly is None or self._weekly.w is not self.wrapped:
+            from .weekly import Weeks
+            self._weekly = Weeks(self.wrapped)
+        return self._weekly
+
+    def weeks(self, user_id: int, refresh: bool = False) -> dict:
+        """The weeks with plays, newest first, back to the start of last year."""
+        lb_user = self._lb_user(user_id)
+        if not lb_user:
+            return {"listenbrainz_user": "", "state": "ready", "weeks": [], "current": self.weekly.current().isoformat(),
+                    "reading": False, "fetched": 0, "error": "", "updated_at": ""}
+        return {"listenbrainz_user": lb_user, **self.weekly.listing(lb_user, force=refresh)}
+
+    def week(self, user_id: int, start) -> dict:
+        """One week's numbers. ``start`` is its Monday (YYYY-MM-DD) or ``current``."""
+        lb_user = self._lb_user(user_id)
+        if not lb_user:
+            raise OpsError("no_listenbrainz_user", "add your ListenBrainz user name on your Me page or in Account", 409)
+        try:
+            day = self.weekly.current() if start == "current" else date.fromisoformat(str(start))
+        except ValueError:
+            raise OpsError("invalid_week", "a week is named by its Monday, as YYYY-MM-DD") from None
+        if day.weekday() != 0 or not self.weekly.first() <= day <= self.weekly.current():
+            raise OpsError("invalid_week", "no such week: it must be a Monday, from last year up to now", 404)
+        out = self.weekly.week(lb_user, day)
+        if out["state"] == "ready":
+            out["tracks"] = self._in_library(out["tracks"])
+        return {"listenbrainz_user": lb_user, **out}
 
     def wrapped_media(self, user_id: int, year) -> dict:
         """Sound and pictures for the story: a Deezer preview and cover for the top tracks, a photo for the top
