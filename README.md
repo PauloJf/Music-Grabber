@@ -200,9 +200,9 @@ builds it; from a checkout: `cd frontend && npm ci && npm run build` (`npm run d
 Set `API_TOKEN` and the API listens on `API_PORT`. Every `/api/*` call needs
 `Authorization: Bearer <token>`; there are no cookies and no CSRF surface. Routes mirror the CLI:
 `GET /api/status`; `/api/playlists` (`POST {"value": url}`, `PATCH {"enabled": false}`, `DELETE`,
-`POST /api/playlists/<id>/sync`, `/enqueue-missing`); `POST /api/sync`; `/api/queue` and
-`/api/queue/<id>/{retry,cancel,priority}`; `/api/inbox` and `/api/inbox/<id>/{choose,search,research,skip}`;
-`/api/browse/{search,artist/<id>,album/<id>,queue,undo}` (catalogue + queueing) and `/api/activity`; accounts: `/api/auth/{state,login,setup,logout}`, `/api/me`, `/api/users` (admin); `/api/settings` (secrets come back masked); `/api/spotify/*`; `GET /api/library?q=&limit=&offset=` (the tracks the index knows), `GET /api/library/{artists,artist?name=,albums,album?artist=&album=}` (browse by name), `GET /api/library/related?path=` (its Deezer artist, album and related artists), `POST /api/library/refresh`; `/api/keys` (admin; see below); `/api/releases`, `/api/suggest`, `/api/artist-prefs/<deezer artist id>` (new releases and suggestions, below); open:
+`POST /api/playlists/<id>/sync`, `/enqueue-missing`); `POST /api/sync`; `/api/queue` (`?status=`, a status or `unfinished`) and
+`/api/queue/<id>/{retry,cancel,rematch,priority}` (`rematch` sends it to the Inbox to choose another version; `{"priority": "front"}` puts it first), `POST /api/queue/cancel-waiting`; `/api/inbox` and `/api/inbox/<id>/{choose,search,research,skip}`;
+`/api/browse/{search,artist/<id>,album/<id>,track/<id>/preview,queue,undo}` (catalogue + queueing) and `/api/activity`; accounts: `/api/auth/{state,login,setup,logout}`, `/api/me`, `/api/users` (admin); `/api/settings` (secrets come back masked); `/api/spotify/*`; `GET /api/library?q=&limit=&offset=` (the tracks the index knows), `GET /api/library/{artists,artist?name=,albums?limit=&offset=&sort=,album?artist=&album=}` (browse by name; albums sort by `title`, `artist`, `newest` or `oldest`), `GET /api/library/related?path=` (its Deezer artist, album and related artists), `POST /api/library/refresh`; `/api/keys` (admin; see below); `/api/releases`, `/api/suggest`, `/api/artist-prefs/<deezer artist id>` (new releases and suggestions, below); open:
 `GET /healthz` (just `{"ok": true}`) and the Spotify `/callback` (which only accepts a single-use `state` this instance
 issued). Errors are `{"error": "<code>", "message": "..."}` with a matching HTTP status. Publish
 the port on loopback only, and put TLS in front before exposing it further. Ten wrong tokens in a minute
@@ -238,7 +238,7 @@ curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"   -d '{
 - `GET /api/v1/search?q=&type=track|artist|album`, `/artist/<id>`, `/album/<id>`: the Discover data.
 - `GET /api/v1/stats` (scope `stats`): flat JSON for a dashboard such as Glance's `custom-api` widget, see
   [Stats for dashboards](#stats-for-dashboards).
-- `GET /api/v1/suggestions` (`gaps` and `artists`, each empty when its switch is off) and
+- `GET /api/v1/suggestions` (`songs`, `artists` and `gaps`, each empty when its switch is off) and
   `GET /api/v1/releases?days=`: read-only, the unfiltered view (no account's hides or dismissals apply).
 
 The queue shows who asked ("requested by BPM Tagger for ana"); downloads queued from the web UI show the
@@ -265,8 +265,8 @@ python -m music_grabber users passwd alice              # also the way back afte
 runtime: `output_format`, `path_template`, `provider_order`, `deezer_quality`, `deezer_arl`,
 `auto_accept_threshold`, `ask_threshold`, `grab_dry_run`, `lyrics_enabled`, `write_spotify_id_tag`, `fill_metadata`,
 `spotify_sync_minutes`, `grab_workers`, `ntfy_url`, `ntfy_topic`, `ntfy_notify_done`,
-`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_stars`,
-`bpm_tagger_url`, `bpm_tagger_api_key`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
+`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_songs`,
+`suggest_stars`, `suggest_plays`, `bpm_tagger_url`, `bpm_tagger_api_key`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
 and applied to the running instance without a restart (`grab_workers` and `spotify_sync_minutes`
 need one, and so does `bpm_tagger_url` with `ANALYSIS=api`). Settings saved this way override the environment
 from then on. Credentials that come from the environment (Spotify secret, API token, library/hook keys) are
@@ -324,18 +324,34 @@ out in the last 90 days, newest first. Queue a whole album from its page as usua
 - `python -m music_grabber releases [list|refresh]` and `GET /api/releases` do the same from a script;
   `POST /api/releases/refresh` (administrators) checks now.
 
-**For you** (the same background pass, its own page) adds two lists, each with its own switch:
+**For you** (the same background pass, its own page) adds three lists, each with its own switch:
+
+- **Songs to try** (up to 60, picked once a day for each account): with a ListenBrainz name, its *Weekly Exploration*
+  playlist or recommendations of songs you have not played, matched on Deezer by exact artist and title or left out;
+  mixed with Deezer's radio of the artists you play and like most. At most two per artist, nothing you own.
 
 - **Albums you're missing**: albums by artists you own (3+ tracks) that nothing in your library matches, or
   that you own at most half of when Deezer gives the album's length ("you have 2 of 10"). A deluxe edition
-  counts as the album; singles and EPs are not suggested. Up to 5 per artist, newest first.
-- **Artists you may like**: Deezer's "fans also like" lists for your top 30 artists, weighted by how many
-  tracks you own and how many you **starred**: your own Navidrome stars when your account has a Navidrome login
-  (Account page), else those of the installation's library login (`LIBRARY_INDEX=opensubsonic`, BPM Tagger or
-  Navidrome). Artists
-  you own, follow, hid or dismissed never appear; each tile says who it is "because" of.
+  counts as the album; singles and EPs are not suggested. Up to 5 per artist; the artists you play and like most come first.
+- **Artists you may like**: Deezer's "fans also like" lists for your top 30 artists. Artists you own, play often, follow, hid
+  or dismissed never appear; each tile says who it is "because" of, and whether you play, like, have or follow them.
+  Artists you play a lot but have nothing of are listed on their own.
+
+What counts as **your top artists**, for all of it:
+
+- **Plays**, the last 90 days, each counting half as much for every 30 days since: your ListenBrainz listens when your
+  account has a ListenBrainz name (Account page; they are public, so no password), else the play counts of your own
+  Navidrome login, else those of the installation's library login. Navidrome only tells when an album was last played,
+  so ListenBrainz is more exact, and it also knows what you play elsewhere.
+- **Likes**: songs, albums (worth 2) and artists (worth 3) you starred on the same music server; ones from the last 90
+  days count double.
+- **Follows**, and **how many tracks you own** (which weighs half as much as plays and likes).
+
+Your ListenBrainz name is sent to ListenBrainz, and artist and song names to Deezer; nothing else leaves the server.
+
 - **Switches**, all in Settings (*New releases and suggestions*) and applied at once, no restart: the
-  master switch (`RELEASES_ENABLED`), `SUGGEST_GAPS`, `SUGGEST_ARTISTS`, `SUGGEST_STARS`. Switching a part off
+  master switch (`RELEASES_ENABLED`), `SUGGEST_GAPS`, `SUGGEST_ARTISTS`,
+  `SUGGEST_SONGS`, `SUGGEST_STARS`, `SUGGEST_PLAYS`. Switching a part off
   hides it and stops fetching what it needs (no "related" calls without the artists list, no star reads
   without the stars switch); what was already learned is kept for when you turn it back on.
 - **ntfy ping** (`RELEASES_NOTIFY`, off by default): one notification per pass listing releases not announced
@@ -610,7 +626,9 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `SUGGEST_GAPS` | `true` | suggestions: albums you are missing from artists you own (needs `RELEASES_ENABLED`; also in Settings) |
 | `SUGGEST_ARTISTS` | `true` | suggestions: artists you may like (needs `RELEASES_ENABLED`; also in Settings) |
 | `RELEASES_NOTIFY` | `false` | one ntfy ping when new releases from your artists turn up (needs `RELEASES_ENABLED` and ntfy; also in Settings) |
-| `SUGGEST_STARS` | `true` | use the songs you starred in Navidrome (your account's own login) or BPM Tagger/Navidrome (`LIBRARY_INDEX=opensubsonic`) to weight your taste; also in Settings |
+| `SUGGEST_SONGS` | `true` | suggestions: songs to try (needs `RELEASES_ENABLED`; also in Settings) |
+| `SUGGEST_PLAYS` | `true` | weigh suggestions by what each account played lately (its ListenBrainz name, else its Navidrome login); also in Settings |
+| `SUGGEST_STARS` | `true` | use the songs, albums and artists you starred in Navidrome (your account's own login) or BPM Tagger/Navidrome (`LIBRARY_INDEX=opensubsonic`) to weight your taste; also in Settings |
 | `RELEASES_REFRESH_HOURS` | `24` | how often each artist's releases are re-read |
 | `HOOK_DEBOUNCE_SECONDS` / `HOOK_MAX_WAIT_SECONDS` / `HOOK_MIN_INTERVAL_SECONDS` | `45` / `600` / `60` | hook coalescing |
 | `NTFY_URL`, `NTFY_TOPIC` | | an empty topic disables ntfy |

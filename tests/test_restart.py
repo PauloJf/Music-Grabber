@@ -42,6 +42,7 @@ class _StubService:
         self.index = type("I", (), {"source": type("S", (), {"name": "filesystem"})()})()
         self.analysis = type("A", (), {"name": "none"})()
         self.hooks = type("Hk", (), {"names": [], "close": lambda self: None})()
+        self.db = type("Db", (), {"close": lambda self: None})()
         self.pool = type("P", (), {"pipeline": type("Pl", (), {"providers": []})(), "join": lambda self, t: None})()
         self.client = type("C", (), {"status": lambda self: {"configured": False, "connected": True}})()
         self.mirror = None

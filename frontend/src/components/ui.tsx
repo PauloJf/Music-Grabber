@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { errorText, get, post } from "../lib/api";
+import { JOB_WORD, errorText, get, post } from "../lib/api";
 import { coverName, resignCover, useFreshCover } from "../lib/covers";
 import { fmtDuration, useRefreshJobs } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
@@ -33,7 +33,7 @@ function CoverOf({ src, name, cls }: { src?: string; name: string; cls: string }
 /** A cover fades in once it has loaded (a new src is a new image, so it fades in too). */
 function CoverImg({ cls, src, onBad }: { cls: string; src: string; onBad: () => void }) {
   const [ready, setReady] = useState(false);
-  return <img className={`${cls} ${ready ? "ld" : ""}`} src={src} alt="" loading="lazy" onError={onBad} onLoad={() => setReady(true)}
+  return <img className={`${cls} ${ready ? "ld" : ""}`} src={src} alt="" loading="lazy" decoding="async" onError={onBad} onLoad={() => setReady(true)}
     ref={(el) => { if (el?.complete && el.naturalWidth && !ready) setReady(true); }} />;
 }
 
@@ -70,8 +70,6 @@ export function Pill({ kind, children, title }: { kind: "ok" | "warn" | "err" | 
   return <span className={`pill ${kind}`} title={title}>{children}</span>;
 }
 
-const STATUS_WORD: Record<string, string> = { searching: "Searching", downloading: "Downloading", transcoding: "Converting", tagging: "Tagging", placing: "Filing" };
-
 /** One control that tells the whole story of a track: queue it, or see where it is. */
 export function StateControl({ track, busy }: { track: CatTrack; busy: boolean }) {
   const { queueTracks } = useQueueing();
@@ -84,8 +82,8 @@ export function StateControl({ track, busy }: { track: CatTrack; busy: boolean }
   if (s.kind === "active") {
     const pct = Math.round((s.progress || 0) * 100);
     return (
-      <div className="state row tight" title={STATUS_WORD[s.status] ?? s.status}>
-        <span className="muted" style={{ fontSize: 12 }}>{STATUS_WORD[s.status] ?? s.status}</span>
+      <div className="state row tight" title={JOB_WORD[s.status] ?? s.status}>
+        <span className="muted" style={{ fontSize: 12 }}>{JOB_WORD[s.status] ?? s.status}</span>
         <div className="ring" style={{ ["--p" as string]: pct }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span>{pct}</span></div>
       </div>
     );
@@ -108,12 +106,21 @@ export function StateControl({ track, busy }: { track: CatTrack; busy: boolean }
 
 export function PreviewButton({ track }: { track: CatTrack }) {
   const { playing, progress, toggle } = usePlayer();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
   const on = playing === track.dz_id;
+  const go = () => {
+    if (on || track.preview_url) { toggle(track.dz_id, track.preview_url); return; }
+    setBusy(true);
+    get<{ url: string }>(`/api/browse/track/${track.dz_id}/preview`)
+      .then((r) => (r.url ? toggle(track.dz_id, r.url) : toast.push({ kind: "info", text: "No preview on Deezer for this one" })))
+      .catch((e) => toast.push({ kind: "err", text: errorText(e) })).finally(() => setBusy(false));
+  };
   return (
     <div className="preview">
       <Cover src={track.cover_url} name={track.album || track.title} />
-      {track.preview_url && (
-        <button className={`pbtn ${on ? "on" : ""}`} aria-label={`${on ? "Pause" : "Preview"} ${track.title}`} aria-pressed={on} onClick={() => toggle(track.dz_id, track.preview_url)}>
+      {(track.preview_url || track.preview_later) && (
+        <button className={`pbtn ${on ? "on" : ""}`} aria-label={`${on ? "Pause" : "Preview"} ${track.title}`} aria-pressed={on} disabled={busy} onClick={go}>
           {on ? <Pause /> : <Play />}
         </button>
       )}
@@ -135,14 +142,14 @@ function RowPreview({ track }: { track: CatTrack }) {
   );
 }
 
-export function TrackRow({ track, ord, selected, onSelect, hideAlbum = false, hideArtist = false }: {
-  track: CatTrack; ord?: number; selected?: boolean; onSelect?: (on: boolean) => void; hideAlbum?: boolean; hideArtist?: boolean;
+export function TrackRow({ track, ord, selected, onSelect, hideAlbum = false, hideArtist = false, note, actions }: {
+  track: CatTrack; ord?: number; selected?: boolean; onSelect?: (on: boolean) => void; hideAlbum?: boolean; hideArtist?: boolean; note?: ReactNode; actions?: ReactNode;
 }) {
   const { pending } = useQueueing();
   const own = track.state.kind === "library";
   return (
-    <li className={`item ${own ? "dim" : ""}`} style={onSelect ? { gridTemplateColumns: "auto auto 1fr auto" } : undefined}>
-      {onSelect && <input type="checkbox" aria-label={`Select ${track.title}`} checked={!!selected} disabled={own} onChange={(e) => onSelect(e.target.checked)} />}
+    <li className={`item ${own ? "dim" : ""}`} style={onSelect ? { gridTemplateColumns: "auto auto 1fr auto" } : actions ? { gridTemplateColumns: "minmax(0, 1fr) auto" } : undefined}>
+      {onSelect && <input type="checkbox" aria-label={`Select ${track.title}`} checked={!!selected} disabled={track.state.kind !== "none"} onChange={(e) => onSelect(e.target.checked)} />}
       {ord != null ? <div className="row tight"><span className="ord">{ord}</span><RowPreview track={track} /></div> : null}
       <div className="row" style={{ flexWrap: "nowrap", minWidth: 0, gap: 12 }}>
         {ord == null && <PreviewButton track={track} />}
@@ -153,12 +160,14 @@ export function TrackRow({ track, ord, selected, onSelect, hideAlbum = false, hi
               !hideArtist && track.artist ? (track.artist_id ? <Link key="ar" to={`/artist/${track.artist_id}`}>{track.artist}</Link> : track.artist) : null,
               !hideAlbum && track.album ? (track.album_id ? <Link key="al" to={`/album/${track.album_id}`}>{track.album}</Link> : track.album) : null,
               track.duration_ms ? <span key="d" className="mono">{fmtDuration(track.duration_ms)}</span> : null,
-              !track.preview_url ? <Pill key="np" kind="mute" title={NO_PREVIEW_HINT}>No preview on Deezer</Pill> : null,
+              !track.preview_url && !track.preview_later ? <Pill key="np" kind="mute" title={NO_PREVIEW_HINT}>No preview on Deezer</Pill> : null,
             ].filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x]))}
           </div>
+          {note && <div className="s wrap">{note}</div>}
         </div>
       </div>
-      <StateControl track={track} busy={pending.has(track.dz_id)} />
+      {actions ? <div className="row tight" style={{ flexWrap: "nowrap" }}>{actions}<StateControl track={track} busy={pending.has(track.dz_id)} /></div>
+        : <StateControl track={track} busy={pending.has(track.dz_id)} />}
     </li>
   );
 }

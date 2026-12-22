@@ -5,22 +5,17 @@ import { get, post } from "../lib/api";
 import { useToast } from "../lib/toast";
 import { reducedMotion } from "../lib/motion";
 import { useFreshCover } from "../lib/covers";
-import { useMusic } from "../lib/music";
+import { useMusic, useMusicTime } from "../lib/music";
 import type { LyricLine, TrackDetails } from "../lib/types";
 import { albumPath, artistPath } from "../pages/LibraryBrowse";
 import { ChevronDown, ListIcon, LyricsIcon, Next, Pause, Play, Prev, Heart, Radio, Repeat, RepeatOne, Shuffle, Sliders, Star } from "./icons";
 import { SoundPanel, Visualizer, VolumeControl } from "./Sound";
 import QueueList from "./QueueList";
+import SeekBar from "./SeekBar";
 import { Cover } from "./ui";
 import { AddToPlaylist, DownloadButton, ShareButton } from "./ServerActions";
 import type { PlayTrack } from "../lib/music";
 import type { Repeat as RepeatMode } from "../lib/sound";
-
-/** m:ss, and 0:00 for nothing yet (the bar's times count from zero). */
-export const clock = (sec: number) => {
-  const s = Math.max(0, Math.floor(sec || 0));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-};
 
 /** The synced line being sung at `time`: the last one that has started (a hair early reads better), or -1. */
 export function activeLine(lines: LyricLine[], time: number): number {
@@ -75,7 +70,6 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
 
   if (!t) return null;
   const d = details.data?.path === t.path ? details.data : undefined;
-  const total = m.duration || (t.duration_ms ?? 0) / 1000;
   const artists = d?.artists.length ? d.artists : [t.artist].filter(Boolean);
   const owner = d?.album_artist || artists[0] || t.artist;
   const upNext = m.queue.slice(m.index + 1);
@@ -130,7 +124,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
             <button role="tab" aria-selected={side === "similar"} onClick={() => setView("similar")}>Similar</button>
           </div>
           {side === "lyrics"
-            ? <LyricsPane key={view} loading={details.isLoading} failed={details.isError} details={d} time={m.time} seek={m.seek} />
+            ? <LyricsPane key={view} loading={details.isLoading} failed={details.isError} details={d} seek={m.seek} />
             : side === "similar" ? <SimilarPane path={t.path} onLeave={onClose} />
             : <div className="np-next"><QueueList from={m.index + 1} empty="Nothing after this one." /></div>}
         </div>
@@ -138,10 +132,7 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
         <div className="np-controls">
           <Mine path={t.path} d={d} />
           <div className="np-seek">
-            <input className="pseek" type="range" min={0} max={Math.max(1, total)} step={1} value={Math.min(m.time, total || m.time)}
-              aria-label="Seek" aria-valuetext={`${clock(m.time)} of ${clock(total)}`}
-              onChange={(e) => m.seek(Number(e.target.value))} />
-            <div className="np-times num"><span>{clock(m.time)}</span><span>{m.loading ? "loading…" : clock(total)}</span></div>
+            <SeekBar times />
           </div>
           <div className="np-ctl">
             <button className={`btn quiet icon pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle /></button>
@@ -172,8 +163,9 @@ export default function NowPlaying({ onClose }: { onClose: () => void }) {
   );
 }
 
-function LyricsPane({ loading, failed, details, time, seek }:
-  { loading: boolean; failed: boolean; details?: TrackDetails; time: number; seek: (s: number) => void }) {
+function LyricsPane({ loading, failed, details, seek }:
+  { loading: boolean; failed: boolean; details?: TrackDetails; seek: (s: number) => void }) {
+  const { time } = useMusicTime();
   const box = useRef<HTMLDivElement>(null);
   const ly = details?.lyrics;
   const lines = useMemo(() => ly?.lines ?? [], [ly]);

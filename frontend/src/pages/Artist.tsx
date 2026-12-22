@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Back, Plus } from "../components/icons";
 import { Cover, ErrorState, Pill, Skeleton, Tile, TrackRow } from "../components/ui";
-import { get, put } from "../lib/api";
-import { fmtCount, hasLive } from "../lib/hooks";
+import { errorText, get, put } from "../lib/api";
+import { fmtCount, hasLive, useTitle } from "../lib/hooks";
 import { useQueueing } from "../lib/queueing";
+import { useToast } from "../lib/toast";
 import type { ArtistPref, CatAlbum, CatArtist, CatTrack } from "../lib/types";
 
 interface Page { artist: CatArtist; top: CatTrack[]; albums: CatAlbum[]; related: CatArtist[] }
@@ -19,9 +20,11 @@ function OwnNote({ a }: { a: CatAlbum }) {
 
 function ArtistPrefs({ id, name }: { id: string; name: string }) {
   const qc = useQueryClient();
+  const toast = useToast();
   const prefs = useQuery({ queryKey: ["artist-prefs"], queryFn: () => get<{ prefs: ArtistPref[] }>("/api/artist-prefs") });
   const set = useMutation({ mutationFn: (changes: object) => put(`/api/artist-prefs/${id}`, { name, ...changes }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["artist-prefs"] }); qc.invalidateQueries({ queryKey: ["releases"] }); qc.invalidateQueries({ queryKey: ["suggest"] }); } });
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["artist-prefs"] }); qc.invalidateQueries({ queryKey: ["releases"] }); qc.invalidateQueries({ queryKey: ["suggest"] }); },
+    onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
   if (!prefs.data) return null;
   const mine = prefs.data.prefs.find((p) => p.dz_artist_id === id);
   return (
@@ -42,6 +45,7 @@ export default function Artist() {
   const setKind = (k: "album" | "single") => setParams((p) => { const n = new URLSearchParams(p); if (k === "single") n.set("tab", "singles"); else n.delete("tab"); return n; }, { replace: true });
   const q = useQuery({ queryKey: ["browse", "artist", id], queryFn: () => get<Page>(`/api/browse/artist/${id}`),
     refetchInterval: (query) => (hasLive(query.state.data?.top) ? 2000 : false) });
+  useTitle(q.data?.artist.name);
   if (q.isLoading) return <><BackLink /><Skeleton /></>;
   if (q.isError) return <><BackLink /><ErrorState error={q.error} retry={() => q.refetch()} /></>;
   const { artist, top, albums, related } = q.data!;

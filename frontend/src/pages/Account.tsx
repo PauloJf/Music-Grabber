@@ -77,7 +77,7 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
         <button className="btn primary" disabled={save.isPending}>{save.isPending ? "Checking…" : "Save"}</button>
         <button type="button" className="btn" disabled={test.isPending || !username.trim() || (!password && !login.password_set)}
           onClick={() => { setError(""); setTested(""); test.mutate(); }}>{test.isPending ? "Testing…" : "Test"}</button>
-        {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => remove.mutate()}>Remove</button>}
+        {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove your Navidrome login? The player goes back to this installation's login.")) remove.mutate(); }}>Remove</button>}
       </div>
     </form>
   );
@@ -86,7 +86,7 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
 function Navidrome() {
   const login = useQuery({ queryKey: ["navidrome"], queryFn: () => get<NavidromeLogin>("/api/me/navidrome") });
   return (
-    <Section title="Navidrome" hint="Your own Navidrome user: the player here plays and scrobbles as you, and your starred songs weigh your suggestions. Without one, this installation's login is used. The password is checked with the server, kept on this server only and never shown again.">
+    <Section title="Navidrome" hint="Your own Navidrome user: the player here plays and scrobbles as you, and what you play and star there shapes your suggestions. Without one, this installation's login is used. The password is checked with the server, kept on this server only and never shown again.">
       {login.isLoading ? <Skeleton rows={2} />
         : login.isError || !login.data ? <ErrorState error={login.error} retry={() => login.refetch()} />
         : <NavidromeForm key={`${login.data.username}|${login.data.url}|${login.data.updated_at ?? ""}`} login={login.data} />}
@@ -138,7 +138,7 @@ export default function Account() {
       {via === "token"
         ? <div style={{ maxWidth: 560, marginTop: 16 }}><Banner kind="warn">You signed in with the shared API token, which has no personal profile. Sign out and sign in with an account to set preferences or a password.</Banner></div>
         : <><Preferences user={user} />
-          <Section title="Wrapped" hint="Your year of listening, read from ListenBrainz. Plays from BPM Tagger or Navidrome get there once they send them.">
+          <Section title="ListenBrainz" hint="Your plays there make your suggestions and your Wrapped. Plays from BPM Tagger or Navidrome get there once they send them.">
             <ListenBrainzName key={user.prefs.listenbrainz_user ?? ""} current={user.prefs.listenbrainz_user} />
             <div><Link to="/wrapped">Open your Wrapped</Link></div>
           </Section>

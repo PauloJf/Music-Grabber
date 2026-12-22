@@ -1,12 +1,8 @@
 """Library-index cache: what the library already has, as loaded by a LibrarySource."""
 
-import unicodedata
 from typing import Iterable, Optional
 
-
-def fold(text: str) -> str:
-    """Lower-case and strip accents, for substring matching ("Não" -> "nao")."""
-    return "".join(c for c in unicodedata.normalize("NFKD", str(text).casefold()) if not unicodedata.combining(c))
+from ..library_browse import View, fold
 
 
 class LibraryMixin:
@@ -30,6 +26,7 @@ class LibraryMixin:
             conn.executemany(
                 f"INSERT INTO library_tracks ({cols}) VALUES ({','.join('?' * len(self._LT_COLS))}) "
                 f"ON CONFLICT(path) DO UPDATE SET {updates}", vals)
+            self._bump_library(conn)
             conn.commit()
         return len(vals)
 
@@ -42,21 +39,28 @@ class LibraryMixin:
                 cur = conn.execute(
                     f"DELETE FROM library_tracks WHERE path IN ({','.join('?' * len(chunk))})", chunk)
                 n += cur.rowcount
+            if n: self._bump_library(conn)
             conn.commit()
         return n
 
-    def browse_rows(self) -> list[dict]:
-        """What the Artists and Albums views need from every cached track."""
-        with self._connect() as conn:
-            return [dict(r) for r in conn.execute(
-                "SELECT path, title, artist, album, album_artist, track_no, disc_no, year, duration_ms FROM library_tracks")]
+    # Every write to library_tracks bumps this counter in the same transaction, so a cached view knows when it is
+    # stale, also when another process (the CLI) did the writing.
+    def _bump_library(self, conn) -> None:
+        conn.execute("INSERT INTO app_counters (key, value) VALUES ('library_revision', 1) "
+                     "ON CONFLICT(key) DO UPDATE SET value = value + 1")
 
-    def library_match_rows(self) -> list[dict]:
-        """The browse columns plus the ISRC: what naming a server's song as one of our files needs."""
-        with self._connect() as conn:
-            return [dict(r) for r in conn.execute(
-                "SELECT path, title, artist, album, album_artist, track_no, disc_no, year, duration_ms, isrc "
-                "FROM library_tracks")]
+    def library_view(self) -> View:
+        """The whole library grouped for browsing, rebuilt only after it changed. Shared: never modify its rows."""
+        with self._view_lock:                        # one build at a time, the others wait for it
+            with self._connect() as conn:
+                conn.execute("BEGIN")                # the revision and the rows from one snapshot
+                r = conn.execute("SELECT value FROM app_counters WHERE key='library_revision'").fetchone()
+                rev = r[0] if r else 0
+                if self._view is None or self._view[0] != rev:
+                    self._view = (rev, View([dict(x) for x in conn.execute(
+                        "SELECT path, title, artist, album, album_artist, track_no, disc_no, year, duration_ms, isrc "
+                        "FROM library_tracks")]))
+            return self._view[1]
 
     def library_random(self, n: int) -> list[dict]:
         """Up to ``n`` cached tracks in random order (Shuffle all)."""
@@ -80,22 +84,13 @@ class LibraryMixin:
         that matched. `query`: every word must appear in the title, artist, album, album artist or
         path, ignoring case and accents ("nao" finds "Não"); no wildcards."""
         words = [fold(w) for w in (query or "").split() if w.strip()]
-        where, args = "", []
+        rows = self.library_view().listing
         if words:
-            cond = "instr(fold(COALESCE(title,'') || ' ' || COALESCE(artist,'') || ' ' || COALESCE(album,'') || ' ' || " \
-                   "COALESCE(album_artist,'') || ' ' || path), ?) > 0"
-            where = " WHERE " + " AND ".join([cond] * len(words))
-            args = words
-        with self._connect() as conn:
-            conn.create_function("fold", 1, lambda v: fold(v or ""), deterministic=True)
-            total = conn.execute(f"SELECT COUNT(*) FROM library_tracks{where}", args).fetchone()[0]
-            rows = conn.execute(
-                "SELECT path, title, artist, album, album_artist, duration_ms, year, track_no, disc_no "
-                f"FROM library_tracks{where} ORDER BY COALESCE(album_artist, artist, '') COLLATE NOCASE, "
-                "COALESCE(album, '') COLLATE NOCASE, COALESCE(disc_no, 0), COALESCE(track_no, 0), "
-                "COALESCE(title, '') COLLATE NOCASE, path LIMIT ? OFFSET ?",
-                [*args, int(limit), int(offset)]).fetchall()
-        return [dict(r) for r in rows], total
+            rows = [x for x in rows if all(w in x[0] for w in words)]
+        offset = max(0, int(offset))
+        return [{k: r[k] for k in self._LIST_COLS} for _, r in rows[offset:offset + int(limit)]], len(rows)
+
+    _LIST_COLS = ("path", "title", "artist", "album", "album_artist", "duration_ms", "year", "track_no", "disc_no")
 
     def library_has_path(self, path: str) -> bool:
         with self._connect() as conn:

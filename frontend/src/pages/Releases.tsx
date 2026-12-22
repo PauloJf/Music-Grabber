@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Empty, ErrorState, Skeleton, TileCard, TilePreview } from "../components/ui";
 import { del, errorText, get, post, put } from "../lib/api";
-import { ago } from "../lib/hooks";
+import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { ReleaseFeed, ReleasesHidden } from "../lib/types";
 
@@ -18,11 +18,12 @@ export default function Releases() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ["releases"] }); qc.invalidateQueries({ queryKey: ["artist-prefs"] }); };
   const fail = (e: unknown) => toast.push({ kind: "err", text: errorText(e) });
   const hideArtist = useMutation({ mutationFn: ({ id, name, on }: { id: string; name: string; on: boolean }) => put(`/api/artist-prefs/${id}`, { hide_releases: on, name }),
-    onSuccess: (_d, v) => { toast.push({ kind: "ok", text: v.on ? `Hiding ${v.name}` : `Showing ${v.name} again` }); refresh(); }, onError: fail });
+    onSuccess: (_d, v) => { toast.push({ kind: "ok", text: v.on ? `Hiding ${v.name}` : `Showing ${v.name} again`, action: v.on ? { label: "Undo", run: () => hideArtist.mutate({ ...v, on: false }) } : undefined }); refresh(); }, onError: fail });
   const dismiss = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => (on ? post(`/api/releases/${id}/dismiss`) : del(`/api/releases/${id}/dismiss`)),
-    onSuccess: refresh, onError: fail });
+    onSuccess: (_d, v) => { refresh(); if (v.on) toast.push({ kind: "ok", text: "Hidden", action: { label: "Undo", run: () => dismiss.mutate({ id: v.id, on: false }) } }); }, onError: fail });
   const scan = useMutation({ mutationFn: () => post("/api/releases/refresh"), onSuccess: () => toast.push({ kind: "ok", text: "Checking for new releases…" }), onError: fail });
 
+  const isAdmin = useMe().data?.user.role === "admin";
   const d = feed.data;
   return (
     <>
@@ -33,14 +34,14 @@ export default function Releases() {
       </section>
       {feed.isLoading && <Skeleton />}
       {feed.isError && <ErrorState error={feed.error} retry={() => feed.refetch()} />}
-      {d && !d.enabled && <Empty title="New releases are off">Set <span className="mono">RELEASES_ENABLED=true</span> and restart. It reads Deezer's public catalogue in the background, a few dozen artists at a time.</Empty>}
+      {d && !d.enabled && <Empty title="New releases are off">{isAdmin ? <><Link to="/settings#discovery">Turn them on in Settings</Link>. </> : "An administrator can turn them on in Settings. "}It reads Deezer's public catalogue in the background, a few dozen artists at a time.</Empty>}
       {d?.enabled && (
         <>
           <div className="row" style={{ margin: "0 0 14px", justifyContent: "space-between" }}>
             <span className="muted mono">
               {d.status ? `${d.status.mapped} of ${d.status.artists} artists matched${d.status.last_checked ? ` · checked ${ago(d.status.last_checked)}` : " · not checked yet"}${d.status.more_to_do ? " · still working through your library" : ""}` : ""}
             </span>
-            <button className="btn sm" onClick={() => scan.mutate()} disabled={scan.isPending}>Check now</button>
+            {isAdmin && <button className="btn sm" onClick={() => scan.mutate()} disabled={scan.isPending}>Check now</button>}
           </div>
           {d.status && !!d.status.library_artists && (
             <p className="muted mono" style={{ margin: "0 0 10px" }}>

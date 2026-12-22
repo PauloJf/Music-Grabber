@@ -42,6 +42,10 @@ def _meta_from_item(item: dict) -> dict:
                                      "year", "cover_url", "spotify_track_id", "genre")}
 
 
+class GrabCancelled(Exception):
+    """The item was cancelled while a worker was on it."""
+
+
 class GrabPipeline:
     # A rejected credential (expired Deezer ARL) pings ntfy at most this often
     # per provider instance; saving new credentials rebuilds the providers, so a
@@ -68,6 +72,7 @@ class GrabPipeline:
         self.on_placed = list(on_placed or [])
         self.dry_run = bool(config.get("grab_dry_run", False))
         self.grab_tmp = os.path.join(os.path.dirname(os.path.abspath(config["db_path"])), "grab_tmp")
+        self.busy: set[int] = set()         # items a worker is on right now, cancelled ones included until it notices
         self._auth_lock = threading.Lock()  # GrabPool threads share one pipeline
         self._spotify = None  # lazy SpotifyClient for ISRC backfill (shares its token cache)
         self._spotify_lock = threading.Lock()
@@ -187,6 +192,20 @@ class GrabPipeline:
                 self.db.add_grab_event(item_id, "note", note)
         return found
 
+    PROGRESS_EVERY = 1.0                      # seconds between progress writes: providers report every few kilobytes
+
+    def _progress(self, item_id):
+        """A progress callback that keeps the queue row fresh without a database write per network chunk."""
+        last = [float("-inf")]
+
+        def report(fraction):
+            now = time.monotonic()
+            if fraction >= 1 or now - last[0] >= self.PROGRESS_EVERY:
+                last[0] = now
+                self._stop_if_cancelled(item_id)
+                self.db.update_grab(item_id, progress=fraction)
+        return report
+
     def _download_with_fallback(self, item_id, candidates, tmp_dir):
         """(candidate, DownloadedFile, "") on success, else (None, None, reason)
         where reason is the last error — shown in the queue and the ntfy ping."""
@@ -200,7 +219,7 @@ class GrabPipeline:
             for _attempt in range(2):  # up to 2 attempts per candidate
                 try:
                     df = provider.download(c, tmp_dir,
-                                           progress_cb=lambda f: self.db.update_grab(item_id, progress=f))
+                                           progress_cb=self._progress(item_id))
                     return c, df, ""
                 except ProviderAuthError as exc:
                     self._auth_failed(item_id, provider, exc)
@@ -208,6 +227,7 @@ class GrabPipeline:
                     last_error = str(exc)
                     break
                 except Exception as exc:
+                    self._stop_if_cancelled(item_id)         # a provider may wrap what the progress callback raised
                     last_error = f"{c.provider}: {exc_text(exc)}"
                     log.warning("Download failed (%s/%s): %s", c.provider, c.provider_track_id,
                                 exc_text(exc))
@@ -229,6 +249,25 @@ class GrabPipeline:
 
     def process_item(self, item: dict) -> str:
         """Run one queue item through the pipeline. Returns the terminal status."""
+        self.busy.add(item["id"])
+        try:
+            return self._process(item)
+        except GrabCancelled:
+            log.info("Grab item %s was cancelled", item["id"])
+            return "skipped"
+        finally:
+            self.busy.discard(item["id"])
+
+    def _step(self, item_id: int, status: str, detail: str = "") -> None:
+        """Move on to the next stage, unless the item was cancelled meanwhile: then stop."""
+        if not self.db.transition(item_id, status, detail, unless="skipped"):
+            raise GrabCancelled
+
+    def _stop_if_cancelled(self, item_id: int) -> None:
+        if (self.db.get_grab_item(item_id) or {"status": "skipped"})["status"] == "skipped":
+            raise GrabCancelled
+
+    def _process(self, item: dict) -> str:
         item_id = item["id"]
         self._backfill_isrc(item)
         self._fill_metadata(item)
@@ -244,40 +283,42 @@ class GrabPipeline:
             if chosen_id:
                 row = self.db.get_grab_candidate(chosen_id)
                 if not row:
-                    self.db.transition(item_id, "failed", "chosen candidate no longer available")
+                    self._step(item_id, "failed", "chosen candidate no longer available")
                     return "failed"
-                self.db.transition(item_id, "downloading", "user choice")
+                self._step(item_id, "downloading", "user choice")
                 return self._download_and_finish(item, meta, [self._candidate_from_row(row)], tmp_dir)
 
             # 1 — search (honoring a user search override) + score against the real track
-            self.db.transition(item_id, "searching")
+            self._step(item_id, "searching")
             override = (item.get("search_override") or "").strip()
             search_meta = TrackMeta(title=override, artist="") if override else score_meta
             candidates = self._search_and_score(search_meta, score_meta, item_id)
             self.db.add_grab_candidates(item_id, [self._cand_row(c) for c in candidates])
             if not candidates:
-                self.db.transition(item_id, "awaiting_user", "no candidates found")
+                self._step(item_id, "awaiting_user", "no candidates found")
                 self._notify_ambiguous(item, None)
                 return "awaiting_user"
 
             best = candidates[0]
             if self.dry_run:
-                self.db.transition(item_id, "awaiting_user",
+                self._step(item_id, "awaiting_user",
                                    f"dry run — best {best.score:.2f} ({best.provider})")
                 return "awaiting_user"
             if best.score < self.auto_accept:
-                self.db.transition(item_id, "awaiting_user",
+                self._step(item_id, "awaiting_user",
                                    f"best {best.score:.2f} below auto-accept")
                 self._notify_ambiguous(item, best)
                 return "awaiting_user"
 
-            self.db.transition(item_id, "downloading")
+            self._step(item_id, "downloading")
             return self._download_and_finish(item, meta, candidates, tmp_dir)
+        except GrabCancelled:
+            raise
         except Exception as exc:
             log.exception("Grab item %s failed: %s", item_id, exc)
             self.db.update_grab(item_id, error=str(exc)[:500],
                                 attempts=(item.get("attempts") or 0) + 1)
-            self.db.transition(item_id, "failed", str(exc)[:200])
+            self._step(item_id, "failed", str(exc)[:200])
             return "failed"
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
@@ -291,21 +332,21 @@ class GrabPipeline:
             error = f"all downloads failed — {reason}" if reason else "all downloads failed"
             self.db.update_grab(item_id, error=error[:500],
                                 attempts=(item.get("attempts") or 0) + 1)
-            self.db.transition(item_id, "failed", error[:200])
+            self._step(item_id, "failed", error[:200])
             self._notify_failure(item, reason)
             return "failed"
         self.db.update_grab(item_id, provider=chosen.provider)
 
         # 3 — transcode to the single output format
-        self.db.transition(item_id, "transcoding")
+        self._step(item_id, "transcoding")
         out_path, warn = transcode(downloaded.path, tmp_dir, self.output_format, f"grab_{item_id}")
         if warn:
-            self.db.transition(item_id, "transcoding", warn)
+            self._step(item_id, "transcoding", warn)
 
         # 4 — descriptive tags + cover. Tag/cover writes are non-fatal (the audio
         #     is fine), but record any failure as a warning event so it's visible
         #     instead of buried in the logs.
-        self.db.transition(item_id, "tagging")
+        self._step(item_id, "tagging")
         tag_warn = write_track_tags(out_path, meta,
                                     spotify_id_tag=bool(self.config.get("write_spotify_id_tag", True)))
         if tag_warn:
@@ -334,7 +375,9 @@ class GrabPipeline:
         #     watcher never schedules it), then os.replace. /data and the music dir may
         #     be different filesystems, hence copy rather than rename. copy2 keeps the
         #     mtime of the staged file; nothing rewrites the file after this point.
-        self.db.transition(item_id, "placing")
+        if item.get("final_path"):
+            self.db.update_grab(item_id, final_path=None)    # another version was chosen: recovery must not take the old file for it
+        self._step(item_id, "placing")
         ext = profile_ext(self.output_format)
         rel = render(self.path_template, meta, ext)
         with _PLACE_LOCK:
@@ -348,7 +391,7 @@ class GrabPipeline:
 
         # 6 — done + notify + post-import hooks
         self.db.update_grab(item_id, progress=1.0, final_path=final)
-        self.db.transition(item_id, "done", os.path.basename(final))
+        self.db.transition(item_id, "done", os.path.basename(final))   # filed: too late to cancel
         self.db.bump_grabbed_total()   # all-time tally (survives queue cleanup)
         self._notify_done(item)
         self._after_placed(item_id, final, meta)

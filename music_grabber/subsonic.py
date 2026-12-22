@@ -11,6 +11,7 @@ import hashlib
 import logging
 import secrets
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 
 import requests
 
@@ -43,6 +44,22 @@ def has_credentials(user: str = "", password: str = "", api_key: str = "") -> bo
     return bool(api_key or (user and password))
 
 
+def get(http, url: str, *, params: Optional[dict] = None, **kwargs):
+    """``http.get`` that follows a redirect only within the same host (http to https, a trailing slash). Every account
+    may name its own server, and we hand back what it answers: it must not be able to point us at another machine."""
+    for _ in range(4):
+        resp = http.get(url, params=params, allow_redirects=False, **kwargs)
+        where = resp.headers.get("Location") if resp.status_code in (301, 302, 303, 307, 308) else None
+        if not where:
+            return resp
+        resp.close()
+        target = urljoin(url, where)
+        if urlsplit(target).scheme not in ("http", "https") or urlsplit(target).hostname != urlsplit(url).hostname:
+            raise SubsonicError("the server redirects to another address; use that address as its URL")
+        url, params = target, None                       # a redirect repeats the query it wants
+    raise SubsonicError("the server redirects too many times")
+
+
 def call(base_url: str, endpoint: str, params: Optional[dict] = None, *, user: str = "",
          password: str = "", api_key: str = "", timeout: float = 20, session=None) -> dict:
     """GET ``{base_url}/rest/{endpoint}`` and return the inner ``subsonic-response``.
@@ -50,7 +67,7 @@ def call(base_url: str, endpoint: str, params: Optional[dict] = None, *, user: s
     http = session or requests
     q = {**auth_params(user, password, api_key), **(params or {})}
     try:
-        resp = http.get(f"{base_url.rstrip('/')}/rest/{endpoint}", params=q, timeout=timeout)
+        resp = get(http, f"{base_url.rstrip('/')}/rest/{endpoint}", params=q, timeout=timeout)
     except requests.RequestException as exc:
         raise SubsonicError(f"{endpoint}: request failed ({type(exc).__name__})") from None
     if resp.status_code != 200:

@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Empty, ErrorState, Pill, Skeleton, Switch } from "../components/ui";
+import { Cover, Empty, ErrorState, Pill, Skeleton, Switch } from "../components/ui";
 import { LibraryTabs } from "./Owned";
 import { del, errorText, get, patch, post } from "../lib/api";
-import { ago, useRefreshJobs } from "../lib/hooks";
+import { ago, useMe, useRefreshJobs, useStatus } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { MirrorInfo, Playlist } from "../lib/types";
 
@@ -12,6 +12,26 @@ const MIRROR_TEXT: Record<MirrorInfo["state"], string> = {
   pending: "waiting for the next sync", off: "off", ok: "mirrored", empty: "nothing to mirror yet",
   name_taken: "name taken in Navidrome", deleted_remotely: "deleted in Navidrome", error: "error",
 };
+
+interface Mine { spotify_id: string; name: string; image_url: string; track_count?: number; watched: boolean }
+
+/** Your own Spotify playlists, to watch one without hunting for its link (asked for when opened; administrators). */
+function MyPlaylists({ onWatch, busy }: { onWatch: (id: string) => void; busy: boolean }) {
+  const q = useQuery({ queryKey: ["playlists", "mine"], queryFn: () => get<{ playlists: Mine[] }>("/api/spotify/playlists"), staleTime: 60_000, retry: false });
+  if (q.isLoading) return <Skeleton rows={3} />;
+  if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
+  if (!q.data!.playlists.length) return <p className="muted">No playlists on this Spotify account.</p>;
+  return (
+    <ul className="list" style={{ margin: "8px 0 20px" }}>
+      {q.data!.playlists.map((p) => (
+        <li key={p.spotify_id} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>
+          <Cover src={p.image_url} name={p.name} />
+          <div style={{ minWidth: 0 }}><div className="t clamp">{p.name}</div>{p.track_count != null && <div className="s">{p.track_count} tracks</div>}</div>
+          {p.watched ? <Pill kind="ok">Watching</Pill> : <button className="btn sm" aria-label={`Watch ${p.name}`} disabled={busy} onClick={() => onWatch(p.spotify_id)}>Watch</button>}
+        </li>))}
+    </ul>
+  );
+}
 
 export default function Playlists() {
   const qc = useQueryClient();
@@ -31,6 +51,9 @@ export default function Playlists() {
     onSuccess: ok("Updated"), onError: fail });
   const remove = useMutation({ mutationFn: (id: number) => del(`/api/playlists/${id}`), onSuccess: ok("Removed"), onError: fail });
   const submit = (e: FormEvent) => { e.preventDefault(); if (value.trim()) add.mutate(value.trim()); };
+  const [picking, setPicking] = useState(false);
+  const isAdmin = useMe().data?.user.role === "admin";
+  const sp = useStatus().data?.spotify;
   const lists = q.data?.playlists ?? [];
 
   return (
@@ -45,6 +68,10 @@ export default function Playlists() {
         <button className="btn primary" disabled={add.isPending || !value.trim()}>{add.isPending ? "Adding…" : "Watch playlist"}</button>
         <button type="button" className="btn" disabled={sync.isPending || lists.length === 0} onClick={() => sync.mutate(null)}>{sync.isPending ? "Syncing…" : "Sync all"}</button>
       </form>
+      {isAdmin && sp?.connected && <button className="btn quiet sm" style={{ paddingLeft: 0 }} aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Hide your Spotify playlists" : "Pick from your Spotify playlists"}</button>}
+      {picking && <MyPlaylists busy={add.isPending} onWatch={(id) => add.mutate(id)} />}
+      {sp?.configured && !sp.connected && <div className="banner warn row" role="status"><span className="grow">Spotify isn't connected, so playlists don't sync.{sp.last_error ? ` ${sp.last_error}` : ""}</span>{isAdmin && <Link className="btn sm" to="/settings#connections">Connect it</Link>}</div>}
+      {sp?.connected && sp.last_error && <div className="banner warn" role="status">The last sync had a problem: {sp.last_error}</div>}
       {q.isLoading && <Skeleton rows={3} />}
       {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
       {q.isSuccess && lists.length === 0 && <Empty title="No playlists yet">Paste a Spotify playlist link above and its missing tracks will be queued.</Empty>}

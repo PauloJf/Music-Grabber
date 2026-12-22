@@ -3,7 +3,7 @@ export interface Status {
   version: string;
   uptime_seconds: number;
   spotify: { configured: boolean; connected: boolean; last_error: string; redirect_uri: string };
-  library: { index: string | null; tracks: number };
+  library: { index: string | null; tracks: number; auto_queue_paused?: boolean };
   player?: { enabled: boolean; server: string | null };
   analysis: string;
   hooks: string[];
@@ -111,6 +111,8 @@ export interface CatTrack {
   dz_id: string; title: string; artist: string; artist_id: string; album: string; album_id: string;
   duration_ms: number | null; preview_url: string; cover_url: string; explicit: boolean;
   track_no: number | null; disc_no: number | null; year: number | null; state: TrackState;
+  /** Has a preview whose link is fetched when it is played (Deezer's links expire, and this row came from a cache). */
+  preview_later?: boolean;
 }
 export interface CatArtist { dz_id: string; name: string; image_url: string; fans: number | null; album_count: number | null }
 export interface CatAlbum { dz_id: string; title: string; artist: string; artist_id: string; cover_url: string; year: number | null; track_count: number | null; kind: string; explicit: boolean; owned?: number; owned_total?: number | null; own_state?: "none" | "some" | "partial" | "full" }
@@ -141,15 +143,21 @@ export interface ReleaseFeed {
 }
 export interface ArtistPref { dz_artist_id: string; name: string; follow: number; hide_releases: number; hide_suggestions: number }
 export interface ReleasesHidden { artists: ArtistPref[]; releases: Release[] }
-export interface SuggestedArtist { dz_id: string; name: string; image_url: string; fans: number | null; score: number; because: string[] }
+export interface SuggestedArtist { dz_id: string; name: string; image_url: string; fans: number | null; score: number; because: string[]; why?: Why }
+export type Why = "play" | "like" | "own" | "follow";
+export interface SuggestedSong extends CatTrack { source: "listenbrainz" | Why; because: string }
+export interface PlayedArtist { dz_id: string; name: string; image_url: string; plays: number }
 export interface AlbumGap { dz_artist_id: string; dz_album_id: string; title: string; release_date: string; cover_url: string; artist_name: string; track_count: number | null; owned: number; state: "missing" | "partial" }
 export interface Suggestions {
   enabled: boolean; gaps_enabled: boolean; artists_enabled: boolean; gaps: AlbumGap[]; artists: SuggestedArtist[];
+  songs_enabled?: boolean; songs?: SuggestedSong[]; played?: PlayedArtist[];
+  based_on?: { plays: number; source: "listenbrainz" | "server" | ""; top: string[]; likes: boolean };
   status: { more_to_do: boolean } | null;
 }
 export interface SuggestHidden {
   artists: { dz_artist_id: string; name: string; hide_suggestions?: number }[];
   albums: { dz_album_id: string; dz_artist_id: string; title: string; artist_name: string }[];
+  songs?: { dz_id: string; title: string; artist: string }[];
 }
 export interface Me { user: User; via: "token" | "session" }
 

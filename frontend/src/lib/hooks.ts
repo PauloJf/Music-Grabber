@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { get } from "./api";
 import type { Activity, CatTrack, Me, Status } from "./types";
 
@@ -38,3 +39,32 @@ export const ago = (iso?: string | null) => {
 };
 
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => get<Me>("/api/me"), staleTime: 60_000 });
+
+/** The browser tab's title, for a page named after what it shows. Layout names the others. */
+export function useTitle(title?: string | null) {
+  useEffect(() => { if (title) document.title = `${title} · Music Grabber`; }, [title]);
+}
+
+/** A filter box whose text lives in the address (?q=, replacing it), so Back returns to the filtered list. ``set``
+ *  puts another choice there too. Changes build on each other even before the router has caught up with the last one. */
+export function useUrlFilter(ms = 250) {
+  const [params, setParams] = useSearchParams();
+  const latest = useRef(params);
+  useEffect(() => { latest.current = params; }, [params]);
+  const go = useRef(setParams);
+  go.current = setParams;
+  const set = useCallback((key: string, value: string) => {
+    const n = new URLSearchParams(latest.current);
+    if (value) n.set(key, value); else n.delete(key);
+    latest.current = n;
+    go.current(n, { replace: true });
+  }, []);
+  const q = params.get("q") ?? "";
+  const [text, setText] = useState(q);
+  useEffect(() => {
+    if (text.trim() === q) return;
+    const id = window.setTimeout(() => set("q", text.trim()), ms);
+    return () => window.clearTimeout(id);
+  }, [text, q, ms, set]);
+  return { text, setText, q, params, set };
+}

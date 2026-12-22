@@ -44,7 +44,8 @@ class RemoteOps:
         return self._get("/api/library", q=query, limit=limit, offset=offset)
     def library_artists(self, query=""): return self._get("/api/library/artists", q=query)
     def library_artist(self, name): return self._get("/api/library/artist", name=name)
-    def library_albums(self, query=""): return self._get("/api/library/albums", q=query)
+    def library_albums(self, query="", limit=0, offset=0, sort="title"):
+        return self._get("/api/library/albums", q=query, limit=limit, offset=offset, sort=sort)
     def library_album(self, artist, album): return self._get("/api/library/album", artist=artist, album=album)
     def library_related(self, path): return self._get("/api/library/related", path=path)
     def library_refresh(self): return self._post("/api/library/refresh")
@@ -102,6 +103,8 @@ class RemoteOps:
     def queue_add(self, meta): return self._post("/api/queue", meta)
     def queue_retry(self, item_id): return self._post(f"/api/queue/{int(item_id)}/retry")
     def queue_retry_failed(self): return self._post("/api/queue/retry-failed")
+    def queue_rematch(self, item_id): return self._post(f"/api/queue/{int(item_id)}/rematch")
+    def queue_cancel_waiting(self): return self._post("/api/queue/cancel-waiting")
     def queue_cancel(self, item_id): return self._post(f"/api/queue/{int(item_id)}/cancel")
     def queue_delete(self, item_id): return self._req("DELETE", f"/api/queue/{int(item_id)}")
     def queue_clear_completed(self): return self._post("/api/queue/clear-completed")

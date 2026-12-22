@@ -125,7 +125,7 @@ def import_bpm_tagger(source_db: str, target: Database, *, library_root: str,
         tables = _tables(src)
         if "grab_queue" not in tables:
             raise ImportFailed("this does not look like a BPM Tagger database (no grab_queue table)")
-        tconn = target._connect()
+        tconn = target._open()
         try:
             tconn.execute("PRAGMA foreign_keys=OFF")     # ids are remapped; FKs are re-checked at the end
             if not merge and any(tconn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone()

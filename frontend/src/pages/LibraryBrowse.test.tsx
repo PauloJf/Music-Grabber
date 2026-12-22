@@ -57,9 +57,13 @@ describe("library browser", () => {
     expect(screen.queryAllByRole("button", { name: /queue|download/i })).toHaveLength(0);
   });
 
-  it("the albums list pages through a big library client-side", async () => {
+  it("the albums list fetches a big library a page at a time, in the order picked", async () => {
     const many = Array.from({ length: 450 }, (_, i) => alb({ album_key: `a${i}`, title: `Album ${String(i).padStart(3, "0")}`, cover_url: "" }));
-    mockApi({ ...base, "GET /api/library/albums": { albums: many, total: 450 } });
+    const calls = mockApi({ ...base, "GET /api/library/albums": (c: { path: string }) => {
+      const p = new URL(c.path, "http://x").searchParams, from = Number(p.get("offset"));
+      const list = p.get("sort") === "newest" ? [...many].reverse() : many;
+      return { albums: list.slice(from, from + Number(p.get("limit"))), total: 450, offset: from };
+    } });
     renderApp(<App />, { route: "/library/albums" });
     await screen.findByText("Album 000");
     expect(screen.getByText("200 of 450")).toBeTruthy();
@@ -67,6 +71,11 @@ describe("library browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show 200 more" }));
     await screen.findByText("Album 250");
     expect(screen.getByText("400 of 450")).toBeTruthy();
+    expect(calls.filter((c) => c.path.startsWith("/api/library/albums")).map((c) => c.path)).toEqual([
+      "/api/library/albums?limit=200&offset=0&sort=title", "/api/library/albums?limit=200&offset=200&sort=title"]);
+    fireEvent.change(screen.getByLabelText("Sort albums"), { target: { value: "newest" } });
+    await screen.findByText("Album 449");
+    expect(screen.getByText("200 of 450")).toBeTruthy();
   });
 
   it("says so when the index is empty or a page is gone", async () => {

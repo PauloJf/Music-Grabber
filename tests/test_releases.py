@@ -130,7 +130,7 @@ def test_nothing_is_asked_twice_inside_the_refresh_window(env):
     svc.releases.refresh()
     assert len(CALLS) == first                                          # mapped, "no match" cached, albums fresh
     svc.releases.refresh(force=True)
-    assert len(CALLS) == first + 4                                      # force re-reads the two mapped artists and their related
+    assert len(CALLS) == first + 6                                      # force re-reads the two mapped artists, their related and their mixes
 
 
 def test_hide_is_per_user_and_reversible(env):

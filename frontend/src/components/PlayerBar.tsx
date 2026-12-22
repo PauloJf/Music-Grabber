@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fmtDuration } from "../lib/hooks";
 import { useMusic } from "../lib/music";
+import SeekBar from "./SeekBar";
 import { Expand, ListIcon, Next, Pause, Play, Prev, Shuffle, X } from "./icons";
 import NowPlaying from "./NowPlaying";
 import { VolumeControl } from "./Sound";
@@ -33,8 +33,8 @@ export default function PlayerBar() {
       const k = keys.current, s = k.sound;
       const act = (fn: () => void) => { e.preventDefault(); fn(); };
       if (e.key === " " && !(el && /^(BUTTON|A)$/.test(el.tagName))) act(k.toggle);
-      else if (e.key === "ArrowRight") act(e.shiftKey ? k.next : () => k.seek(k.time + 5));
-      else if (e.key === "ArrowLeft") act(e.shiftKey ? k.prev : () => k.seek(Math.max(0, k.time - 5)));
+      else if (e.key === "ArrowRight") act(e.shiftKey ? k.next : () => k.seekBy(5));
+      else if (e.key === "ArrowLeft") act(e.shiftKey ? k.prev : () => k.seekBy(-5));
       else if (e.key === "ArrowUp" && !e.shiftKey && document.documentElement.classList.contains("np-open")) act(() => k.setSound({ volume: Math.min(1, s.volume + 0.05), muted: false }));
       else if (e.key === "ArrowDown" && !e.shiftKey && document.documentElement.classList.contains("np-open")) act(() => k.setSound({ volume: Math.max(0, s.volume - 0.05) }));
       else if (e.key === "m" || e.key === "M") act(() => k.setSound({ muted: !s.muted }));
@@ -44,7 +44,6 @@ export default function PlayerBar() {
   }, [on]);
   if (!m.current) return null;
   const t = m.current;
-  const total = m.duration || (t.duration_ms ?? 0) / 1000;
 
   return (
     <>
@@ -64,9 +63,7 @@ export default function PlayerBar() {
         </section>
       )}
       <div className="pbar-wrap" role="region" aria-label="Player">
-        <input className="pseek" type="range" min={0} max={Math.max(1, total)} step={1} value={Math.min(m.time, total || m.time)}
-          aria-label="Seek" aria-valuetext={`${fmtDuration(m.time * 1000)} of ${fmtDuration(total * 1000)}`}
-          onChange={(e) => m.seek(Number(e.target.value))} />
+        <SeekBar />
         <div className="playerbar">
           <button className="popen" aria-label="Open the full-screen player" onClick={() => { setOpen(false); setFull(true); }}>
             <Cover src={t.cover_url} name={t.album || t.title} />

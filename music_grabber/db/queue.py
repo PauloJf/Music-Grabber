@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
+from ..text import normalize_artist, normalize_title
 from .constants import GRAB_NONTERMINAL, GRAB_TERMINAL
 
 # Columns update_grab may set (keyword names become SQL identifiers, so they are checked).
@@ -91,15 +92,18 @@ class QueueMixin:
                                    (sid, *GRAB_NONTERMINAL)).fetchone()
                 if row:
                     return dict(row)
-            from ..text import normalize_artist, normalize_title
-            key = (normalize_title(meta.get("title")), normalize_artist(meta.get("artist")))
-            if key == ("", ""):
-                return None
-            for r in conn.execute(f"SELECT * FROM grab_queue WHERE status IN ({placeholders}) ORDER BY id",
-                                  GRAB_NONTERMINAL):
-                if (normalize_title(r["title"]), normalize_artist(r["artist"])) == key:
-                    return dict(r)
-        return None
+            row = self._inflight_by_name(conn, meta)
+        return dict(row) if row else None
+
+    @staticmethod
+    def _inflight_by_name(conn, meta: dict):
+        """The oldest non-terminal item with the same normalized (title, artist), if any."""
+        key = (normalize_title(meta.get("title")), normalize_artist(meta.get("artist")))
+        if key == ("", ""):
+            return None
+        rows = conn.execute(f"SELECT * FROM grab_queue WHERE status IN ({','.join('?' * len(GRAB_NONTERMINAL))}) ORDER BY id",
+                            GRAB_NONTERMINAL)
+        return next((r for r in rows if (normalize_title(r["title"]), normalize_artist(r["artist"])) == key), None)
 
     def get_grab_items(self, ids: list[int]) -> list[dict]:
         """Several queue items by id, in id order (missing ids are left out)."""
@@ -142,15 +146,8 @@ class QueueMixin:
                 if cur.rowcount == 0:
                     return None
             else:
-                from ..text import normalize_artist, normalize_title
-                key = (normalize_title(meta.get("title")), normalize_artist(meta.get("artist")))
-                if key != ("", ""):
-                    placeholders = ",".join("?" * len(GRAB_NONTERMINAL))
-                    for r in conn.execute(
-                            f"SELECT title, artist FROM grab_queue "
-                            f"WHERE status IN ({placeholders})", GRAB_NONTERMINAL):
-                        if (normalize_title(r["title"]), normalize_artist(r["artist"])) == key:
-                            return None
+                if self._inflight_by_name(conn, meta):
+                    return None
                 cur = conn.execute(
                     f"INSERT INTO grab_queue ({self._GRAB_INSERT_COLS}) "
                     f"VALUES ({self._GRAB_INSERT_MARKS})", vals)
@@ -172,14 +169,17 @@ class QueueMixin:
             (item_id, item_id, self._EVENTS_PER_ITEM_CAP),
         )
 
-    def transition(self, item_id: int, status: str, detail: str = "") -> None:
-        """Move a queue item to a new status and append an audit event."""
+    def transition(self, item_id: int, status: str, detail: str = "", unless: str = "") -> bool:
+        """Move a queue item to a new status and append an audit event. An item that is ``unless`` by now is left alone,
+        and False returned."""
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
-            conn.execute("UPDATE grab_queue SET status=?, updated_at=? WHERE id=?",
-                         (status, now, item_id))
+            cur = conn.execute("UPDATE grab_queue SET status=?, updated_at=? WHERE id=? AND status<>?",
+                               (status, now, item_id, unless))
+            if unless and cur.rowcount == 0:
+                return False
             self._append_event(conn, item_id, status, detail, now)
-            conn.commit()
+        return True
 
     def add_grab_event(self, item_id: int, event: str, detail: str = "") -> None:
         """Append an audit event to a queue item without changing its status
@@ -269,15 +269,18 @@ class QueueMixin:
     def update_grab(self, item_id: int, **fields) -> None:
         if not fields:
             return
+        fields.pop("updated_at", None)
+        cols, now = self._set_clause(fields), datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(f"UPDATE grab_queue SET {cols} WHERE id=?", (*fields.values(), now, item_id))
+
+    @staticmethod
+    def _set_clause(fields: dict) -> str:
+        """``a=?, b=?, updated_at=?`` for an UPDATE, refusing anything that is not a queue column."""
         bad = set(fields) - GRAB_COLUMNS
         if bad:
             raise ValueError(f"unknown grab_queue column(s): {', '.join(sorted(bad))}")
-        fields["updated_at"] = datetime.now(timezone.utc).isoformat()
-        cols = ", ".join(f"{k}=?" for k in fields)
-        with self._connect() as conn:
-            conn.execute(f"UPDATE grab_queue SET {cols} WHERE id=?",
-                         (*fields.values(), item_id))
-            conn.commit()
+        return ", ".join(f"{k}=?" for k in (*fields, "updated_at"))
 
     def delete_grab(self, item_id: int) -> bool:
         """Remove a queue item and its candidates/events. Deletes the children
@@ -298,14 +301,11 @@ class QueueMixin:
         library are untouched; this only clears the queue bookkeeping. Returns the
         number of items removed."""
         with self._connect() as conn:
-            ids = [r[0] for r in conn.execute(
-                "SELECT id FROM grab_queue WHERE status='done'").fetchall()]
-            if not ids:
-                return 0
-            qs = ",".join("?" * len(ids))
-            conn.execute(f"DELETE FROM grab_candidates WHERE queue_item_id IN ({qs})", ids)
-            conn.execute(f"DELETE FROM grab_events WHERE queue_item_id IN ({qs})", ids)
-            cur = conn.execute(f"DELETE FROM grab_queue WHERE id IN ({qs})", ids)
+            conn.execute("BEGIN IMMEDIATE")                  # subqueries, not an id list: SQLite caps how many ids fit
+            done = "(SELECT id FROM grab_queue WHERE status='done')"
+            conn.execute(f"DELETE FROM grab_candidates WHERE queue_item_id IN {done}")
+            conn.execute(f"DELETE FROM grab_events WHERE queue_item_id IN {done}")
+            cur = conn.execute("DELETE FROM grab_queue WHERE status='done'")
             conn.commit()
             return cur.rowcount
 
@@ -315,8 +315,12 @@ class QueueMixin:
         return dict(row) if row else None
 
     def get_queue(self, status: str = "") -> list[dict]:
+        """The queue, by status; "unfinished" is everything but the finished and skipped items (which pile up)."""
         with self._connect() as conn:
-            if status:
+            if status == "unfinished":
+                rows = conn.execute("SELECT * FROM grab_queue WHERE status NOT IN ('done', 'skipped') "
+                                    "ORDER BY priority DESC, id DESC").fetchall()
+            elif status:
                 rows = conn.execute(
                     "SELECT * FROM grab_queue WHERE status=? ORDER BY priority DESC, id DESC",
                     (status,)).fetchall()
@@ -324,6 +328,39 @@ class QueueMixin:
                 rows = conn.execute(
                     "SELECT * FROM grab_queue ORDER BY priority DESC, id DESC").fetchall()
         return [dict(r) for r in rows]
+
+    def get_queue_states(self) -> list[dict]:
+        """Just what tells whether a track is queued already, for every item, in ``get_queue``'s order."""
+        with self._connect() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT id, title, artist, status, progress, error FROM grab_queue ORDER BY priority DESC, id DESC")]
+
+    def requeue_grabs(self, status: str, detail: str, **fields) -> int:
+        """Put every item in ``status`` back in line, setting ``fields`` on each, in one transaction. Returns how many."""
+        sets = self._set_clause({"status": "pending", **fields})
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")                  # nobody moves an item between the look and the update
+            ids = [r[0] for r in conn.execute("SELECT id FROM grab_queue WHERE status=?", (status,))]
+            conn.execute(f"UPDATE grab_queue SET {sets} WHERE status=?", ("pending", *fields.values(), now, status))
+            for i in ids:
+                self._append_event(conn, i, "pending", detail, now)
+        return len(ids)
+
+    def top_priority(self) -> int:
+        with self._connect() as conn:
+            return conn.execute("SELECT COALESCE(MAX(priority), 0) FROM grab_queue WHERE status='pending'").fetchone()[0]
+
+    def cancel_pending(self) -> int:
+        """Skip every item that has not started, in one transaction. Returns how many."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            ids = [r[0] for r in conn.execute("SELECT id FROM grab_queue WHERE status='pending'")]
+            conn.execute("UPDATE grab_queue SET status='skipped', updated_at=? WHERE status='pending'", (now,))
+            for i in ids:
+                self._append_event(conn, i, "skipped", "cancelled (all waiting)", now)
+        return len(ids)
 
     def get_items_awaiting_analysis(self, since_iso: str) -> list[dict]:
         """Finished items filed for a BPM Tagger to analyse (they have an ``analysis`` event) that
@@ -382,6 +419,17 @@ class QueueMixin:
                 "SELECT * FROM grab_candidates WHERE queue_item_id=? ORDER BY rank",
                 (item_id,)).fetchall()
         return [dict(r) for r in rows]
+
+    def get_grab_candidates_of(self, item_ids: list) -> dict:
+        """{item id: its candidates by rank} for several items at once."""
+        out: dict = {}
+        with self._connect() as conn:
+            for i in range(0, len(item_ids), 500):
+                chunk = item_ids[i:i + 500]
+                for r in conn.execute("SELECT * FROM grab_candidates WHERE queue_item_id IN "
+                                      f"({','.join('?' * len(chunk))}) ORDER BY rank", chunk):
+                    out.setdefault(r["queue_item_id"], []).append(dict(r))
+        return out
 
     def get_grab_candidate(self, candidate_id: int) -> Optional[dict]:
         with self._connect() as conn:

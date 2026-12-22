@@ -2,23 +2,29 @@
 
 Never on page view: pick your artists (library artists with a few tracks, artists on watched playlists),
 map each to a Deezer artist, then read each mapped artist's albums, and (when suggestions are on) the
-related artists of your top artists and the tracks you starred. Mapping is conservative: a track's ISRC
+related artists of your top artists, what you starred, what you played lately and songs to try. Mapping is conservative: a track's ISRC
 names its Deezer artist exactly, a name search is accepted only when the normalised name is equal, and
 "no confident match" is remembered (and shown nowhere) rather than guessed. Every Deezer failure leaves
 the cache as it was. Everything is switchable at runtime: ``releases_enabled`` (the whole thing),
-``suggest_gaps``, ``suggest_artists`` and ``suggest_stars``.
+``suggest_gaps``, ``suggest_artists``, ``suggest_songs``, ``suggest_stars`` and ``suggest_plays``.
 """
 
 import logging
 import threading
+import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
+from itertools import zip_longest
 from typing import Optional
 
 from . import deezer_catalog as dz
+from . import taste
+from .listenbrainz import ListenBrainz, ListenBrainzError, clean_user
 from .notify import Notifier
 from .subsonic import SubsonicError, call
 from .suggest import seeds
-from .text import normalize_artist
+from .taste import PLAY_DAYS
+from .text import normalize_artist, normalize_title
 from .wiring import default_subsonic_url
 
 log = logging.getLogger(__name__)
@@ -37,6 +43,14 @@ PHOTO_BATCH = 40              # artists whose photo is looked up per pass (only 
 NOTIFY_DAYS = 30              # a release older than this is never announced, even if never seen before
 RETRY_UNMAPPED_DAYS = 30
 FAILURES_BEFORE_GIVING_UP = 3
+LISTEN_PAGES = 3              # pages of 1000 listens read per account
+PLAYED_MAPPED = 40            # most played artists per account that are matched even when not in the library
+SONGS_HOURS = 20              # how long an account's suggested songs are kept
+SONGS_ENOUGH = 15             # with fewer than this, look again after an hour
+SONGS_KEPT = 60               # ... how many, from how many recommendations and artist mixes, and how many per artist
+SONGS_LOOKED_UP = 40
+MIX_SEEDS = 8
+SONGS_PER_ARTIST = 2
 IDLE_SECONDS = 300            # how often a switched-off tracker looks at its switch
 
 
@@ -45,8 +59,8 @@ def _stamp(days: float) -> str:
 
 
 class ReleaseTracker:
-    def __init__(self, config: dict, db):
-        self.config, self.db = config, db
+    def __init__(self, config: dict, db, lb: Optional[ListenBrainz] = None):
+        self.config, self.db, self.lb = config, db, lb or ListenBrainz()
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._lock = threading.Lock()
@@ -137,8 +151,13 @@ class ReleaseTracker:
             self.more_to_do = True
         if self.config.get("suggest_stars", True):
             self._read_stars()
+        if self.config.get("suggest_plays", True):
+            self._read_plays()
+            self._map_played(retry_before, stats)
         if self.config.get("suggest_artists", True):
             self._read_related(stats, force)
+        if self.config.get("suggest_songs", True):
+            self._read_songs(stats, force)
         if self.config.get("releases_notify"):
             stats["notified"] = self._notify()
         stats["ok"] = stats["failed"] == 0                         # a partial pass is reported, and retried next time
@@ -233,8 +252,7 @@ class ReleaseTracker:
             stats["photos"] = stats.get("photos", 0) + 1
 
     def _read_related(self, stats: dict, force: bool) -> None:
-        ids = list(dict.fromkeys(s["dz_id"] for uid in [0, *(r["user_id"] for r in self.db.list_user_subsonic())]
-                                 for s in seeds(self.db, user_id=uid)))
+        ids = list(dict.fromkeys(s["dz_id"] for uid in self._people() for s in seeds(self.db, user_id=uid)))
         due = self.db.related_due(ids, _stamp(0) if force else _stamp(RELATED_DAYS))
         self.more_to_do = self.more_to_do or len(due) > RELATED_BATCH
         failures = 0
@@ -251,18 +269,130 @@ class ReleaseTracker:
             self.db.save_related(dz_id, related)
             stats["related"] += 1
 
-    def _read_stars(self) -> None:
-        """Stars counted per artist: the installation's library login (BPM Tagger or Navidrome) and each account's
-        own Navidrome login, one call each. A failure keeps that login's last counts."""
+    def _people(self) -> list[int]:
+        """Whose taste is read: the installation's (0) and every account with a source of its own."""
+        return [0, *sorted({r["user_id"] for r in self.db.list_user_subsonic()} | set(self._listenbrainz_names()))]
+
+    def _listenbrainz_names(self) -> dict:
+        names = {u["id"]: clean_user(u.get("prefs", {}).get("listenbrainz_user")) for u in self.db.list_users()}
+        return {uid: name for uid, name in names.items() if name}
+
+    def _logins(self):
+        """(account id, server url, credentials) of every music server login; 0 is the installation's own."""
         cfg = self.config
         if cfg.get("library_index") == "opensubsonic" and cfg.get("library_url"):
-            self._stars_of(0, cfg["library_url"], user=cfg.get("library_user", ""),
-                           password=cfg.get("library_pass", ""), api_key=cfg.get("library_api_key", ""))
+            yield 0, cfg["library_url"], {"user": cfg.get("library_user", ""), "password": cfg.get("library_pass", ""),
+                                          "api_key": cfg.get("library_api_key", "")}
         fallback = default_subsonic_url(cfg)
         for login in self.db.list_user_subsonic():
             url = login["url"] or fallback
             if url:
-                self._stars_of(login["user_id"], url, user=login["username"], password=login["password"])
+                yield login["user_id"], url, {"user": login["username"], "password": login["password"]}
+
+    def _read_stars(self) -> None:
+        """Likes weighed per artist (taste.from_likes), one call per login. A failure keeps that login's last ones."""
+        for user_id, url, auth in self._logins():
+            self._stars_of(user_id, url, **auth)
+
+    def _read_plays(self) -> None:
+        """What each account played lately: its ListenBrainz listens, else its music server's album play counts. A
+        failure keeps the last read; an account with neither source any more is forgotten."""
+        self.db.keep_taste_of(self._people())
+        now, done = datetime.now(timezone.utc), set()
+        since = int((now - timedelta(days=PLAY_DAYS)).timestamp())
+        for user_id, name in self._listenbrainz_names().items():
+            rows, before = [], int(now.timestamp()) + 60
+            try:
+                for _ in range(LISTEN_PAGES):
+                    page = self.lb.listens(name, before)
+                    rows += [r for r in page if r["listened_at"] >= since]
+                    if not page or page[-1]["listened_at"] < since:
+                        break
+                    before = page[-1]["listened_at"]
+            except ListenBrainzError as exc:
+                log.warning("Could not read recent listens for account %s: %s", user_id, exc)
+                done.add(user_id)
+                continue
+            if rows:
+                self.db.replace_artist_plays(user_id, taste.from_listens(rows, now), "listenbrainz")
+                done.add(user_id)
+        for user_id, url, auth in self._logins():
+            if user_id in done:
+                continue
+            try:
+                albums = [a for kind in ("recent", "frequent") for a in
+                          (call(url, "getAlbumList2", {"type": kind, "size": 100}, **auth).get("albumList2") or {}).get("album") or []]
+            except SubsonicError as exc:
+                log.warning("Could not read album plays%s: %s", f" for account {user_id}" if user_id else "", exc)
+                continue
+            self.db.replace_artist_plays(user_id, taste.from_albums(albums, now), "server")
+
+    def _map_played(self, retry_before: str, stats: dict) -> None:
+        """Match the artists people play most but that are not in the library, so they can seed suggestions too."""
+        failures, asked = 0, 0
+        for uid in self._people():
+            for norm, a in list(self.db.artist_plays(uid).items())[:PLAYED_MAPPED]:
+                cand = {"norm": norm, "name": a["name"], "isrcs": []}
+                if asked >= MAP_BATCH or failures >= FAILURES_BEFORE_GIVING_UP:
+                    self.more_to_do = True
+                    return
+                if not self._needs_mapping(cand, retry_before):
+                    continue
+                asked += 1
+                try:
+                    dz_id, conf, how, image = self.map_artist(cand)
+                except dz.CatalogError as exc:
+                    failures += 1
+                    self.last_error = str(exc)
+                    stats["failed"] += 1
+                    continue
+                self.db.save_artist_map(norm, a["name"], dz_id, conf, how, active=False, image_url=image)
+
+    def _read_songs(self, stats: dict, force: bool) -> None:
+        """Pick songs to try for each person, once a day: ListenBrainz's recommendations (matched on Deezer exactly or
+        left out) alternating with Deezer's mixes around the artists they play and like most."""
+        for uid in self._people():
+            hours = SONGS_HOURS if len(self.db.song_suggestions(uid)) >= SONGS_ENOUGH else 1      # still learning: sooner
+            if not force and time.time() - self.db.songs_read_at(uid) < hours * 3600:
+                continue
+            try:
+                songs = self._pick_songs(uid)
+            except dz.CatalogError as exc:
+                self.last_error = str(exc)
+                stats["failed"] += 1
+                return
+            self.db.save_song_suggestions(uid, songs)
+            stats["songs"] = stats.get("songs", 0) + len(songs)
+
+    def _pick_songs(self, uid: int) -> list[dict]:
+        own = self.db.library_song_keys()
+        picked, mixes = [], []
+        name = self._listenbrainz_names().get(uid) if self.config.get("suggest_plays", True) else None
+        if name:
+            try:
+                for want in self.lb.recommended(name, limit=SONGS_LOOKED_UP):
+                    if (normalize_artist(want["artist"]), normalize_title(want["title"])) in own:
+                        continue
+                    hit = taste.same_song(want, dz.search("track", f"{want['artist']} {want['title']}", limit=5))
+                    if hit:
+                        picked.append({**hit, "source": "listenbrainz", "because": ""})
+            except ListenBrainzError as exc:
+                log.warning("Could not read recommendations for account %s: %s", uid, exc)
+        for s in seeds(self.db, MIX_SEEDS, uid):
+            others = [t for t in dz.artist_radio(s["dz_id"]) if t["artist_id"] != s["dz_id"]]
+            mixes += [(s["weight"] / (1 + i / 4), {**t, "source": s["why"], "because": s["name"]}) for i, t in enumerate(others)]
+        mixes = [t for _, t in sorted(mixes, key=lambda x: -x[0])]
+        out, seen, per_artist = [], set(own), Counter()
+        for t in (t for pair in zip_longest(picked, mixes) for t in pair if t):
+            key = (normalize_artist(t["artist"]), normalize_title(t["title"]))
+            if key in seen or per_artist[key[0]] >= SONGS_PER_ARTIST:
+                continue
+            seen.add(key)
+            per_artist[key[0]] += 1
+            out.append(t)
+            if len(out) >= SONGS_KEPT:
+                break
+        return out
 
     def _stars_of(self, user_id: int, url: str, **auth) -> None:
         try:
@@ -270,12 +400,7 @@ class ReleaseTracker:
         except SubsonicError as exc:
             log.warning("Could not read starred songs%s: %s", f" for account {user_id}" if user_id else "", exc)
             return
-        counts: dict[str, int] = {}
-        for song in (inner.get("starred2") or {}).get("song") or []:
-            n = normalize_artist(song.get("artist"))
-            if n:
-                counts[n] = counts.get(n, 0) + 1
-        self.db.replace_artist_taste(counts, user_id)
+        self.db.replace_artist_taste(taste.from_likes(inner.get("starred2") or {}, datetime.now(timezone.utc)), user_id)
 
     def _needs_mapping(self, cand: dict, retry_before: str) -> bool:
         row = self.db.get_artist_map(cand["norm"])

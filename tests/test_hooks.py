@@ -170,7 +170,7 @@ class SubsonicSession:
     def __init__(self, replies):
         self.replies, self.calls = list(replies), []
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, allow_redirects=True):
         self.calls.append((url, params))
         r = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         if isinstance(r, Exception):

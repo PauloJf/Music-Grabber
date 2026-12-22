@@ -52,6 +52,35 @@ describe("for you", () => {
   });
 });
 
+describe("songs to try", () => {
+  const song = { dz_id: "62", title: "Lydia", artist: "Dauwd", artist_id: "63", album: "LP", album_id: "1", duration_ms: 200000, preview_url: "", preview_later: true,
+    cover_url: "", explicit: false, track_no: 1, disc_no: 1, year: 2020, state: { kind: "none" }, source: "play", because: "Bicep" };
+  const plays = { ...on, songs_enabled: true, songs: [song], played: [{ dz_id: "77", name: "Streamed Only", image_url: "", plays: 8 }],
+    based_on: { plays: 30, source: "listenbrainz", top: ["Bicep"], likes: true } };
+
+  it("says why and what it goes by, fetches the preview when played, and a dismissal can be undone", async () => {
+    const play = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("Audio", class { src = ""; play = play; pause = vi.fn(); addEventListener = vi.fn(); });
+    const calls = mockApi({ ...base, "GET /api/suggest": reply(plays), "GET /api/browse/track/62/preview": { url: "https://p/62" },
+      "POST /api/suggest/song/62/dismiss": { ok: true }, "DELETE /api/suggest/song/62/dismiss": { ok: true } });
+    renderApp(<App />, { route: "/" });
+    await screen.findByText("Because you play Bicep");
+    expect(screen.getByText(/last 3 months on ListenBrainz, mostly Bicep, what you starred/)).toBeTruthy();
+    expect(screen.getByText("8 plays lately")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Preview Lydia" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Not interested in Lydia" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/suggest/song/62/dismiss")).toBe(true));
+  });
+
+  it("without plays it points to Account", async () => {
+    mockApi({ ...base, "GET /api/suggest": reply({ ...plays, based_on: { plays: 0, source: "", top: [], likes: false } }) });
+    renderApp(<App />, { route: "/" });
+    expect((await screen.findByRole("link", { name: /add your listenbrainz name/i })).getAttribute("href")).toBe("/account");
+  });
+});
+
 describe("settings switches", () => {
   it("turns the gaps off on their own and sends only that", async () => {
     const calls = mockApi({
