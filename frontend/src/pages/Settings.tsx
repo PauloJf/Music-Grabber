@@ -65,7 +65,21 @@ export default function SettingsPage() {
   });
   const askRestart = () => { if (window.confirm("Restart Music Grabber now? Downloads in progress start again after the restart.")) restart.mutate(); };
   const connect = useMutation({ mutationFn: () => get<{ url: string }>("/api/spotify/authorize-url"), onSuccess: ({ url }) => window.open(url, "_blank", "noopener"), onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
-  const disconnect = useMutation({ mutationFn: () => post("/api/spotify/disconnect"), onSuccess: () => { toast.push({ kind: "info", text: "Spotify disconnected" }); qc.invalidateQueries({ queryKey: ["status"] }); } });
+  const disconnect = useMutation({ mutationFn: () => post("/api/spotify/disconnect"), onSuccess: () => { toast.push({ kind: "info", text: "Spotify disconnected" }); qc.invalidateQueries({ queryKey: ["status"] }); }, onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
+  // Leaving with unsaved changes asks first: closing the tab, and any link inside the app.
+  const unsaved = dirty.length > 0;
+  useEffect(() => {
+    if (!unsaved) return;
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as HTMLElement).closest?.("a[href]");
+      if (!a || a.getAttribute("href")!.startsWith("#") || a.getAttribute("target") === "_blank" || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (!window.confirm("Leave without saving your changes?")) { e.preventDefault(); e.stopPropagation(); }
+    };
+    window.addEventListener("beforeunload", onUnload);
+    document.addEventListener("click", onClick, true);
+    return () => { window.removeEventListener("beforeunload", onUnload); document.removeEventListener("click", onClick, true); };
+  }, [unsaved]);
 
   if (q.isLoading) return <Skeleton rows={4} />;
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
@@ -92,7 +106,7 @@ export default function SettingsPage() {
       <Section id="connections" title="Connections">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <div><b>Spotify</b> <span className="muted">(for watching playlists)</span><div className="muted" style={{ fontSize: 13 }}>{!sp ? "…" : !sp.configured ? "Client not configured: add the Spotify app below (and SPOTIFY_REDIRECT_URI)" : sp.connected ? "Connected" : "Not connected"}{sp?.last_error ? ` · ${sp.last_error}` : ""}</div></div>
-          {sp?.configured && (sp.connected ? <button className="btn" onClick={() => disconnect.mutate()}>Disconnect</button> : <button className="btn signal" disabled={connect.isPending} onClick={() => connect.mutate()}>Connect Spotify</button>)}
+          {sp?.configured && (sp.connected ? <button className="btn" onClick={() => { if (window.confirm("Disconnect Spotify? Watched playlists stop syncing until you connect it again.")) disconnect.mutate(); }}>Disconnect</button> : <button className="btn signal" disabled={connect.isPending} onClick={() => connect.mutate()}>Connect Spotify</button>)}
         </div>
         <Field label="Spotify app" hint={`From your app at developer.spotify.com. Add ${sp?.redirect_uri || "the redirect URI (SPOTIFY_REDIRECT_URI)"} as a redirect URI there. The secret is stored on this server and never shown again; a different client ID means connecting again. Empty: the environment's value.`}>
           <div className="row" style={{ flexWrap: "nowrap" }}>
@@ -156,7 +170,9 @@ export default function SettingsPage() {
           <div className="subopts">
             <Switch checked={!!draft.suggest_gaps} onChange={(v) => set("suggest_gaps", v)} label="Albums you're missing from artists you own" />
             <Switch checked={!!draft.suggest_artists} onChange={(v) => set("suggest_artists", v)} label="Artists you may like" />
-            <Switch checked={!!draft.suggest_stars} onChange={(v) => set("suggest_stars", v)} label="Use the songs you starred in BPM Tagger or Navidrome" hint="(only with the OpenSubsonic library index)" />
+            <Switch checked={!!draft.suggest_songs} onChange={(v) => set("suggest_songs", v)} label="Songs to try" hint="(from ListenBrainz's recommendations and mixes around your top artists)" />
+            <Switch checked={!!draft.suggest_plays} onChange={(v) => set("suggest_plays", v)} label="Use what each person played lately" hint="(their ListenBrainz name or Navidrome login, from Account)" />
+            <Switch checked={!!draft.suggest_stars} onChange={(v) => set("suggest_stars", v)} label="Use the songs, albums and artists you starred" hint="(in Navidrome, or BPM Tagger with the OpenSubsonic library index)" />
             <Switch checked={!!draft.releases_notify} onChange={(v) => set("releases_notify", v)} label="Send one ntfy ping when new releases turn up" hint="(needs ntfy above; one shared topic, so per-account hides don't apply)" />
           </div>
         )}

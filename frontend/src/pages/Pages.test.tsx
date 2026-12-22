@@ -136,9 +136,30 @@ describe("queue", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await screen.findByText("Cancelled");
     fireEvent.click(screen.getByRole("button", { name: /move song 4 to the front/i }));
-    await waitFor(() => expect(calls.find((c) => c.path === "/api/queue/4/priority")?.body).toEqual({ priority: 1 }));
+    await waitFor(() => expect(calls.find((c) => c.path === "/api/queue/4/priority")?.body).toEqual({ priority: "front" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear completed" }));
     await screen.findByText("Cleared");
+  });
+
+  it("lists what waits in the order it will run, and undoes a cancel", async () => {
+    const calls = mockApi({ ...base, "GET /api/queue": { items: [qi(9, "pending"), qi(8, "pending", { priority: 2 }), qi(4, "pending")] }, "GET /api/queue/history": { items: [] },
+      "POST /api/queue/8/cancel": { ok: true }, "POST /api/queue/8/retry": { ok: true }, "POST /api/queue/cancel-waiting": { ok: true, cancelled: 3 } });
+    renderApp(<Queue />);
+    await screen.findByText("Song 9");
+    expect(screen.getAllByText(/^Song \d$/).map((e) => e.textContent)).toEqual(["Song 8", "Song 4", "Song 9"]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel Song 8" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/queue/8/retry")).toBe(true));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel all" }));
+    await screen.findByText("Cancelled 3 waiting");
+  });
+
+  it("a wrong song can be sent back to choose another version", async () => {
+    const calls = mockApi({ ...base, "GET /api/queue": { items: [] }, "GET /api/queue/history": HIST, "POST /api/queue/5/rematch": { ok: true } });
+    renderApp(<Queue />);
+    fireEvent.click(await screen.findByRole("button", { name: /another version of song 5/i }));
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/queue/5/rematch")).toBe(true));
   });
 
   it("expanding an item shows its events and error; an empty queue links to Discover", async () => {
@@ -201,6 +222,15 @@ describe("library", () => {
 });
 
 describe("settings", () => {
+  it("asks before a link leaves with unsaved changes", async () => {
+    mockApi({ ...base, "GET /api/settings": SETTINGS });
+    renderApp(<><a href="/queue">Elsewhere</a><Settings /></>);
+    fireEvent.change(await screen.findByLabelText(/output format/i), { target: { value: "flac" } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    expect(fireEvent.click(screen.getByText("Elsewhere"))).toBe(false);                 // stopped
+    expect(confirm).toHaveBeenCalled();
+  });
+
   it("saves only what changed, applies it, and offers a live example of the path template", async () => {
     const calls = mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings": { ok: true, applied: ["output_format"], restart_required: [] } });
     renderApp(<Settings />);

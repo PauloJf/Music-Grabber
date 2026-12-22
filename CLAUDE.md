@@ -57,6 +57,7 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
 | `music_grabber/coalesce.py`, `hooks.py` | debounce/max-wait/min-interval `Coalescer`; Mediarium + Navidrome post-import hooks |
 | `music_grabber/wiring.py` | config to source/analysis, `ConfigError` |
 | `music_grabber/matching.py`, `text.py` | scoring and normalizers (`text.py` is a pinned duplicate of BPM Tagger's) |
+| `music_grabber/suggest.py`, `taste.py`, `releases.py` | suggestions: `taste.py` turns plays and likes into a score per artist, `suggest.py` reads the cache (no network), the `ReleaseTracker` pass in `releases.py` fills it from Deezer, ListenBrainz and the music server |
 | `music_grabber/metadata_fill.py` | `DeezerFill`: fills a queue item's blank tags (and genre) from Deezer's catalogue before the download (`FILL_METADATA`) |
 | `music_grabber/providers/` | Deezer (streamrip) and yt-dlp, lazily imported |
 | `music_grabber/preview_clips.py` | 30 s YouTube preview clips for Inbox candidates: yt-dlp + ffmpeg, a small cache under the data folder, HMAC-signed short-lived URLs (`GET /api/clips/<name>` is the one open route besides auth) |

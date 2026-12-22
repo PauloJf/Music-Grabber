@@ -6,6 +6,7 @@ open so tests can run a throwaway local HTTP server as a fake peer.
 """
 
 import ipaddress
+import os
 import socket
 import sys
 
@@ -31,23 +32,22 @@ _PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
                "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 
 
-@pytest.fixture(autouse=True)
-def _no_real_network(monkeypatch):
-    # A proxy configured in the environment is a loopback hop that would let a stray
-    # request leave the machine, so drop it: requests then connects directly and the
-    # guard below stops it.
-    for var in _PROXY_VARS:
-        monkeypatch.delenv(var, raising=False)
+def _guarded_connect(self, address, *a, **k):
+    if isinstance(address, tuple) and not _is_loopback(address[0]):
+        raise RuntimeError(f"real network access blocked in tests: {address[0]}")
+    return _real_connect(self, address, *a, **k)
 
-    def guarded_connect(self, address, *a, **k):
-        if isinstance(address, tuple) and not _is_loopback(address[0]):
-            raise RuntimeError(f"real network access blocked in tests: {address[0]}")
-        return _real_connect(self, address, *a, **k)
 
-    def guarded_getaddrinfo(host, *a, **k):
-        if isinstance(host, str) and not _is_loopback(host):
-            raise RuntimeError(f"real DNS lookup blocked in tests: {host}")
-        return _real_getaddrinfo(host, *a, **k)
+def _guarded_getaddrinfo(host, *a, **k):
+    if isinstance(host, str) and not _is_loopback(host):
+        raise RuntimeError(f"real DNS lookup blocked in tests: {host}")
+    return _real_getaddrinfo(host, *a, **k)
 
-    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
-    monkeypatch.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+
+# In place for the whole run, not per test: a background thread that outlives its test must not get through either.
+# A proxy configured in the environment is a loopback hop that would let a stray request leave the machine, so it is
+# dropped: requests then connects directly and the guard stops it.
+for _var in _PROXY_VARS:
+    os.environ.pop(_var, None)
+socket.socket.connect = _guarded_connect
+socket.getaddrinfo = _guarded_getaddrinfo

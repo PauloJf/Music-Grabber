@@ -1,10 +1,10 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Play, Plus, Shuffle } from "../components/icons";
+import { Play, Plus, Search, Shuffle } from "../components/icons";
 import { Cover, Empty, ErrorState, Skeleton } from "../components/ui";
 import { errorText, get } from "../lib/api";
-import { fmtDuration, usePlayerOn } from "../lib/hooks";
+import { fmtDuration, usePlayerOn, useUrlFilter } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
 import { useToast } from "../lib/toast";
 import type { OwnedPage, OwnedRelated, OwnedTrack } from "../lib/types";
@@ -109,11 +109,9 @@ function Row({ t, onPlay }: { t: OwnedTrack; onPlay?: () => void }) {
 export default function Owned() {
   const on = usePlayerOn();
   const m = useMusic();
-  const [text, setText] = useState("");
-  const [q, setQ] = useState("");
-  useEffect(() => { const id = window.setTimeout(() => setQ(text.trim()), 300); return () => window.clearTimeout(id); }, [text]);
+  const { text, setText, q } = useUrlFilter(300);
   const res = useInfiniteQuery({
-    queryKey: ["owned", q],
+    queryKey: ["owned", q], placeholderData: keepPreviousData,
     initialPageParam: 0,
     queryFn: ({ pageParam }) => get<OwnedPage>(`/api/library?limit=${PAGE}&offset=${pageParam}${q ? `&q=${encodeURIComponent(q)}` : ""}`),
     getNextPageParam: (last) => (last.offset + last.tracks.length < last.total ? last.offset + last.tracks.length : undefined),
@@ -130,7 +128,8 @@ export default function Owned() {
       </section>
       <LibraryTabs />
       <div className="search" style={{ margin: "14px 0 6px" }}>
-        <input type="search" aria-label="Filter owned tracks" placeholder="Filter by title, artist, album or path" value={text} onChange={(e) => setText(e.target.value)} />
+        <Search />
+        <input type="search" data-search aria-label="Filter owned tracks" placeholder="Filter by title, artist, album or path" value={text} onChange={(e) => setText(e.target.value)} />
       </div>
       {res.isLoading && <Skeleton rows={6} />}
       {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}

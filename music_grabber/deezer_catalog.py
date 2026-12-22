@@ -242,6 +242,11 @@ def artist_albums(dz_id: str, limit: int = 100) -> list:
     return out
 
 
+def artist_radio(dz_id: str) -> list:
+    """Deezer's mix of songs around an artist: its own and similar artists'."""
+    return [track_view(x) for x in _call(f"artist/{dz_id}/radio").get("data", []) if x and x.get("id")]
+
+
 def artist_info(dz_id: str) -> dict:
     """One artist in our shape (name, photo, fans)."""
     return artist_view(_call(f"artist/{dz_id}"))

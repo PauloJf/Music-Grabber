@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { Search, X } from "../components/icons";
 import { Empty, ErrorState, Skeleton, Tile, TrackRow } from "../components/ui";
 import { ApiError, get } from "../lib/api";
-import { fmtCount, hasLive } from "../lib/hooks";
+import { fmtCount, hasLive, useStatus } from "../lib/hooks";
 import type { CatAlbum, CatArtist, CatTrack } from "../lib/types";
 
 type Kind = "track" | "artist" | "album";
@@ -14,8 +14,9 @@ const RECENT = "mg.recent";
 function recent(): string[] {
   try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; }
 }
+/** The latest search first. One that only went on typing the one before replaces it. */
 function remember(q: string) {
-  try { localStorage.setItem(RECENT, JSON.stringify([q, ...recent().filter((x) => x !== q)].slice(0, 8))); } catch { /* storage blocked */ }
+  try { localStorage.setItem(RECENT, JSON.stringify([q, ...recent().filter((x, i) => x !== q && !(i === 0 && q.toLowerCase().startsWith(x.toLowerCase())))].slice(0, 8))); } catch { /* storage blocked */ }
 }
 
 export default function Discover() {
@@ -37,13 +38,7 @@ export default function Discover() {
     return () => window.clearTimeout(id);
   }, [text, q, params, setParams]);
   useEffect(() => setText(q), [q]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "/" && document.activeElement?.tagName !== "INPUT") { e.preventDefault(); input.current?.focus(); }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  const forYou = !!useStatus().data?.releases_enabled;
 
   const res = useQuery({
     queryKey: ["browse", "search", kind, q],
@@ -53,6 +48,7 @@ export default function Discover() {
       return r.results;
     },
     enabled: q.length > 0,
+    placeholderData: (prev, was) => (was?.queryKey[2] === kind ? prev : undefined),      // keep the last results while typing
     refetchInterval: (query) => (kind === "track" && hasLive(query.state.data as CatTrack[] | undefined) ? 2000 : false),
   });
 
@@ -64,7 +60,7 @@ export default function Discover() {
       <section className="hero">
         <div className="eyebrow">Discover</div>
         <h1>Find it, then<br />queue it.</h1>
-        <p>Search Deezer for songs, artists and albums. Preview 30 seconds, see what you already own, and queue the rest. <Link to="/">For you</Link> · <Link to="/releases">New releases</Link></p>
+        <p>Search Deezer for songs, artists and albums. Preview 30 seconds, see what you already own, and queue the rest. {forYou && <><Link to="/">For you</Link> · <Link to="/releases">New releases</Link></>}</p>
       </section>
       <form role="search" onSubmit={(e) => { e.preventDefault(); const n = new URLSearchParams(params); text.trim() ? n.set("q", text.trim()) : n.delete("q"); setParams(n); }}>
         <div className="search">
@@ -92,14 +88,14 @@ export default function Discover() {
 
       {q && res.isLoading && <Skeleton />}
       {q && res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
-      {q && res.isSuccess && res.data.length === 0 && <Empty title={`Nothing for “${q}”`}>Check the spelling, or try the {kind === "track" ? "Artists" : "Songs"} tab.</Empty>}
-      {res.isSuccess && res.data.length > 0 && kind === "track" && (
+      {q && res.isSuccess && !res.isPlaceholderData && res.data.length === 0 && <Empty title={`Nothing for “${q}”`}>Check the spelling, or try the {kind === "track" ? "Artists" : "Songs"} tab.</Empty>}
+      {q && res.isSuccess && res.data.length > 0 && kind === "track" && (
         <ul className="list">{(res.data as CatTrack[]).map((t) => <TrackRow key={t.dz_id} track={t} />)}</ul>
       )}
-      {res.isSuccess && res.data.length > 0 && kind === "artist" && (
+      {q && res.isSuccess && res.data.length > 0 && kind === "artist" && (
         <div className="grid">{(res.data as CatArtist[]).map((a) => <Tile key={a.dz_id} to={`/artist/${a.dz_id}`} cover={a.image_url} title={a.name} sub={a.fans ? `${fmtCount(a.fans)} fans` : ""} round />)}</div>
       )}
-      {res.isSuccess && res.data.length > 0 && kind === "album" && (
+      {q && res.isSuccess && res.data.length > 0 && kind === "album" && (
         <div className="grid">{(res.data as CatAlbum[]).map((a) => <Tile key={a.dz_id} to={`/album/${a.dz_id}`} cover={a.cover_url} title={a.title} sub={`${a.artist}${a.year ? ` · ${a.year}` : ""}`} />)}</div>
       )}
       {code === "deezer_unreachable" && <p className="muted">Deezer's public catalogue is needed for browsing. Downloads that are already queued keep going.</p>}

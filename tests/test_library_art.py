@@ -16,7 +16,7 @@ def test_a_one_track_artist_gets_a_photo_and_covers_but_never_reaches_the_feed_o
     assert (row["dz_artist_id"], row["image_url"], row["active"]) == ("31", "https://cdn/sh.jpg", 0)
     assert svc.db.albums_of("31")[0]["cover_url"] == "https://cdn/rare.jpg"          # the covers are there for the album pages
     assert "Rare LP" not in titles(ops)                                              # ... but the release is not news
-    assert all(r["name"] != "Seldom Heard" for r in svc.db.active_mapped())
+    assert all(r["name"] != "Seldom Heard" for r in svc.db.mapped_artists() if r["active"])
     assert "Seldom Heard" not in [a["name"] for a in ops.suggestions(0)["artists"]]
     assert ops.releases_feed(0)["status"]["artists"] == 3                            # the "yours" count is unchanged
 

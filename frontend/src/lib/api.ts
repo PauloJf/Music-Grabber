@@ -85,6 +85,6 @@ export const del = <T,>(path: string) => api<T>("DELETE", path);
 
 /** What a queue item is doing, in words. */
 export const JOB_WORD: Record<string, string> = { pending: "Waiting", searching: "Searching", downloading: "Downloading",
-  transcoding: "Converting", tagging: "Tagging", placing: "Filing" };
+  transcoding: "Converting", tagging: "Tagging", placing: "Filing", awaiting_user: "Needs you", done: "Done", failed: "Failed", skipped: "Skipped" };
 export const TERMINAL = ["done", "failed", "skipped"];
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));

@@ -103,6 +103,8 @@ class RemoteOps:
     def queue_add(self, meta): return self._post("/api/queue", meta)
     def queue_retry(self, item_id): return self._post(f"/api/queue/{int(item_id)}/retry")
     def queue_retry_failed(self): return self._post("/api/queue/retry-failed")
+    def queue_rematch(self, item_id): return self._post(f"/api/queue/{int(item_id)}/rematch")
+    def queue_cancel_waiting(self): return self._post("/api/queue/cancel-waiting")
     def queue_cancel(self, item_id): return self._post(f"/api/queue/{int(item_id)}/cancel")
     def queue_delete(self, item_id): return self._req("DELETE", f"/api/queue/{int(item_id)}")
     def queue_clear_completed(self): return self._post("/api/queue/clear-completed")

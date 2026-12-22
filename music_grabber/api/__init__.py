@@ -921,6 +921,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def browse_artist(dz_id):
         return jsonify(ops.browse_artist(dz_id))
 
+    @app.get("/api/browse/track/<dz_id>/preview")
+    def browse_track_preview(dz_id):
+        return jsonify(ops.browse_track_preview(dz_id))
+
     @app.get("/api/browse/album/<dz_id>")
     def browse_album(dz_id):
         return jsonify(ops.browse_album(dz_id))
@@ -958,6 +962,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def queue_retry_failed():
         return jsonify(ops.queue_retry_failed())
 
+    @app.post("/api/queue/cancel-waiting")
+    def queue_cancel_waiting():
+        return jsonify(ops.queue_cancel_waiting())
+
     @app.post("/api/queue/clear-completed")
     def queue_clear_completed():
         return jsonify(ops.queue_clear_completed())
@@ -973,6 +981,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.post("/api/queue/<int:item_id>/retry")
     def queue_retry(item_id):
         return jsonify(ops.queue_retry(item_id))
+
+    @app.post("/api/queue/<int:item_id>/rematch")
+    def queue_rematch(item_id):
+        return jsonify(ops.queue_rematch(item_id))
 
     @app.post("/api/queue/<int:item_id>/cancel")
     def queue_cancel(item_id):

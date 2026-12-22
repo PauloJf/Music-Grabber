@@ -88,6 +88,8 @@ class UsersMixin:
             conn.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM user_subsonic WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM artist_taste WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM artist_plays WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM song_suggestions WHERE user_id=?", (user_id,))
             cur = conn.execute("DELETE FROM users WHERE id=?", (user_id,))
             conn.commit()
             return cur.rowcount > 0

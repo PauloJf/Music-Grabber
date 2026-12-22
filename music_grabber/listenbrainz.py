@@ -7,7 +7,7 @@ and retried a few times. https://listenbrainz.readthedocs.io/en/latest/users/api
 
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 from urllib.parse import quote
 
@@ -24,6 +24,7 @@ METADATA_BATCH = 500                         # recording MBIDs per metadata POST
 HEADERS = {"User-Agent": f"Music-Grabber/{__version__} ( https://github.com/PauloJf/Music-Grabber )"}
 limiter = RateLimiter(max_calls=1, period=1.0)
 MAX_USER = 64
+JSPF = "https://musicbrainz.org/doc/jspf#playlist"
 
 
 class ListenBrainzError(Exception):
@@ -155,6 +156,30 @@ class ListenBrainz:
             if isinstance(data, dict):
                 out.update({k: v for k, v in data.items() if isinstance(v, dict)})
         return out
+
+    def recommended(self, user: str, max_age_days: int = 21, limit: int = 50) -> list[dict]:
+        """Songs ListenBrainz thinks the user would like and has not heard: [{artist, title}]. Its latest "Weekly
+        Exploration" playlist when there is a recent one, else its raw recommendations that were never listened to.
+        Empty for a user it has not worked out yet."""
+        who = quote(user, safe="")
+        data = self._call(f"/1/user/{who}/playlists/createdfor", {"count": 25}) or {}
+        oldest = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat()
+        for p in (x.get("playlist") or {} for x in data.get("playlists") or []):
+            meta = ((p.get("extension") or {}).get(JSPF) or {}).get("additional_metadata") or {}
+            mbid = str(p.get("identifier") or "").rstrip("/").rsplit("/", 1)[-1]
+            if (meta.get("algorithm_metadata") or {}).get("source_patch") == "weekly-exploration" \
+                    and str(p.get("date") or "") >= oldest and mbid:
+                tracks = ((self._call(f"/1/playlist/{quote(mbid, safe='')}") or {}).get("playlist") or {}).get("track") or []
+                found = [{"artist": str(t.get("creator") or ""), "title": str(t.get("title") or "")} for t in tracks]
+                if found:
+                    return [t for t in found if t["artist"] and t["title"]][:limit]
+        data = self._call(f"/1/cf/recommendation/user/{who}/recording", {"count": 1000}) or {}
+        ids = [m["recording_mbid"] for m in (data.get("payload") or {}).get("mbids") or []
+               if m.get("recording_mbid") and not m.get("latest_listened_at")][:limit]
+        meta = self.recording_metadata(ids) if ids else {}
+        out = [{"artist": str(((meta.get(i) or {}).get("artist") or {}).get("name") or ""),
+                "title": str(((meta.get(i) or {}).get("recording") or {}).get("name") or "")} for i in ids]
+        return [t for t in out if t["artist"] and t["title"]]
 
     def user_recordings(self, user: str, range_: str, count: int = 100) -> Optional[list[dict]]:
         """A user's most played recordings for a statistics range, or None while it is not calculated."""

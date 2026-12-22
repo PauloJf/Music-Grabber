@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **Suggestions follow what you listen to.** *For you* now goes by what each account played in the last three months
+  (its ListenBrainz name, else its Navidrome login; recent plays count more) and by starred albums and artists as well
+  as songs, not only by what is in the library. Each suggestion says why it is there: you play, like, have or follow
+  someone. Needs *New releases and suggestions* to be on; `SUGGEST_PLAYS` turns the plays off.
+- **New: songs to try.** Picked once a day for each account from ListenBrainz's recommendations of songs you have not
+  heard and from Deezer's mixes around your top artists, with a preview and a *Queue* button (`SUGGEST_SONGS`). Artists
+  you play a lot but have nothing of are listed too, and missing albums start with the artists you play most.
+- **Fixed: cancelling a running download did nothing**; it was downloaded and filed anyway. It now stops.
+- **New: *Wrong song?*** A finished, failed or skipped item can go back to the Inbox to choose another version or
+  search with other words. The file you already have is kept until you delete it.
+- **The queue does what it says.** *First* really puts a song ahead of everything (it only passed those of its own
+  priority), waiting songs are listed in the order they will run, and *Cancel all* empties the waiting list. Cancelling
+  a waiting song, skipping in the Inbox and *Not interested* can be undone, and cancelled songs can be queued again.
+- **Fixed:** albums and selections of more than 100 songs could not be queued from the web UI.
+- **Playlists:** administrators can pick from their own Spotify playlists instead of pasting a link; the page says when
+  Spotify is not connected or the last sync failed; a playlist's own page has *Queue missing* and *Sync*. When the
+  library looks empty and playlists stop queueing, the web UI now says so (only the command line did).
+- **Smaller fixes in the web UI:** the activity button counts what is running and what waits apart; `/` jumps to the
+  search box from any page; library filters and sorting survive going back; results no longer flash while typing, and
+  recent searches no longer keep every half-typed word; tabs are titled after their page; Settings asks before unsaved
+  changes are lost; the Spotify notice can be dismissed; times in a download's details are local, not UTC.
 - **Much faster with a big library.** The Library's artist and album pages, the player's lists and the "do I have
   this?" checks used to read and regroup the whole library each time. It is now grouped once and kept until the
   library changes (also when the command line changed it). Looking a track up by ISRC, done for every track of every

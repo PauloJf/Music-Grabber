@@ -169,14 +169,17 @@ class QueueMixin:
             (item_id, item_id, self._EVENTS_PER_ITEM_CAP),
         )
 
-    def transition(self, item_id: int, status: str, detail: str = "") -> None:
-        """Move a queue item to a new status and append an audit event."""
+    def transition(self, item_id: int, status: str, detail: str = "", unless: str = "") -> bool:
+        """Move a queue item to a new status and append an audit event. An item that is ``unless`` by now is left alone,
+        and False returned."""
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
-            conn.execute("UPDATE grab_queue SET status=?, updated_at=? WHERE id=?",
-                         (status, now, item_id))
+            cur = conn.execute("UPDATE grab_queue SET status=?, updated_at=? WHERE id=? AND status<>?",
+                               (status, now, item_id, unless))
+            if unless and cur.rowcount == 0:
+                return False
             self._append_event(conn, item_id, status, detail, now)
-            conn.commit()
+        return True
 
     def add_grab_event(self, item_id: int, event: str, detail: str = "") -> None:
         """Append an audit event to a queue item without changing its status
@@ -342,6 +345,21 @@ class QueueMixin:
             conn.execute(f"UPDATE grab_queue SET {sets} WHERE status=?", ("pending", *fields.values(), now, status))
             for i in ids:
                 self._append_event(conn, i, "pending", detail, now)
+        return len(ids)
+
+    def top_priority(self) -> int:
+        with self._connect() as conn:
+            return conn.execute("SELECT COALESCE(MAX(priority), 0) FROM grab_queue WHERE status='pending'").fetchone()[0]
+
+    def cancel_pending(self) -> int:
+        """Skip every item that has not started, in one transaction. Returns how many."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            ids = [r[0] for r in conn.execute("SELECT id FROM grab_queue WHERE status='pending'")]
+            conn.execute("UPDATE grab_queue SET status='skipped', updated_at=? WHERE status='pending'", (now,))
+            for i in ids:
+                self._append_event(conn, i, "skipped", "cancelled (all waiting)", now)
         return len(ids)
 
     def get_items_awaiting_analysis(self, since_iso: str) -> list[dict]:

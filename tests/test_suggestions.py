@@ -58,7 +58,7 @@ def test_stars_shift_the_weights(env, monkeypatch):
     monkeypatch.setattr(releases_mod, "call", lambda url, ep, params, **kw: seen.append(ep) or {
         "starred2": {"song": [{"artist": "Prince"}] * 6}})
     svc.releases.refresh()
-    assert seen == ["getStarred2"] and svc.db.artist_taste() == {normalize_artist("Prince"): 6}
+    assert seen == ["getStarred2", "getAlbumList2", "getAlbumList2"] and svc.db.artist_taste() == {normalize_artist("Prince"): 6}
     assert ops.suggestions(0)["artists"][0]["because"][0] == "Prince"    # six stars outweigh four tracks
 
 
@@ -107,7 +107,7 @@ def test_artist_suggestions_off_means_no_related_requests_and_no_list(env):
 
 def test_stars_off_never_calls_the_library_server(env, monkeypatch):
     svc, _, _ = env
-    svc.config.update(library_index="opensubsonic", library_url="http://lib", suggest_stars=False)
+    svc.config.update(library_index="opensubsonic", library_url="http://lib", suggest_stars=False, suggest_plays=False)
     monkeypatch.setattr(releases_mod, "call", lambda *a, **k: pytest.fail("starred songs were read"))
     svc.releases.refresh()
 

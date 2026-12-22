@@ -1,6 +1,8 @@
 """New releases: which library artists map to which Deezer artist, what Deezer last said about
 their albums, and each user's follows, hides and dismissals."""
 
+import json
+import time
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
@@ -222,16 +224,22 @@ class ReleasesMixin:
             rows = conn.execute("SELECT * FROM album_cache WHERE dz_artist_id=?", (dz_artist_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def active_mapped(self) -> list[dict]:
+    def mapped_artists(self) -> list[dict]:
+        """Every artist matched on Deezer; ``active`` marks the ones that count as yours."""
         with self._connect() as conn:
-            rows = conn.execute("SELECT norm_name AS norm, name, dz_artist_id AS dz_id FROM artist_map "
-                                "WHERE active=1 AND dz_artist_id IS NOT NULL").fetchall()
+            rows = conn.execute("SELECT norm_name AS norm, name, dz_artist_id AS dz_id, active, image_url FROM artist_map "
+                                "WHERE dz_artist_id IS NOT NULL").fetchall()
         return [dict(r) for r in rows]
 
     def library_artist_counts(self) -> dict:
         with self._connect() as conn:
             return {r[0]: r[1] for r in conn.execute(
                 "SELECT norm_artist, COUNT(*) FROM library_tracks WHERE norm_artist <> '' GROUP BY norm_artist")}
+
+    def library_song_keys(self) -> set:
+        """{(norm artist, norm title)} of everything in the library."""
+        with self._connect() as conn:
+            return {(r[0], r[1]) for r in conn.execute("SELECT norm_artist, norm_title FROM library_tracks")}
 
     def library_album_counts(self, norms: list[str]) -> dict:
         """{norm_artist: {album title: tracks owned}} for the given artists."""
@@ -257,6 +265,54 @@ class ReleasesMixin:
         with self._connect() as conn:
             return {r[0]: r[1] for r in conn.execute("SELECT norm_name, starred FROM artist_taste WHERE user_id=?",
                                                      (user_id,))}
+
+    def replace_artist_plays(self, user_id: int, plays: dict, source: str) -> None:
+        """An account's recent plays per artist (taste.py), replacing the last read."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM artist_plays WHERE user_id=?", (user_id,))
+            conn.executemany("INSERT INTO artist_plays (user_id, norm_name, name, plays, score, source) VALUES (?,?,?,?,?,?)",
+                             [(user_id, k, v["name"], v["plays"], v["score"], source) for k, v in plays.items()])
+
+    def artist_plays(self, user_id: int = 0) -> dict:
+        """{norm artist: {name, plays, score, source}}, the most played first."""
+        with self._connect() as conn:
+            return {r["norm_name"]: dict(r) for r in conn.execute(
+                "SELECT * FROM artist_plays WHERE user_id=? ORDER BY score DESC", (user_id,))}
+
+    def keep_taste_of(self, user_ids: Iterable[int]) -> None:
+        """Forget the plays and songs of accounts that no longer have anywhere to read them from."""
+        keep = [int(u) for u in user_ids]
+        with self._connect() as conn:
+            for table in ("artist_plays", "song_suggestions"):
+                conn.execute(f"DELETE FROM {table} WHERE user_id NOT IN ({','.join('?' * len(keep))})", keep)
+
+    def save_song_suggestions(self, user_id: int, songs: list[dict]) -> None:
+        """Replace an account's suggested songs: catalogue tracks with ``source`` and ``because``, best first."""
+        rows = [(user_id, s["dz_id"], i, s["source"], s["because"],
+                 json.dumps({**{k: v for k, v in s.items() if k not in ("source", "because")}, "preview_url": "",
+                             "preview_later": bool(s.get("preview_url"))}))       # Deezer's preview links expire
+                for i, s in enumerate(songs)]
+        with self._connect() as conn:
+            conn.execute("DELETE FROM song_suggestions WHERE user_id=?", (user_id,))
+            conn.executemany("INSERT OR IGNORE INTO song_suggestions (user_id, dz_id, rank, source, because, track) "
+                             "VALUES (?,?,?,?,?,?)", rows)
+            conn.execute("INSERT INTO app_counters (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET "
+                         "value=excluded.value", (f"songs_read:{user_id}", int(time.time())))
+
+    def song_suggestions(self, user_id: int) -> list[dict]:
+        with self._connect() as conn:
+            return [{**json.loads(r["track"]), "source": r["source"], "because": r["because"]} for r in conn.execute(
+                "SELECT * FROM song_suggestions WHERE user_id=? ORDER BY rank", (user_id,))]
+
+    def songs_read_at(self, user_id: int) -> int:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value FROM app_counters WHERE key=?", (f"songs_read:{user_id}",)).fetchone()
+        return int(row[0]) if row else 0
+
+    def songs_stale(self, user_id: int) -> None:
+        """Pick this account's songs again at the next pass (its listening source changed)."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM app_counters WHERE key=?", (f"songs_read:{user_id}",))
 
     def related_due(self, ids: list[str], stale_before: str) -> list[str]:
         """Those of ``ids`` whose related artists were never read, or not since ``stale_before``."""
@@ -292,16 +348,20 @@ class ReleasesMixin:
             return {r[0] for r in conn.execute("SELECT ref FROM item_dismissals WHERE user_id=? AND kind=?", (user_id, kind))}
 
     def dismissed_suggestions(self, user_id: int) -> dict:
-        """What this user dismissed from the suggestions, with names: {artists: [...], albums: [...]}."""
+        """What this user dismissed from the suggestions, with names: {artists: [...], albums: [...], songs: [...]}."""
         with self._connect() as conn:
             artists = [dict(r) for r in conn.execute(
-                "SELECT DISTINCT d.ref AS dz_artist_id, COALESCE(r.rel_name, d.ref) AS name FROM item_dismissals d "
-                "LEFT JOIN related_cache r ON r.rel_id = d.ref WHERE d.user_id=? AND d.kind='artist' "
+                "SELECT DISTINCT d.ref AS dz_artist_id, COALESCE(r.rel_name, m.name, d.ref) AS name FROM item_dismissals d "
+                "LEFT JOIN related_cache r ON r.rel_id = d.ref LEFT JOIN artist_map m ON m.dz_artist_id = d.ref WHERE d.user_id=? AND d.kind='artist' "
                 "GROUP BY d.ref", (user_id,))]
             albums = [dict(r) for r in conn.execute(
                 "SELECT a.dz_album_id, a.dz_artist_id, a.title, a.artist_name FROM item_dismissals d "
                 "JOIN album_cache a ON a.dz_album_id = d.ref WHERE d.user_id=? AND d.kind='album'", (user_id,))]
-        return {"artists": artists, "albums": albums}
+            songs = [json.loads(r[0]) for r in conn.execute(
+                "SELECT s.track FROM item_dismissals d JOIN song_suggestions s ON s.dz_id = d.ref "
+                "WHERE d.user_id=? AND d.kind='song' GROUP BY s.dz_id", (user_id,))]
+        return {"artists": artists, "albums": albums,
+                "songs": [{"dz_id": t["dz_id"], "title": t.get("title"), "artist": t.get("artist")} for t in songs]}
 
     # ── the ntfy ping ─────────────────────────────────────────────────────────
     def notify_baseline_done(self) -> bool:

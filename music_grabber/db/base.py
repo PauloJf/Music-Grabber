@@ -437,6 +437,29 @@ class _DBBase:
                 PRIMARY KEY (user_id, norm_name)
             )
         """)
+        # What each account played lately per artist (see taste.py), and the songs suggested to it. Both are caches.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS artist_plays (
+                user_id   INTEGER NOT NULL,
+                norm_name TEXT NOT NULL,
+                name      TEXT NOT NULL,
+                plays     INTEGER NOT NULL,
+                score     REAL NOT NULL,
+                source    TEXT NOT NULL,
+                PRIMARY KEY (user_id, norm_name)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS song_suggestions (
+                user_id INTEGER NOT NULL,
+                dz_id   TEXT NOT NULL,
+                rank    INTEGER NOT NULL,
+                source  TEXT NOT NULL,
+                because TEXT NOT NULL DEFAULT '',
+                track   TEXT NOT NULL,
+                PRIMARY KEY (user_id, dz_id)
+            )
+        """)
         # An account's own Navidrome (Subsonic) login: the player streams and scrobbles as them, and their
         # stars weigh their suggestions. The password is kept as typed (Subsonic's token auth needs it) and
         # never leaves the server.

@@ -1,10 +1,10 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Cover, Empty, Eq, ErrorState, Skeleton, Tile } from "../components/ui";
-import { Plus, Play, Shuffle } from "../components/icons";
+import { Plus, Play, Search, Shuffle } from "../components/icons";
 import { errorText, get } from "../lib/api";
-import { fmtDuration, usePlayerOn } from "../lib/hooks";
+import { fmtDuration, usePlayerOn, useTitle, useUrlFilter } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
 import { useToast } from "../lib/toast";
 import type { LibAlbum, LibAlbumPage, LibArtist, LibArtistPage } from "../lib/types";
@@ -18,16 +18,11 @@ const enc = encodeURIComponent;
 export const artistPath = (name: string) => `/library/artists/${enc(name)}`;
 export const albumPath = (artist: string, album: string) => `/library/albums/${enc(artist)}/${enc(album)}`;
 
-function useDebounced(text: string) {
-  const [q, setQ] = useState("");
-  useEffect(() => { const id = window.setTimeout(() => setQ(text.trim()), 250); return () => window.clearTimeout(id); }, [text]);
-  return q;
-}
-
 function Filter({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
     <div className="search" style={{ margin: "14px 0 6px" }}>
-      <input type="search" aria-label={label} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} />
+      <Search />
+      <input type="search" data-search aria-label={label} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
@@ -53,9 +48,8 @@ function AlbumTile({ a, withArtist }: { a: LibAlbum; withArtist: boolean }) {
 }
 
 export function LibraryArtists() {
-  const [text, setText] = useState("");
-  const q = useDebounced(text);
-  const res = useQuery({ queryKey: ["lib-artists", q], queryFn: () => get<{ artists: LibArtist[]; total: number }>(`/api/library/artists${q ? `?q=${enc(q)}` : ""}`) });
+  const { text, setText, q } = useUrlFilter();
+  const res = useQuery({ queryKey: ["lib-artists", q], placeholderData: keepPreviousData, queryFn: () => get<{ artists: LibArtist[]; total: number }>(`/api/library/artists${q ? `?q=${enc(q)}` : ""}`) });
   return (
     <>
       <Head title="Artists you own">Everyone with a track in your library, with the albums you have of theirs.</Head>
@@ -99,6 +93,7 @@ export function PlayButtons({ load, label }: { load: () => Promise<PlayTrack[]>;
 export function LibraryArtist() {
   const { name = "" } = useParams();
   const res = useQuery({ queryKey: ["lib-artist", name], queryFn: () => get<LibArtistPage>(`/api/library/artist?name=${enc(name)}`) });
+  useTitle(name);
   if (res.isLoading) return <><BackLink /><Skeleton /></>;
   if (res.isError) return <><BackLink /><ErrorState error={res.error} retry={() => res.refetch()} /></>;
   const a = res.data!;
@@ -137,9 +132,9 @@ const SORTS: [string, string][] = [["title", "Title"], ["artist", "Artist"], ["n
 interface AlbumsPage { albums: LibAlbum[]; total: number; offset: number }
 
 export function LibraryAlbums() {
-  const [text, setText] = useState("");
-  const [sort, setSort] = useState("title");
-  const q = useDebounced(text);
+  const { text, setText, q, params, set } = useUrlFilter();
+  const sort = SORTS.some(([v]) => v === params.get("sort")) ? params.get("sort")! : "title";
+  const setSort = (v: string) => set("sort", v === "title" ? "" : v);
   const res = useInfiniteQuery({
     queryKey: ["lib-albums", q, sort], initialPageParam: 0, placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) => get<AlbumsPage>(`/api/library/albums?limit=${STEP}&offset=${pageParam}&sort=${sort}${q ? `&q=${enc(q)}` : ""}`),
@@ -158,7 +153,7 @@ export function LibraryAlbums() {
         <>
           <div className="row" style={{ justifyContent: "space-between", margin: "8px 0" }}>
             <p className="muted mono" style={{ margin: 0 }}>{albums.length} of {total}{q ? ` matching “${q}”` : ""}</p>
-            <select aria-label="Sort albums" value={sort} onChange={(e) => setSort(e.target.value)}>
+            <select className="auto" aria-label="Sort albums" value={sort} onChange={(e) => setSort(e.target.value)}>
               {SORTS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
             </select>
           </div>
@@ -181,6 +176,7 @@ export function LibraryAlbum() {
   const on = usePlayerOn();
   const m = useMusic();
   const res = useQuery({ queryKey: ["lib-album", artist, album], queryFn: () => get<LibAlbumPage>(`/api/library/album?artist=${enc(artist)}&album=${enc(album)}`) });
+  useTitle(album);
   if (res.isLoading) return <><BackLink /><Skeleton /></>;
   if (res.isError) return <><BackLink /><ErrorState error={res.error} retry={() => res.refetch()} /></>;
   const a = res.data!;

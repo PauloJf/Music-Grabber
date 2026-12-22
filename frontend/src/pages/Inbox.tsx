@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Empty, ErrorState } from "../components/ui";
+import { Empty, ErrorState, Skeleton } from "../components/ui";
 import { Pause, Play } from "../components/icons";
 import { errorText, get, post } from "../lib/api";
 import { fmtDuration, useRefreshJobs } from "../lib/hooks";
@@ -51,17 +51,27 @@ function ItemCard({ item }: { item: InboxItem }) {
   const choose = useAction((cid: number) => post(`/api/inbox/${item.id}/choose`, { candidate_id: cid }), "Downloading your choice");
   const search = useAction((q: string) => post(`/api/inbox/${item.id}/search`, { query: q }), "Searching again");
   const again = useAction<void>(() => post(`/api/inbox/${item.id}/research`), "Searching again");
-  const skip = useAction<void>(() => post(`/api/inbox/${item.id}/skip`), "Skipped");
+  const toast = useToast();
+  const refresh = useRefreshJobs();
+  const fail = (e: unknown) => toast.push({ kind: "err", text: errorText(e) });
+  const skip = useMutation({ mutationFn: () => post<{ kept?: boolean }>(`/api/inbox/${item.id}/skip`), onError: fail,
+    onSuccess: (r) => {
+      refresh();
+      if (r.kept) toast.push({ kind: "ok", text: "Kept the version you have" });
+      else toast.push({ kind: "ok", text: "Skipped", action: { label: "Undo", run: () => { post(`/api/queue/${item.id}/retry`).then(() => { refresh(); toast.push({ kind: "info", text: "Searching for it again" }); }).catch(fail); } } });
+    } });
+  const replacing = !!item.final_path;                          // already filed: sent here to be replaced
   const busy = choose.isPending || search.isPending || again.isPending || skip.isPending;
   return (
     <article style={{ marginBottom: 30 }} aria-label={`${item.artist} – ${item.title}`}>
-      <div className="eyebrow">We weren't sure which one</div>
+      <div className="eyebrow">{replacing ? "Choose another version" : "We weren't sure which one"}</div>
       <div className="row" style={{ flexWrap: "nowrap", gap: 10 }}>
         <h2 style={{ marginTop: 4 }}>{item.artist} – {item.title}</h2>
         {item.isrc && <PreviewButton itemId={item.id} label={`the original ${item.title}`} />}
       </div>
       <div className="muted mono">{[item.album, fmtDuration(item.duration_ms), item.isrc].filter(Boolean).join(" · ")}</div>
-      {item.note && <p className="ink2" style={{ margin: "6px 0 0" }}>{item.note}</p>}
+      {replacing && <p className="ink2" style={{ margin: "6px 0 0" }}>You already have a version of this. A new choice is filed next to it; delete the old file yourself if you don't want both. Skip keeps things as they are.</p>}
+      {item.note && !replacing && <p className="ink2" style={{ margin: "6px 0 0" }}>{item.note}</p>}
       {item.candidates.length === 0 ? <p className="muted">No candidates were found. Try a different search below.</p> : (
         <ul className="list" style={{ marginTop: 12 }}>
           {item.candidates.map((c) => (
@@ -106,8 +116,9 @@ export default function Inbox() {
         {id && <Link to="/inbox" className="btn sm">Show all</Link>}
         {!id && items.length > 1 && <button className="btn sm" onClick={() => all.mutate(undefined, { onSuccess: () => qc.invalidateQueries({ queryKey: ["inbox"] }) })}>Search again for all</button>}
       </div>
+      {q.isLoading && <Skeleton rows={3} />}
       {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
-      {q.isSuccess && items.length === 0 && <Empty title="Nothing needs your attention">When a download isn't a confident match, it waits here.</Empty>}
+      {q.isSuccess && items.length === 0 && <Empty title={id ? "This one is settled" : "Nothing needs your attention"}>When a download isn't a confident match, it waits here.</Empty>}
       {items.map((it) => <ItemCard key={it.id} item={it} />)}
     </>
   );

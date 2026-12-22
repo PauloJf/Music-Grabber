@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 const SECTIONS = [
   ["start", "Getting started"],
   ["find", "Finding and queueing music"],
+  ["suggest", "New music for you"],
   ["states", "What the badges mean"],
   ["inbox", "Queue and Inbox"],
   ["playlists", "Watching Spotify playlists"],
@@ -50,12 +51,22 @@ export default function Help() {
 
         <Section id="find" title="Finding and queueing music">
           <ul>
-            <li>Type in the search box on <Link to="/discover">Discover</Link> (press <kbd>/</kbd> anywhere to jump to it). Results are grouped into songs, artists and albums.</li>
+            <li>Type in the search box on <Link to="/discover">Discover</Link> (press <kbd>/</kbd> on any page to jump to the search box). Results are grouped into songs, artists and albums.</li>
             <li>Open an <b>artist</b> to see top songs, albums and related artists. Open an <b>album</b> to see every track.</li>
             <li>Press <b>▶</b> on a song for a 30-second preview. Only one plays at a time.</li>
             <li>Press the <b>download</b> button on a song, or <b>Queue album</b> on an album. You get an instant confirmation with an <b>Undo</b> for a few seconds.</li>
             <li>Tick several songs to queue them together.</li>
             <li>Songs already in your library are marked and are not queued twice.</li>
+          </ul>
+        </Section>
+
+        <Section id="suggest" title="New music for you">
+          <p><Link to="/">For you</Link> suggests songs, artists and albums from what you <b>played</b> in the last three months (recent plays count more), what you <b>starred</b> (songs, albums and artists; recent stars count double), who you follow and what you own. It appears once an administrator turns on <i>New releases and suggestions</i> in Settings.</p>
+          <ul>
+            <li>To have it follow your listening, add your <b>ListenBrainz</b> user name on <Link to="/account">Account</Link>, or your <b>Navidrome</b> login there. ListenBrainz is the better source: it knows when each play was, also of music you stream elsewhere, and adds its own recommendations of songs you haven't heard.</li>
+            <li><b>Songs to try</b> changes once a day. Press ▶ to hear one, and <i>Queue</i> to get it.</li>
+            <li>Every suggestion says why it is there. <i>Not interested</i> and <i>Hide artist</i> teach it what to leave out; <i>Hidden suggestions</i> at the bottom brings them back.</li>
+            <li>Nothing is downloaded until you queue it.</li>
           </ul>
         </Section>
 
@@ -71,7 +82,7 @@ export default function Help() {
 
         <Section id="inbox" title="Queue and Inbox">
           <ul>
-            <li>The <b>Queue</b> lists everything in progress, waiting, finished or failed. You can retry or remove items.</li>
+            <li>The <b>Queue</b> lists everything in progress, waiting, finished or failed. You can retry, cancel or remove items, and <i>First</i> puts one ahead of everything that waits. Cancelling also stops a download that is running.</li>
             <li>The <b>Inbox</b> holds songs where several candidates scored close. Press <b>▶</b> on a candidate to hear 30 seconds of it (and the ▶ next to the title for the original), then pick <i>Download this</i> on the right one, search with different words, or skip it. A YouTube candidate takes a few seconds, because the server cuts a 30-second clip for it; if that fails the button becomes a <i>Listen</i> link that opens the video in a new tab.</li>
             <li>Removing something from the queue never deletes a file that was already filed in your library.</li>
           </ul>
@@ -120,7 +131,7 @@ export default function Help() {
             <li><b>Too many attempts:</b> several wrong passwords or tokens in a row lock the address for a minute. Wait, then try again.</li>
             <li><b>Everything fails on Deezer:</b> the ARL probably expired. Get a fresh one and test it in Settings.</li>
             <li><b>No previews or covers:</b> a browser extension or network is blocking Deezer's image/audio servers.</li>
-            <li><b>A song was matched wrongly:</b> remove it from the Queue, then search again in the Inbox with different words.</li>
+            <li><b>A song was matched wrongly:</b> press <i>Wrong song?</i> next to it in the <Link to="/queue">Queue</Link>, then pick another candidate or search with different words. The old file stays in your library until you delete it.</li>
           </ul>
         </Section>
 

@@ -12,6 +12,7 @@ interface Q {
   queueTracks: (tracks: CatTrack[], what?: string) => Promise<QueueResult | null>;
   queueAlbum: (albumId: string, title: string) => Promise<QueueResult | null>;
 }
+const BATCH = 100;
 const Ctx = createContext<Q | null>(null);
 
 export function QueueingProvider({ children }: { children: ReactNode }) {
@@ -55,7 +56,14 @@ export function QueueingProvider({ children }: { children: ReactNode }) {
   }, [mark, finish, qc, toast]);
 
   const queueTracks = useCallback((tracks: CatTrack[], what = "track") =>
-    run(tracks.map((t) => t.dz_id), what, () => post<QueueResult>("/api/browse/queue", { tracks })), [run]);
+    run(tracks.map((t) => t.dz_id), what, async () => {
+      const all: QueueResult = { ok: true, queued: 0, item_ids: [], results: [] };
+      for (let i = 0; i < tracks.length; i += BATCH) {                  // a long album: the server takes 100 at a time
+        const r = await post<QueueResult>("/api/browse/queue", { tracks: tracks.slice(i, i + BATCH) });
+        all.queued += r.queued; all.item_ids.push(...r.item_ids); all.results.push(...r.results);
+      }
+      return all;
+    }), [run]);
   const queueAlbum = useCallback((albumId: string, title: string) =>
     run([`album:${albumId}`], title, () => post<QueueResult>("/api/browse/queue", { album_id: albumId })), [run]);
 

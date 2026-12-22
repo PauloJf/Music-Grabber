@@ -133,6 +133,9 @@ def build_config() -> dict:
         # One ntfy ping when new releases from your artists turn up (needs NTFY_URL/NTFY_TOPIC).
         "releases_notify":       _bool("RELEASES_NOTIFY"),
         "suggest_artists":       _bool("SUGGEST_ARTISTS", "true"),
+        "suggest_songs":         _bool("SUGGEST_SONGS", "true"),
+        # Weigh suggestions by what each account played lately (its ListenBrainz name, else its Navidrome login).
+        "suggest_plays":         _bool("SUGGEST_PLAYS", "true"),
         # Read starred songs from the library server (LIBRARY_INDEX=opensubsonic) to weight your taste.
         "suggest_stars":         _bool("SUGGEST_STARS", "true"),
 

@@ -4,7 +4,7 @@ import { Link, useParams } from "react-router-dom";
 import { Plus } from "../components/icons";
 import { Cover, ErrorState, Skeleton, TrackRow } from "../components/ui";
 import { get } from "../lib/api";
-import { fmtDuration, hasLive } from "../lib/hooks";
+import { fmtDuration, hasLive, useTitle } from "../lib/hooks";
 import { useQueueing } from "../lib/queueing";
 import type { CatAlbum, CatTrack } from "../lib/types";
 import { BackLink } from "./Artist";
@@ -15,13 +15,14 @@ export default function Album() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const q = useQuery({ queryKey: ["browse", "album", id], queryFn: () => get<{ album: CatAlbum; tracks: CatTrack[] }>(`/api/browse/album/${id}`),
     refetchInterval: (query) => (hasLive(query.state.data?.tracks) ? 2000 : false) });
+  useTitle(q.data?.album.title);
   if (q.isLoading) return <><BackLink /><Skeleton /></>;
   if (q.isError) return <><BackLink /><ErrorState error={q.error} retry={() => q.refetch()} /></>;
   const { album, tracks } = q.data!;
   const missing = tracks.filter((t) => t.state.kind === "none");
   const owned = tracks.filter((t) => t.state.kind === "library").length;
   const total = tracks.reduce((n, t) => n + (t.duration_ms ?? 0), 0);
-  const chosen = tracks.filter((t) => sel.has(t.dz_id));
+  const chosen = tracks.filter((t) => sel.has(t.dz_id) && t.state.kind === "none");
   const toggle = (id: string, on: boolean) => setSel((cur) => { const n = new Set(cur); on ? n.add(id) : n.delete(id); return n; });
   const busy = tracks.some((t) => pending.has(t.dz_id)) || pending.has(`album:${album.dz_id}`);
 

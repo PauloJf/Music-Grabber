@@ -136,7 +136,7 @@ def test_download_progress_is_saved_once_a_second_and_at_the_end(db, monkeypatch
     from music_grabber import worker
     now, saved = [100.0], []
     monkeypatch.setattr(worker.time, "monotonic", lambda: now[0])
-    pipe = SimpleNamespace(PROGRESS_EVERY=1.0, db=SimpleNamespace(update_grab=lambda i, progress: saved.append(progress)))
+    pipe = SimpleNamespace(PROGRESS_EVERY=1.0, _stop_if_cancelled=lambda i: None, db=SimpleNamespace(update_grab=lambda i, progress: saved.append(progress)))
     report = worker.GrabPipeline._progress(pipe, 1)
     for f in (0.1, 0.2, 0.3): report(f)
     now[0] += 1

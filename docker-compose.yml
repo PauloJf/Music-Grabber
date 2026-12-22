@@ -57,9 +57,11 @@ services:
       # RELEASES_REFRESH_HOURS: "24"
       # SUGGEST_GAPS: "true"              # albums you are missing from artists you own
       # SUGGEST_ARTISTS: "true"           # artists you may like
-      # SUGGEST_STARS: "true"             # use starred songs (LIBRARY_INDEX=opensubsonic)
+      # SUGGEST_SONGS: "true"             # songs to try (ListenBrainz's recommendations, Deezer's artist mixes)
+      # SUGGEST_STARS: "true"             # use what you starred on the music server
+      # SUGGEST_PLAYS: "true"             # use what each account played lately (ListenBrainz or Navidrome)
       # RELEASES_NOTIFY: "true"           # one ntfy ping when new releases turn up
-      # (all four switches are also in Settings and apply without a restart)
+      # (all of these switches are also in Settings and apply without a restart)
 
       # ntfy: leave empty to disable
       NTFY_URL: https://ntfy.sh

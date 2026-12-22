@@ -14,6 +14,15 @@ describe("layout + activity", () => {
     expect(screen.getAllByRole("link", { name: /queue/i }).length).toBeGreaterThan(0);
   });
 
+  it("tells what runs from what waits, leading with what runs", async () => {
+    const job = (id: number, status: string, progress = 0) => ({ id, status, progress, title: `S${id}`, artist: "A" });
+    mockApi({ "GET /api/status": STATUS, "GET /api/activity": { ...ACTIVITY, active: [job(9, "pending"), job(8, "pending"), job(1, "downloading", 0.42)] } });
+    renderApp(<Layout><p>page</p></Layout>);
+    const b = await screen.findByRole("button", { name: /1 downloading, 2 waiting/i });
+    expect(b.textContent).toContain("42");
+    expect(document.title).toBe("For you · Music Grabber");
+  });
+
   it("lights the Library tab on its artist and album pages", async () => {
     mockApi({ "GET /api/status": STATUS, "GET /api/activity": ACTIVITY });
     renderApp(<Layout><p>page</p></Layout>, { route: "/library/artists" });

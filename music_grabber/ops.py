@@ -98,7 +98,9 @@ SETTINGS = {
     "releases_notify":       ("bool", None),
     "suggest_gaps":          ("bool", None),
     "suggest_artists":       ("bool", None),
+    "suggest_songs":         ("bool", None),
     "suggest_stars":         ("bool", None),
+    "suggest_plays":         ("bool", None),
     "bpm_tagger_url":        ("str", None),
     "bpm_tagger_api_key":    ("secret", None),
 }
@@ -381,9 +383,32 @@ class Ops:
         item = self._item(item_id)
         if item["status"] not in ("failed", "skipped"):
             raise OpsError("not_retryable", f"item is {item['status']}", status=item["status"])
+        self._not_stopping(item)
         self.db.update_grab(item["id"], error=None, progress=0)
         self.db.transition(item["id"], "pending", "retry")
         return {"ok": True}
+
+    def _not_stopping(self, item: dict) -> None:
+        if item["id"] in self.svc.pool.pipeline.busy:
+            raise OpsError("still_stopping", "it is still stopping; try again in a moment", 409)
+
+    def queue_rematch(self, item_id: int) -> dict:
+        """Choose another version of something finished, failed or skipped: it goes to the Inbox with the candidates of
+        its last search. A file already filed stays where it is."""
+        item = self._item(item_id)
+        if item["status"] not in GRAB_TERMINAL:
+            raise OpsError("not_rematchable", f"item is {item['status']}", 409, status=item["status"])
+        self._not_stopping(item)
+        if self.db.find_inflight(item):
+            raise OpsError("already_queued", "this song is already in the queue again", 409)
+        kept = f" (already filed: {os.path.basename(item['final_path'])})" if item.get("final_path") else ""
+        self.db.update_grab(item["id"], error=None, progress=0, chosen_candidate_id=None, search_override=None)
+        self.db.transition(item["id"], "awaiting_user", f"choose another version{kept}")
+        return {"ok": True, "id": item["id"]}
+
+    def queue_cancel_waiting(self) -> dict:
+        """Cancel everything that has not started."""
+        return {"ok": True, "cancelled": self.db.cancel_pending()}
 
     def queue_retry_failed(self) -> dict:
         return {"ok": True, "requeued": self.db.requeue_grabs("failed", "retry (all failed)", error=None, progress=0)}
@@ -407,9 +432,10 @@ class Ops:
         return {"ok": True, "removed": self.db.delete_completed_grabs()}
 
     def queue_priority(self, item_id: int, priority: int) -> dict:
+        """``priority`` is a number (higher goes first), or "front": ahead of everything that waits."""
         self._item(item_id)
         try:
-            pri = int(priority)
+            pri = self.db.top_priority() + 1 if priority == "front" else int(priority)
         except (TypeError, ValueError):
             raise OpsError("invalid_priority", "priority must be an integer") from None
         self.db.update_grab(int(item_id), priority=pri)
@@ -496,8 +522,9 @@ class Ops:
 
     def inbox_skip(self, item_id: int) -> dict:
         item = self._awaiting(item_id)
-        self.db.transition(item["id"], "skipped", "skipped from inbox")
-        return {"ok": True}
+        filed = bool(item.get("final_path")) and os.path.isfile(item["final_path"])      # sent back by queue_rematch
+        self.db.transition(item["id"], *(("done", "kept the filed version") if filed else ("skipped", "skipped from inbox")))
+        return {"ok": True, "kept": filed}
 
     # ── library ───────────────────────────────────────────────────────────────
     def library_refresh(self) -> dict:
@@ -734,6 +761,9 @@ class Ops:
                     raise OpsError("invalid_pref", f"{key} must be between {arg[0]} and {arg[1]}")
                 prefs[key] = v
         self.db.set_user_prefs(user_id, prefs)
+        if prefs.get("listenbrainz_user") != user["prefs"].get("listenbrainz_user") and getattr(self.svc, "releases", None):
+            self.db.songs_stale(user_id)
+            self.svc.releases.request()                  # read what they play soon
         return {"ok": True, "prefs": prefs}
 
     def users_list(self) -> dict:
@@ -852,7 +882,7 @@ class Ops:
                                                         self.config.get("spotify_client_secret", ""))
         if {"bpm_tagger_url", "bpm_tagger_api_key"} & set(updates):
             self._wake_claims()                          # linked now: send what is waiting
-        if {"releases_enabled", "suggest_artists", "suggest_stars"} & set(updates) and self.svc.releases:
+        if {"releases_enabled", "suggest_artists", "suggest_songs", "suggest_stars", "suggest_plays"} & set(updates) and self.svc.releases:
             self.svc.releases.request()                  # switched on: look now, not in five minutes
         pipe = self.svc.pool.pipeline
         pipe.reload_settings()
@@ -1046,6 +1076,10 @@ class Ops:
         page = self._catalog(deezer_catalog.album_page, str(dz_id))
         self._states(page["tracks"])
         return page
+
+    def browse_track_preview(self, dz_id: str) -> dict:
+        """A track's 30-second preview, asked for when it is played: Deezer's preview links expire."""
+        return {"url": deezer_catalog.track_preview_url(str(dz_id)) if str(dz_id).isdigit() else ""}
 
     MAX_QUEUE_BATCH = 100
 
@@ -1287,18 +1321,26 @@ class Ops:
         return {"artists": prefs, "releases": self.db.dismissed_releases(user_id)}
 
     def suggestions(self, user_id: int) -> dict:
-        """Gaps in artists you own and artists you may like, each behind its own switch. Reads the cache
-        only: nothing here asks Deezer."""
+        """Songs to try, artists you may like and gaps in artists you own, each behind its own switch, and what they are
+        based on. Reads the cache only: nothing here asks Deezer or ListenBrainz."""
         on = bool(self.config.get("releases_enabled"))
         gaps_on, artists_on = on and bool(self.config.get("suggest_gaps", True)), on and bool(self.config.get("suggest_artists", True))
-        return {"enabled": on, "gaps_enabled": gaps_on, "artists_enabled": artists_on,
+        songs_on = on and bool(self.config.get("suggest_songs", True))
+        songs = [t for t in self._states(suggest.songs(self.db, user_id)) if t["state"]["kind"] != "library"] if songs_on else []
+        played = suggest.plays(self.db, user_id) if on else {}
+        return {"enabled": on, "gaps_enabled": gaps_on, "artists_enabled": artists_on, "songs_enabled": songs_on,
+                "songs": songs, "played": suggest.unowned(self.db, user_id) if artists_on else [],
+                "based_on": {"plays": sum(a["plays"] for a in played.values()),
+                             "source": next((a["source"] for a in played.values()), ""),
+                             "top": [a["name"] for a in list(played.values())[:3]],
+                             "likes": bool(on and suggest.taste(self.db, user_id))},
                 "gaps": suggest.gaps(self.db, user_id) if gaps_on else [],
                 "artists": suggest.artists(self.db, user_id) if artists_on else [],
                 "status": self.svc.releases.status() if on and self.svc.releases else None}
 
     def suggest_dismiss(self, user_id: int, kind: str, ref: str, on: bool = True) -> dict:
-        if kind not in ("album", "artist") or not str(ref).isdigit():
-            raise OpsError("invalid_suggestion", "kind must be album or artist, with a Deezer id")
+        if kind not in ("album", "artist", "song") or not str(ref).isdigit():
+            raise OpsError("invalid_suggestion", "kind must be album, artist or song, with a Deezer id")
         self.db.dismiss_item(user_id, kind, str(ref), on)
         return {"ok": True}
 
@@ -1494,7 +1536,8 @@ class Ops:
         self._players.pop(user_id, None)
         releases = getattr(self.svc, "releases", None)
         if releases:
-            releases.request()                           # read their stars soon
+            self.db.songs_stale(user_id)
+            releases.request()                           # read their stars and plays soon
         return {"ok": True, **self.subsonic_login(user_id)}
 
     def subsonic_login_remove(self, user_id: int) -> dict:
