@@ -1,14 +1,14 @@
+import { Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
+import { Skeleton } from "./components/ui";
 import { useAuth } from "./lib/auth";
 import { useMe } from "./lib/hooks";
+import { lazyPage } from "./lib/lazyPage";
 import Album from "./pages/Album";
-import Account from "./pages/Account";
 import Artist from "./pages/Artist";
 import Discover from "./pages/Discover";
 import ForYou from "./pages/ForYou";
-import Help from "./pages/Help";
-import Inbox from "./pages/Inbox";
 import { LibraryAlbum, LibraryAlbums, LibraryArtist, LibraryArtists } from "./pages/LibraryBrowse";
 import Login from "./pages/Login";
 import PlaylistDetail from "./pages/PlaylistDetail";
@@ -16,9 +16,22 @@ import Owned from "./pages/Owned";
 import Playlists from "./pages/Playlists";
 import Queue from "./pages/Queue";
 import Releases from "./pages/Releases";
-import { ServerAlbumPage, ServerGenre, ServerGenres, ServerPlaylistPage, ServerPlaylists, ServerShares, ServerShelves, ServerStarred, ServerStations } from "./pages/ServerLibrary";
-import Settings from "./pages/Settings";
-import Wrapped from "./pages/Wrapped";
+
+const Account = lazyPage(() => import("./pages/Account"), (m) => m.default);
+const Help = lazyPage(() => import("./pages/Help"), (m) => m.default);
+const Inbox = lazyPage(() => import("./pages/Inbox"), (m) => m.default);
+const Settings = lazyPage(() => import("./pages/Settings"), (m) => m.default);
+const Wrapped = lazyPage(() => import("./pages/Wrapped"), (m) => m.default);
+const server = () => import("./pages/ServerLibrary");
+const ServerAlbumPage = lazyPage(server, (m) => m.ServerAlbumPage);
+const ServerGenre = lazyPage(server, (m) => m.ServerGenre);
+const ServerGenres = lazyPage(server, (m) => m.ServerGenres);
+const ServerPlaylistPage = lazyPage(server, (m) => m.ServerPlaylistPage);
+const ServerPlaylists = lazyPage(server, (m) => m.ServerPlaylists);
+const ServerShares = lazyPage(server, (m) => m.ServerShares);
+const ServerShelves = lazyPage(server, (m) => m.ServerShelves);
+const ServerStarred = lazyPage(server, (m) => m.ServerStarred);
+const ServerStations = lazyPage(server, (m) => m.ServerStations);
 
 export default function App() {
   const { authed } = useAuth();
@@ -31,6 +44,7 @@ function Authed() {
   const isAdmin = !me.data || me.data.user.role === "admin";
   return (
     <Layout>
+      <Suspense fallback={<Skeleton rows={6} />}>
       <Routes>
         <Route path="/" element={<ForYou />} />
         <Route path="/discover" element={<Discover />} />
@@ -65,6 +79,7 @@ function Authed() {
         <Route path="/settings" element={isAdmin ? <Settings /> : <Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      </Suspense>
     </Layout>
   );
 }

@@ -153,6 +153,7 @@ def cmd_run(config: dict) -> int:
         service.mirror.close()
     if hasattr(service.analysis, "close"):
         service.analysis.close()
+    service.db.close()
     if restart.is_set():
         log.info("Restarting")
         _reexec()

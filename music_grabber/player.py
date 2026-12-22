@@ -20,6 +20,7 @@ import requests
 from .library_opensubsonic import OpenSubsonicSource
 from .mirror import SongIndex
 from .subsonic import SubsonicError, auth_params, call
+from .subsonic import get as subsonic_get
 from .text import normalize_artist, normalize_title
 
 log = logging.getLogger(__name__)
@@ -29,7 +30,18 @@ EXTENSIONS_TTL = 3600          # what the server says it supports is asked again
 BITRATES = (0, 96, 128, 192, 256, 320)   # the stream's maxBitRate choices (0: the file as it is)
 SEARCH_SONGS = 50
 STREAM_HEADERS = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")
-COVER_HEADERS = ("Content-Type", "Content-Length", "Last-Modified", "ETag")
+COVER_HEADERS = ("Content-Type", "Last-Modified", "ETag")
+# What is relayed comes from a server an account chose, and is served from our own address: pictures only as raster
+# images (an SVG can hold script), and never more than this much of one.
+COVER_TYPES = ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
+MAX_COVER_BYTES = 10 * 1024 * 1024
+
+
+def media_type(content_type: str) -> str:
+    """A relayed audio file's Content-Type, or a neutral one when it claims to be something else (a page, an SVG)."""
+    kind = (content_type or "").split(";")[0].strip().lower()
+    return content_type if kind.startswith(("audio/", "video/")) or kind == "application/ogg" else "application/octet-stream"
+
 # getAlbumList2's list types: the shelves the Library's Listening page shows, and the rest a client may ask for.
 ALBUM_LISTS = ("newest", "recent", "frequent", "highest", "random", "starred", "alphabeticalByName",
                "alphabeticalByArtist", "byYear", "byGenre")
@@ -86,14 +98,16 @@ class SubsonicPlayer:
         q = {**auth_params(self._auth["user"], self._auth["password"], self._auth["api_key"]), **params}
         headers = {"Range": range_header} if range_header else {}
         try:
-            resp = http.get(f"{self.url}/rest/{endpoint}", params=q, headers=headers, timeout=self._timeout, stream=True)
+            resp = subsonic_get(http, f"{self.url}/rest/{endpoint}", params=q, headers=headers, timeout=self._timeout, stream=True)
         except requests.RequestException as exc:
             raise SubsonicError(f"{endpoint}: request failed ({type(exc).__name__})") from None
         kind = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if resp.status_code not in (200, 206) or kind in ("application/json", "text/xml", "application/xml", "text/html"):
+        picture = endpoint == "getCoverArt"
+        if (resp.status_code not in (200, 206) or kind in ("application/json", "text/xml", "application/xml", "text/html")
+                or (picture and kind not in COVER_TYPES)):
             status = resp.status_code
             resp.close()
-            what = "audio" if endpoint == "stream" else "picture"
+            what = "picture" if picture else "audio"
             raise SubsonicError(f"{endpoint}: the server sent no {what} (HTTP {status})", status=status)
         return resp
 
@@ -116,6 +130,21 @@ class SubsonicPlayer:
     def open_cover(self, cover_id: str, size: int = 0):
         """The server's picture for a cover art id (an album's, a playlist's or an artist's), unread."""
         return self._open("getCoverArt", {"id": cover_id, **({"size": int(size)} if size else {})})
+
+    def cover(self, cover_id: str, size: int = 0) -> tuple[bytes, dict]:
+        """(the picture, its headers), refusing one too large to hold in memory."""
+        resp = self.open_cover(cover_id, size)
+        data = bytearray()
+        try:
+            for chunk in resp.iter_content(64 * 1024):
+                data += chunk
+                if len(data) > MAX_COVER_BYTES:
+                    raise SubsonicError("getCoverArt: the picture is too large")
+        except requests.RequestException as exc:
+            raise SubsonicError(f"getCoverArt: request failed ({type(exc).__name__})") from None
+        finally:
+            resp.close()
+        return bytes(data), {k: resp.headers[k] for k in COVER_HEADERS if resp.headers.get(k)}
 
     def lyrics(self, song_id: str) -> Optional[dict]:
         """The song's lyrics from the server (OpenSubsonic ``getLyricsBySongId``: embedded tags and .lrc files),

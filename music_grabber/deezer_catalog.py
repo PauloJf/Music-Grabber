@@ -12,6 +12,9 @@ before every call, and log-and-return-empty on any failure.
 """
 
 import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.cookiejar import DefaultCookiePolicy
 from typing import Optional
 
 import requests
@@ -21,13 +24,30 @@ from .ratelimit import deezer_limiter
 log = logging.getLogger(__name__)
 
 _TIMEOUT = 8
+_local = threading.local()
+# An artist page is four calls: the last three run side by side. The limiter still paces them.
+_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="deezer")
+
+
+def _session() -> requests.Session:
+    """This thread's session: keeping the connection open saves a TLS handshake per call. It never holds cookies."""
+    s = getattr(_local, "session", None)
+    if s is None:
+        s = _local.session = requests.Session()
+        s.cookies.set_policy(DefaultCookiePolicy(allowed_domains=[]))
+    return s
 
 
 def _get(path: str, params: Optional[dict] = None) -> dict:
     """One rate-limited GET against api.deezer.com. Raises on HTTP error."""
     deezer_limiter.acquire()
-    resp = requests.get(f"https://api.deezer.com/{path.lstrip('/')}",
-                        params=params, timeout=_TIMEOUT)
+    url = f"https://api.deezer.com/{path.lstrip('/')}"
+    try:
+        resp = _session().get(url, params=params, timeout=_TIMEOUT)
+    except requests.Timeout:
+        raise
+    except requests.ConnectionError:             # most likely a kept connection Deezer had closed: once more, afresh
+        resp = _session().get(url, params=params, timeout=_TIMEOUT)
     resp.raise_for_status()
     return resp.json() or {}
 
@@ -188,10 +208,10 @@ def artist_page(dz_id: str, top_limit: int = 10, album_limit: int = 50, related_
             return [shape(x) for x in _call(path, params).get("data", []) if x and x.get("id")]
         except CatalogError:
             return []
-    return {"artist": info,
-            "top": part(f"artist/{dz_id}/top", {"limit": top_limit}, track_view),
-            "albums": part(f"artist/{dz_id}/albums", {"limit": album_limit}, album_view),
-            "related": part(f"artist/{dz_id}/related", {"limit": related_limit}, artist_view)}
+    jobs = {"top": _pool.submit(part, f"artist/{dz_id}/top", {"limit": top_limit}, track_view),
+            "albums": _pool.submit(part, f"artist/{dz_id}/albums", {"limit": album_limit}, album_view),
+            "related": _pool.submit(part, f"artist/{dz_id}/related", {"limit": related_limit}, artist_view)}
+    return {"artist": info, **{k: job.result() for k, job in jobs.items()}}
 
 
 def album_page(dz_id: str) -> dict:

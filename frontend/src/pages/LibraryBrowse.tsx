@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Cover, Empty, Eq, ErrorState, Skeleton, Tile } from "../components/ui";
@@ -133,26 +133,41 @@ export function LibraryArtist() {
   );
 }
 
+const SORTS: [string, string][] = [["title", "Title"], ["artist", "Artist"], ["newest", "Newest first"], ["oldest", "Oldest first"]];
+interface AlbumsPage { albums: LibAlbum[]; total: number; offset: number }
+
 export function LibraryAlbums() {
   const [text, setText] = useState("");
-  const [shown, setShown] = useState(STEP);
+  const [sort, setSort] = useState("title");
   const q = useDebounced(text);
-  useEffect(() => setShown(STEP), [q]);
-  const res = useQuery({ queryKey: ["lib-albums", q], queryFn: () => get<{ albums: LibAlbum[]; total: number }>(`/api/library/albums${q ? `?q=${enc(q)}` : ""}`) });
+  const res = useInfiniteQuery({
+    queryKey: ["lib-albums", q, sort], initialPageParam: 0, placeholderData: keepPreviousData,
+    queryFn: ({ pageParam }) => get<AlbumsPage>(`/api/library/albums?limit=${STEP}&offset=${pageParam}&sort=${sort}${q ? `&q=${enc(q)}` : ""}`),
+    getNextPageParam: (last) => (last.albums.length && last.offset + last.albums.length < last.total ? last.offset + last.albums.length : undefined),
+  });
+  const albums = res.data?.pages.flatMap((p) => p.albums) ?? [];
+  const total = res.data?.pages[0]?.total ?? 0;
   return (
     <>
-      <Head title="Albums you own">Every album with at least one track in your library, by title.</Head>
+      <Head title="Albums you own">Every album with at least one track in your library.</Head>
       <Filter label="Filter albums" value={text} onChange={setText} />
       {res.isLoading && <Skeleton rows={6} />}
       {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
-      {res.isSuccess && res.data.total === 0 && <Empty title={q ? "No album matches" : "The library index is empty"}>{q ? "Try fewer letters." : "Check that the music folder is mounted, then refresh the library."}</Empty>}
-      {res.isSuccess && res.data.total > 0 && (
+      {res.isSuccess && total === 0 && <Empty title={q ? "No album matches" : "The library index is empty"}>{q ? "Try fewer letters." : "Check that the music folder is mounted, then refresh the library."}</Empty>}
+      {total > 0 && (
         <>
-          <p className="muted mono" style={{ margin: "8px 0" }}>{Math.min(shown, res.data.total)} of {res.data.total}{q ? ` matching “${q}”` : ""}</p>
-          <div className="grid">{res.data.albums.slice(0, shown).map((a) => <AlbumTile key={`${a.artist_key}/${a.album_key}`} a={a} withArtist />)}</div>
-          {shown < res.data.total && (
+          <div className="row" style={{ justifyContent: "space-between", margin: "8px 0" }}>
+            <p className="muted mono" style={{ margin: 0 }}>{albums.length} of {total}{q ? ` matching “${q}”` : ""}</p>
+            <select aria-label="Sort albums" value={sort} onChange={(e) => setSort(e.target.value)}>
+              {SORTS.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+            </select>
+          </div>
+          <div className="grid">{albums.map((a) => <AlbumTile key={`${a.artist_key}/${a.album_key}`} a={a} withArtist />)}</div>
+          {res.hasNextPage && (
             <div className="row" style={{ justifyContent: "center", margin: "14px 0" }}>
-              <button className="btn" onClick={() => setShown(shown + STEP)}>Show {Math.min(STEP, res.data.total - shown)} more</button>
+              <button className="btn" disabled={res.isFetchingNextPage} onClick={() => res.fetchNextPage()}>
+                {res.isFetchingNextPage ? "Loading…" : `Show ${Math.min(STEP, total - albums.length)} more`}
+              </button>
             </div>
           )}
         </>

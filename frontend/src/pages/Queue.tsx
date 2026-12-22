@@ -3,12 +3,10 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Retry, X } from "../components/icons";
 import { Empty, ErrorState, Pill } from "../components/ui";
-import { TERMINAL, del, errorText, get, post } from "../lib/api";
+import { JOB_WORD, TERMINAL, del, errorText, get, post } from "../lib/api";
 import { ago, useRefreshJobs } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { Candidate, QueueEvent, QueueItem } from "../lib/types";
-
-const WORD: Record<string, string> = { pending: "Waiting", searching: "Searching", downloading: "Downloading", transcoding: "Converting", tagging: "Tagging", placing: "Filing" };
 
 function Details({ id }: { id: number }) {
   const q = useQuery({ queryKey: ["queue-item", id], queryFn: () => get<{ item: QueueItem; candidates: Candidate[]; events: QueueEvent[] }>(`/api/queue/${id}`) });
@@ -31,7 +29,7 @@ export default function Queue() {
   const toast = useToast();
   const refresh = useRefreshJobs();
   const [open, setOpen] = useState<number | null>(null);
-  const all = useQuery({ queryKey: ["queue", "all"], queryFn: () => get<{ items: QueueItem[] }>("/api/queue"), refetchInterval: 2000 });
+  const all = useQuery({ queryKey: ["queue", "unfinished"], queryFn: () => get<{ items: QueueItem[] }>("/api/queue?status=unfinished"), refetchInterval: 2000 });
   const hist = useQuery({ queryKey: ["queue", "history"], queryFn: () => get<{ items: QueueItem[] }>("/api/queue/history"), refetchInterval: 6000 });
 
   const act = useMutation({
@@ -78,7 +76,7 @@ export default function Queue() {
       )}
       {section("Now", now.length, now.map((it) => row(it,
         <button className="btn sm danger" onClick={() => run("post", `/api/queue/${it.id}/cancel`, "Cancelled")}>Cancel</button>,
-        <div style={{ marginTop: 6, maxWidth: 360 }}><div className="row tight mono" style={{ fontSize: 12, justifyContent: "space-between" }}><span>{WORD[it.status] ?? it.status}{it.provider ? ` · ${it.provider}` : ""}</span><span>{Math.round((it.progress ?? 0) * 100)}%</span></div><div className="bar"><i style={{ width: `${Math.round((it.progress ?? 0) * 100)}%` }} /></div></div>)))}
+        <div style={{ marginTop: 6, maxWidth: 360 }}><div className="row tight mono" style={{ fontSize: 12, justifyContent: "space-between" }}><span>{JOB_WORD[it.status] ?? it.status}{it.provider ? ` · ${it.provider}` : ""}</span><span>{Math.round((it.progress ?? 0) * 100)}%</span></div><div className="bar"><i style={{ width: `${Math.round((it.progress ?? 0) * 100)}%` }} /></div></div>)))}
       {section("Up next", next.length, next.map((it) => row(it, <>
         <button className="btn sm" title="Move to the front" aria-label={`Move ${it.title} to the front`} onClick={() => run("post", `/api/queue/${it.id}/priority`, "Moved to the front", { priority: (it.priority ?? 0) + 1 })}>↑ First</button>
         <button className="btn sm quiet" aria-label={`Cancel ${it.title}`} onClick={() => run("post", `/api/queue/${it.id}/cancel`, "Cancelled")}><X width={16} height={16} /></button></>)))}

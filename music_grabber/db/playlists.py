@@ -29,7 +29,7 @@ class PlaylistsMixin:
                 return None
             p = dict(row)
             if with_counts:
-                self._attach_counts(conn, p, self._queued_sids(conn), self._queued_pt_ids(conn))
+                self._attach_counts(conn, [p])
         return p
 
     def get_playlist_by_spotify_id(self, spotify_id: str) -> Optional[dict]:
@@ -41,9 +41,7 @@ class PlaylistsMixin:
         with self._connect() as conn:
             rows = [dict(r) for r in conn.execute(
                 "SELECT * FROM playlists ORDER BY name COLLATE NOCASE").fetchall()]
-            queued, queued_pt = self._queued_sids(conn), self._queued_pt_ids(conn)
-            for p in rows:
-                self._attach_counts(conn, p, queued, queued_pt)
+            self._attach_counts(conn, rows)
         return rows
 
     def get_enabled_playlists(self) -> list[dict]:
@@ -177,7 +175,7 @@ class PlaylistsMixin:
     def _queued_sids(self, conn) -> set:
         return {r["spotify_track_id"] for r in conn.execute(
             f"SELECT DISTINCT spotify_track_id FROM grab_queue "
-            f"WHERE status IN ({','.join('?' * len(GRAB_NONTERMINAL))})",
+            f"WHERE spotify_track_id IS NOT NULL AND status IN ({','.join('?' * len(GRAB_NONTERMINAL))})",
             GRAB_NONTERMINAL,
         ).fetchall()}
 
@@ -190,27 +188,26 @@ class PlaylistsMixin:
             GRAB_NONTERMINAL,
         ).fetchall()}
 
-    def _attach_counts(self, conn, p: dict, queued: set, queued_pt: set) -> None:
-        """Fold a playlist's live rows into coverage counts (have / missing / queued /
-        new / removed) on the dict in place. Tombstones are out of the coverage totals."""
-        rows = conn.execute(
-            "SELECT id, spotify_track_id, match_status, is_new, removed_at "
-            "FROM playlist_tracks WHERE playlist_id = ?", (p["id"],)).fetchall()
-        have = miss = q = new = removed = 0
-        for r in rows:
-            if r["removed_at"]:
-                removed += 1
-                continue
-            if r["is_new"]:
-                new += 1
-            if r["spotify_track_id"] in queued or r["id"] in queued_pt:
-                q += 1
-            elif r["match_status"] == "have":
-                have += 1
-            else:
-                miss += 1
-        p.update(have_count=have, missing_count=miss, queued_count=q, new_count=new,
-                 removed_count=removed, indexed_count=have + miss + q)
+    def _attach_counts(self, conn, playlists: list[dict]) -> None:
+        """Fold each playlist's live rows into coverage counts (have / missing / queued / new / removed) on the dict in
+        place. Tombstones are out of the coverage totals. Counted by SQLite: the status poll asks this every few seconds."""
+        marks = ",".join("?" * len(GRAB_NONTERMINAL))
+        rows = conn.execute(f"""
+            WITH live AS (SELECT spotify_track_id AS sid, playlist_track_id AS ptid FROM grab_queue WHERE status IN ({marks})),
+                 t AS (SELECT playlist_id, removed_at > '' AS gone, is_new, match_status = 'have' AS have,
+                              (spotify_track_id IS NOT NULL AND spotify_track_id IN (SELECT sid FROM live WHERE sid IS NOT NULL))
+                              OR id IN (SELECT ptid FROM live WHERE ptid IS NOT NULL) AS queued
+                       FROM playlist_tracks {"WHERE playlist_id = ?" if len(playlists) == 1 else ""})
+            SELECT playlist_id, COUNT(*) AS n, TOTAL(gone IS TRUE) AS removed,
+                   TOTAL(gone IS NOT TRUE AND is_new IS TRUE) AS new, TOTAL(gone IS NOT TRUE AND queued) AS queued,
+                   TOTAL(gone IS NOT TRUE AND NOT queued AND have IS TRUE) AS have
+            FROM t GROUP BY playlist_id""", (*GRAB_NONTERMINAL, *([playlists[0]["id"]] if len(playlists) == 1 else [])))
+        found = {r["playlist_id"]: r for r in rows}
+        for p in playlists:
+            r = found.get(p["id"])
+            n, removed, new, queued, have = (int(r[k]) for k in ("n", "removed", "new", "queued", "have")) if r else (0,) * 5
+            p.update(have_count=have, missing_count=n - removed - queued - have, queued_count=queued, new_count=new,
+                     removed_count=removed, indexed_count=n - removed)
 
     def get_playlist_tracks(self, playlist_id: int, status: str = "") -> list[dict]:
         """Playlist tracks with a derived per-row status (have|queued|missing|removed)."""

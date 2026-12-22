@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { scrobbleAt, shuffled } from "../lib/music";
 import { loadPrefs, presetOf, resetSoundGraph, wantsGraph } from "../lib/sound";
-import { activeLine, clock } from "./NowPlaying";
+import { clock } from "../lib/clock";
+import { activeLine } from "./NowPlaying";
 import { ACTIVITY, STATUS, mockApi, renderApp, type Call } from "../test-utils";
 
 /** A stand-in <audio>: records what it was asked to play and lets a test fire its events. */
@@ -41,7 +42,7 @@ const openAlbum = async (over: object = {}) => {
 const bar = () => within(screen.getByRole("region", { name: "Player" }));
 const posted = (calls: Call[], path: string) => calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
 
-beforeEach(() => { FakeAudio.made = []; vi.stubGlobal("Audio", FakeAudio); localStorage.removeItem("mg.sound"); localStorage.removeItem("mg.queue"); resetSoundGraph(); });
+beforeEach(() => { FakeAudio.made = []; vi.stubGlobal("Audio", FakeAudio); localStorage.removeItem("mg.sound"); localStorage.removeItem("mg.queue"); localStorage.removeItem("mg.queue.at"); resetSoundGraph(); });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); resetSoundGraph(); });
 
 describe("library player", () => {

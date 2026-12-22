@@ -8,7 +8,6 @@ the library folder), and it never talks to the network.
 
 import base64
 import hashlib
-import hmac
 import json
 import logging
 import os
@@ -18,13 +17,15 @@ from typing import Optional
 from urllib.parse import urlsplit
 
 from . import tagging
-from .preview_clips import sign
+from .preview_clips import signature_ok, signed_query
 
 log = logging.getLogger(__name__)
 
 THUMB_PX = 400
 MAX_PATHS = 3
 COVER_TTL = 6 * 3600
+PRUNE_AFTER = 90 * 86400          # a cached picture is dropped after this long, and made again if still wanted
+PRUNE_EVERY = 86400
 _EXT = {b"\x89PNG": ("png", "image/png"), b"RIFF": ("webp", "image/webp")}
 
 
@@ -43,16 +44,10 @@ def decode(name: str) -> Optional[tuple[list[str], str]]:
 
 
 def query(secret: bytes, name: str, ttl: int = COVER_TTL, now=time.time) -> str:
-    exp = int(now()) + ttl
-    return f"exp={exp}&sig={sign(secret, name, exp)}"
+    return signed_query(secret, name, ttl, now)
 
 
-def valid(secret: bytes, name: str, exp: str, sig: str, now=time.time) -> bool:
-    try:
-        exp_i = int(exp)
-    except (TypeError, ValueError):
-        return False
-    return exp_i >= now() and hmac.compare_digest(sign(secret, name, exp_i), sig or "")
+valid = signature_ok
 
 
 def deezer_cover(url: str) -> bool:
@@ -66,6 +61,7 @@ class CoverCache:
     def __init__(self, library_root: str, cache_dir: str):
         self.root = os.path.realpath(library_root) if library_root else ""
         self.dir = cache_dir
+        self._pruned = float("-inf")
 
     def resolve(self, rel: str) -> Optional[str]:
         """The real file for a library path, or None when it is not a file inside the library folder."""
@@ -74,6 +70,23 @@ class CoverCache:
         full = os.path.realpath(os.path.join(self.root, rel))
         inside = full == self.root or full.startswith(self.root + os.sep)
         return full if inside and os.path.isfile(full) else None
+
+    def _prune(self, now=time.time) -> int:
+        """Once a day at most, drop what is old: a changed or deleted track leaves its picture (or its "no picture"
+        marker) behind under a name nothing asks for again."""
+        t = now()
+        if t - self._pruned < PRUNE_EVERY:
+            return 0
+        self._pruned, n = t, 0
+        with os.scandir(self.dir) as entries:
+            for e in entries:
+                try:
+                    if e.is_file(follow_symlinks=False) and t - e.stat().st_mtime > PRUNE_AFTER:
+                        os.remove(e.path)
+                        n += 1
+                except OSError:
+                    pass
+        return n
 
     def thumbnail(self, rel: str) -> Optional[tuple[str, str]]:
         """(cached image path, mime type) for the cover embedded in this file, or None when it has none."""
@@ -88,6 +101,7 @@ class CoverCache:
                 return os.path.join(self.dir, f"{key}.{ext}"), mime
         if os.path.isfile(os.path.join(self.dir, f"{key}.none")):
             return None                                           # looked before: this file has no picture
+        self._prune()
         found = tagging.read_cover(full)
         if not found or not found[0]:
             open(os.path.join(self.dir, f"{key}.none"), "w").close()

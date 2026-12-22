@@ -54,11 +54,15 @@ def signed_query(secret: bytes, name: str, ttl: int = 600, now: Callable[[], flo
 
 
 def valid_signature(secret: bytes, name: str, exp: str, sig: str, now: Callable[[], float] = time.time) -> bool:
+    return bool(CLIP_NAME.match(name or "")) and signature_ok(secret, name, exp, sig, now)
+
+
+def signature_ok(secret: bytes, name: str, exp: str, sig: str, now: Callable[[], float] = time.time) -> bool:
     try:
         exp_i = int(exp)
     except (TypeError, ValueError):
         return False
-    return bool(CLIP_NAME.match(name or "")) and exp_i >= now() and hmac.compare_digest(sign(secret, name, exp_i), sig or "")
+    return exp_i >= now() and hmac.compare_digest(sign(secret, name, exp_i).encode(), (sig or "").encode())
 
 
 def _download_audio(ydl_cls, url: str, dest_dir: str) -> str:

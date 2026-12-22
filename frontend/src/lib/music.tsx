@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ApiError, get, post, put } from "./api";
 import { useAuth } from "./auth";
+import { clock } from "./clock";
 import { useFreshCover } from "./covers";
 import { levelGain, loadPrefs, loudness, savePrefs, soundGraph, wantsGraph, type ReplayGain, type SoundPrefs } from "./sound";
 import { useToast } from "./toast";
@@ -12,10 +13,12 @@ export interface PlayTrack { path: string; title: string; artist: string; album:
 
 interface Music {
   queue: PlayTrack[]; index: number; current: PlayTrack | null;
-  playing: boolean; loading: boolean; time: number; duration: number; shuffle: boolean;
+  playing: boolean; loading: boolean; shuffle: boolean;
   play: (tracks: PlayTrack[], start?: number, opts?: { shuffle?: boolean }) => void;
   add: (tracks: PlayTrack[]) => void;
   toggle: () => void; next: () => void; prev: () => void; seek: (sec: number) => void;
+  /** Go this many seconds on (or back) from where the track is. */
+  seekBy: (sec: number) => void;
   jump: (i: number) => void; remove: (i: number) => void; clear: () => void;
   /** Move the track at `from` to `to` (the playing track keeps playing). */
   move: (from: number, to: number) => void;
@@ -30,6 +33,10 @@ interface Music {
   sound: SoundPrefs; setSound: (p: Partial<SoundPrefs>) => void;
 }
 const Ctx = createContext<Music | null>(null);
+/** Where the track is, apart from the rest: it changes several times a second while playing, and only a seek bar and
+ *  the lyrics care. Anything else reading it would render at that rate too. */
+interface MusicTime { time: number; duration: number }
+const TimeCtx = createContext<MusicTime>({ time: 0, duration: 0 });
 
 /** Previews and the library player share the speakers: whoever starts tells the other to stop. */
 export const AUDIO_EVENT = "mg:audio";
@@ -57,16 +64,12 @@ export function shuffled<T>(xs: T[], rnd: () => number = Math.random): T[] {
   return a;
 }
 
-const clockOf = (sec: number) => {
-  const s = Math.floor(sec), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
-};
-
 /** The part a listen must reach to count (as Last.fm and ListenBrainz do): half the track, at most four minutes. */
 export const scrobbleAt = (duration: number) => Math.min(240, (duration || 0) / 2);
 
 // The queue survives a reload: kept in this browser, it comes back paused where it was.
 const SAVED = "mg.queue";
+const SAVED_AT = "mg.queue.at";       // the position alone, written while playing: the whole queue is too much to rewrite every 5 s
 const SAVE_MAX = 2000;
 interface Saved { queue: PlayTrack[]; index: number; time: number; original: PlayTrack[] | null; refill: boolean }
 function loadQueue(): Saved | null {
@@ -74,14 +77,20 @@ function loadQueue(): Saved | null {
     const s = JSON.parse(localStorage.getItem(SAVED) ?? "null") as Saved | null;
     if (!s || !Array.isArray(s.queue) || !s.queue.length || !s.queue.every((t) => t && typeof t.path === "string")) return null;
     const index = Number.isInteger(s.index) && s.index >= 0 && s.index < s.queue.length ? s.index : 0;
-    return { queue: s.queue, index, time: Number(s.time) > 0 ? Number(s.time) : 0, original: Array.isArray(s.original) ? s.original : null, refill: s.refill === true };
+    const at = Number(localStorage.getItem(SAVED_AT) ?? s.time);
+    return { queue: s.queue, index, time: at > 0 ? at : 0, original: Array.isArray(s.original) ? s.original : null, refill: s.refill === true };
   } catch { return null; }
 }
 function saveQueue(s: Saved) {
   try {
+    localStorage.removeItem(SAVED_AT);                                   // it belonged to what is replaced here
     if (!s.queue.length || s.index >= SAVE_MAX) localStorage.removeItem(SAVED);
     else localStorage.setItem(SAVED, JSON.stringify({ ...s, queue: s.queue.slice(0, SAVE_MAX), original: s.original?.slice(0, SAVE_MAX) ?? null }));
   } catch { /* storage full or blocked: the queue just won't come back */ }
+}
+
+function savePosition(sec: number) {
+  try { if (localStorage.getItem(SAVED)) localStorage.setItem(SAVED_AT, String(sec)); } catch { /* as above */ }
 }
 
 export function MusicProvider({ children }: { children: ReactNode }) {
@@ -208,7 +217,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     on("timeupdate", () => {
       const p = pos(a), L = len(a);
       setTime(p);
-      if (Math.abs(p - savedAt.current) >= 5) persistRef.current();
+      if (Math.abs(p - savedAt.current) >= 5) { savedAt.current = p; savePosition(p); }
       const xf = soundRef.current.crossfade;
       if (xf > 0 && routed.current.has(a) && !fadeAsked.current && !a.paused && L > xf * 2
           && L - p <= xf && soundRef.current.repeat !== "one" && nextIndex() >= 0) {
@@ -270,8 +279,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   // the queue around it never restarts it.
   const [playId, setPlayId] = useState(0);
   const go = useCallback((i: number) => { resumeAt.current = 0; setIndex(i); setPlayId((n) => n + 1); }, []);
-  const persistRef = useRef(persist);
-  persistRef.current = persist;
   const goRef = useRef(go);
   goRef.current = go;
   const stop = useCallback(() => {
@@ -345,7 +352,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         const bm = (r.bookmark_ms ?? 0) / 1000;
         if (!from && bm > 0 && (!dur || dur - bm > 30)) {
           if (r.bitrate && r.offset_seek) later = bm; else start = bm;
-          toast.push({ kind: "info", text: `Picking up where you stopped (${clockOf(bm)})` });
+          toast.push({ kind: "info", text: `Picking up where you stopped (${clock(bm)})` });
         }
         if (start > 0.5) a.addEventListener("loadedmetadata", () => { a.currentTime = start; }, { once: true });
         if (later) window.setTimeout(() => { if (audio.current === a && mine === token.current) seekTo(a, later); }, 0);
@@ -558,6 +565,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, []);
   const clear = useCallback(() => { stop(); setQueue([]); setOriginal(null); setIndex(-1); setRefill(false); }, [stop]);
   const seek = useCallback((sec: number) => { if (audio.current) seekTo(audio.current, sec); }, [seekTo]);
+  const seekBy = useCallback((sec: number) => {
+    const a = audio.current;
+    if (a) seekTo(a, Math.max(0, pos(a) + sec));
+  }, [seekTo, pos]);
 
   // Lock screen and headset controls.
   const artwork = useFreshCover(current?.cover_url);
@@ -576,13 +587,17 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, [current, artwork, toggle, next, prev, seek]);
 
   const value = useMemo<Music>(() => ({
-    queue, index, current, playing, loading, time, duration, shuffle: original !== null || refill,
-    play, add, toggle, next, prev, seek, jump, remove, clear, move, setShuffle, shuffleAll, playNext, resumeElsewhere,
+    queue, index, current, playing, loading, shuffle: original !== null || refill,
+    play, add, toggle, next, prev, seek, seekBy, jump, remove, clear, move, setShuffle, shuffleAll, playNext, resumeElsewhere,
     hasNext: index + 1 < queue.length || (sound.repeat === "all" && queue.length > 0) || refill, sound, setSound,
-  }), [queue, index, current, playing, loading, time, duration, original, refill, play, add, toggle, next, prev, seek, jump, remove, clear, move,
+  }), [queue, index, current, playing, loading, original, refill, play, add, toggle, next, prev, seek, seekBy, jump, remove, clear, move,
     setShuffle, shuffleAll, playNext, resumeElsewhere, sound, setSound]);
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  const at = useMemo(() => ({ time, duration }), [time, duration]);
+  return <Ctx.Provider value={value}><TimeCtx.Provider value={at}>{children}</TimeCtx.Provider></Ctx.Provider>;
 }
+
+/** The position in the current track and its length, in seconds. Renders its caller several times a second. */
+export const useMusicTime = (): MusicTime => useContext(TimeCtx);
 
 export function useMusic(): Music {
   const v = useContext(Ctx);

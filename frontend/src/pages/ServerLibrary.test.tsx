@@ -27,7 +27,7 @@ describe("listening on your music server", () => {
     await screen.findByText("Played lately");
     const tabs = within(screen.getByRole("navigation", { name: "Library" }));
     expect(tabs.getAllByRole("link").map((l) => l.textContent)).toEqual(["Playlists", "Artists", "Albums", "Tracks", "Listening"]);
-    expect(screen.queryByText("Most played")).toBeNull();                           // an empty shelf is left out
+    await waitFor(() => expect(screen.queryByText("Most played")).toBeNull());                           // an empty shelf is left out
     expect(screen.getByRole("link", { name: /Future Nostalgia/ }).getAttribute("href")).toBe("/library/albums/Dua%20Lipa/Future%20Nostalgia");
     expect(screen.getByRole("link", { name: /Gone/ }).getAttribute("href")).toBe("/library/server/albums/al-9");
     expect(screen.getByText("not in the index")).toBeTruthy();

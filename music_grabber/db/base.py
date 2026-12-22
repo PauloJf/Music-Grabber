@@ -2,8 +2,9 @@
 
 import logging
 import os
-import shutil
 import sqlite3
+import threading
+from contextlib import closing, contextmanager
 
 from ..config import __version__
 
@@ -13,6 +14,10 @@ log = logging.getLogger(__name__)
 class _DBBase:
     def __init__(self, db_path: str):
         self.db_path = db_path
+        self._idle: list[sqlite3.Connection] = []        # open connections nobody is using, reused by _connect
+        self._idle_lock = threading.Lock()
+        self._view = None                                # (library revision, library_browse.View), see db/library.py
+        self._view_lock = threading.Lock()
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self._backup_once()
         self._init_db()
@@ -36,17 +41,54 @@ class _DBBase:
             bak = f"{self.db_path}.bak-{__version__}"
             if os.path.exists(bak):
                 return
-            shutil.copy2(self.db_path, bak)
+            part = bak + ".part"
+            if os.path.exists(part): os.remove(part)
+            # SQLite's own backup, not a file copy: writes still in the -wal file (an unclean stop) are included.
+            with closing(self._open()) as src, closing(sqlite3.connect(part)) as dst:
+                src.backup(dst)
+            os.chmod(part, 0o600)                        # it holds the Spotify refresh token too
+            os.replace(part, bak)
             log.info("DB backup written before migration: %s", os.path.basename(bak))
         except Exception as exc:  # pragma: no cover - best effort
             log.warning("DB pre-migration backup failed (continuing): %s", exc)
 
-    def _connect(self):
-        conn = sqlite3.connect(self.db_path, timeout=30)
+    MAX_IDLE = 8
+
+    def _open(self) -> sqlite3.Connection:
+        """A connection of the caller's own, to be closed by the caller."""
+        conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         # Foreign keys are off by default in SQLite and scoped per connection.
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
+
+    @contextmanager
+    def _connect(self):
+        """``with self._connect() as conn``: commits on success, rolls back on an error. Connections are reused: opening
+        one parses the whole schema, which costs more than most queries here. Each block has its connection to itself
+        (nested blocks get two), and one that saw an error is closed rather than reused."""
+        with self._idle_lock:
+            conn = self._idle.pop() if self._idle else None
+        conn = conn or self._open()
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            conn.close()
+            raise
+        with self._idle_lock:
+            if len(self._idle) < self.MAX_IDLE:
+                self._idle.append(conn)
+                return
+        conn.close()
+
+    def close(self) -> None:
+        """Close the idle connections (the last one out folds the write-ahead log into the database file)."""
+        with self._idle_lock:
+            idle, self._idle = self._idle, []
+        for conn in idle:
+            conn.close()
 
     def _init_db(self):
         with self._connect() as conn:
@@ -276,7 +318,9 @@ class _DBBase:
                 synced_at    TEXT
             )
         """)
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_lt_isrc ON library_tracks(isrc)")
+        # Looked up ignoring case, which an index with the default collation cannot serve (it was a full scan per track).
+        conn.execute("DROP INDEX IF EXISTS idx_lt_isrc")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_lt_isrc_nc ON library_tracks(isrc COLLATE NOCASE)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_lt_norm_artist ON library_tracks(norm_artist)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_lt_norm_title ON library_tracks(norm_title)")
         # Integration API (docs/plans/integration-and-suggestions.md, part 1): scoped keys for

@@ -83,5 +83,8 @@ export const put = <T,>(path: string, body: unknown) => api<T>("PUT", path, body
 export const patch = <T,>(path: string, body: unknown) => api<T>("PATCH", path, body);
 export const del = <T,>(path: string) => api<T>("DELETE", path);
 
+/** What a queue item is doing, in words. */
+export const JOB_WORD: Record<string, string> = { pending: "Waiting", searching: "Searching", downloading: "Downloading",
+  transcoding: "Converting", tagging: "Tagging", placing: "Filing" };
 export const TERMINAL = ["done", "failed", "skipped"];
 export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));

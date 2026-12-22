@@ -14,6 +14,7 @@ import threading
 import time
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from html import unescape
 from typing import Optional
 from urllib.parse import urlsplit
@@ -155,6 +156,11 @@ def _coerce(key: str, value, kind: str, arg):
     return value
 
 
+# A search compares its results with the whole queue: the same titles, over and over.
+_norm_title = lru_cache(maxsize=8192)(normalize_title)
+_norm_artist = lru_cache(maxsize=8192)(normalize_artist)
+
+
 class Ops:
     def __init__(self, service, config: dict, settings_path: Optional[str] = None):
         self.svc = service
@@ -171,7 +177,7 @@ class Ops:
         self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
         self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
         self._players: dict = {}                         # user id -> (their login, their SubsonicPlayer)
-        self._matcher: Optional[tuple] = None            # (built at, SongIndex over the library, rows by path)
+        self._matcher: Optional[tuple] = None            # (library view, SongIndex over it)
         self._lyrics: OrderedDict = OrderedDict()        # library path -> lyrics (or None), the last few looked up
         self._lock = threading.Lock()
 
@@ -380,12 +386,7 @@ class Ops:
         return {"ok": True}
 
     def queue_retry_failed(self) -> dict:
-        n = 0
-        for it in self.db.get_queue("failed"):
-            self.db.update_grab(it["id"], error=None, progress=0)
-            self.db.transition(it["id"], "pending", "retry (all failed)")
-            n += 1
-        return {"ok": True, "requeued": n}
+        return {"ok": True, "requeued": self.db.requeue_grabs("failed", "retry (all failed)", error=None, progress=0)}
 
     def queue_cancel(self, item_id: int) -> dict:
         item = self._item(item_id)
@@ -417,8 +418,9 @@ class Ops:
     # ── inbox (ambiguous matches waiting for a human) ─────────────────────────
     def inbox_list(self) -> dict:
         items = self.db.get_queue("awaiting_user")
+        found = self.db.get_grab_candidates_of([it["id"] for it in items])
         for it in items:
-            it["candidates"] = self.db.get_grab_candidates(it["id"])
+            it["candidates"] = found.get(it["id"], [])
         return {"items": items}
 
     def _awaiting(self, item_id: int) -> dict:
@@ -489,12 +491,8 @@ class Ops:
         return {"ok": True}
 
     def inbox_research_all(self) -> dict:
-        n = 0
-        for it in self.db.get_queue("awaiting_user"):
-            self.db.update_grab(it["id"], search_override=None, chosen_candidate_id=None)
-            self.db.transition(it["id"], "pending", "search again (all)")
-            n += 1
-        return {"ok": True, "requeued": n}
+        return {"ok": True, "requeued": self.db.requeue_grabs("awaiting_user", "search again (all)",
+                                                              search_override=None, chosen_candidate_id=None)}
 
     def inbox_skip(self, item_id: int) -> dict:
         item = self._awaiting(item_id)
@@ -508,13 +506,16 @@ class Ops:
         except Exception as exc:
             raise OpsError("library_error", str(exc), 502) from None
 
-    def library_list(self, query: str = "", limit: int = 100, offset: int = 0) -> dict:
-        """The tracks the library index knows (what search marks as owned), a page at a time."""
+    @staticmethod
+    def _paging(limit, offset, least: int = 1) -> tuple[int, int]:
         try:
-            limit, offset = int(limit), int(offset)
+            return max(least, min(int(limit), 500)), max(0, int(offset))
         except (TypeError, ValueError):
             raise OpsError("invalid_paging", "limit and offset must be numbers", 400) from None
-        limit, offset = max(1, min(limit, 500)), max(0, offset)
+
+    def library_list(self, query: str = "", limit: int = 100, offset: int = 0) -> dict:
+        """The tracks the library index knows (what search marks as owned), a page at a time."""
+        limit, offset = self._paging(limit, offset)
         tracks, total = self.db.library_list(str(query or "").strip(), limit, offset)
         return {"tracks": tracks, "total": total, "limit": limit, "offset": offset, "q": str(query or "").strip(),
                 "index": self.svc.index.source.name if self.svc.index.source else None}
@@ -536,14 +537,14 @@ class Ops:
 
     def library_artists(self, query: str = "") -> dict:
         art = self.db.artist_art()
-        out = library_browse.artists(self.db.browse_rows(), str(query or ""))
+        out = library_browse.artists(self.db.library_view(), str(query or ""))
         for a in out:
             info = art.get(normalize_artist(a["name"]))
             a["image_url"] = (info["image_url"] if info and info["image_url"] != "-" else "")
         return {"artists": out, "total": len(out)}
 
     def library_artist(self, name: str) -> dict:
-        page = library_browse.artist_page(self.db.browse_rows(), str(name or ""))
+        page = library_browse.artist_page(self.db.library_view(), str(name or ""))
         if not page:
             raise _not_found("artist")
         info = self.db.artist_art().get(normalize_artist(page["name"]))
@@ -553,12 +554,17 @@ class Ops:
         self._with_art(page["appears_on"])
         return page
 
-    def library_albums(self, query: str = "") -> dict:
-        out = self._with_art(library_browse.albums(self.db.browse_rows(), str(query or "")))
-        return {"albums": out, "total": len(out)}
+    def library_albums(self, query: str = "", limit=0, offset=0, sort: str = "title") -> dict:
+        """The library's albums; ``limit`` 0 (the default) means all of them, else a page of at most 500."""
+        if sort not in library_browse.ALBUM_SORTS:
+            raise OpsError("invalid_sort", f"sort must be one of {', '.join(library_browse.ALBUM_SORTS)}", 400)
+        limit, offset = self._paging(limit, offset, least=0)
+        found = library_browse.albums(self.db.library_view(), str(query or ""), sort)
+        page = found[offset:offset + limit] if limit else found[offset:]
+        return {"albums": self._with_art(page), "total": len(found), "limit": limit, "offset": offset, "sort": sort}
 
     def library_album(self, artist: str, album: str) -> dict:
-        page = library_browse.album_page(self.db.browse_rows(), str(artist or ""), str(album or ""))
+        page = library_browse.album_page(self.db.library_view(), str(artist or ""), str(album or ""))
         if not page:
             raise _not_found("album")
         self._with_art([page])
@@ -975,10 +981,10 @@ class Ops:
         (with live progress), waiting in the inbox, or failed. Matching is by normalised title +
         artist (catalogue results carry no ISRC), against the library index and the queue."""
         queue: dict = {}
-        for it in self.db.get_queue():           # newest first; keep the first (most recent) per key
-            queue.setdefault((normalize_title(it.get("title")), normalize_artist(it.get("artist"))), it)
+        for it in self.db.get_queue_states():    # newest first; keep the first (most recent) per key
+            queue.setdefault((_norm_title(it["title"]), _norm_artist(it["artist"])), it)
         for t in tracks:
-            key = (normalize_title(t.get("title")), normalize_artist(t.get("artist")))
+            key = (_norm_title(t.get("title")), _norm_artist(t.get("artist")))
             it, state = queue.get(key), {"kind": "none"}
             if it and it["status"] not in GRAB_TERMINAL:
                 state = {"kind": "review" if it["status"] == "awaiting_user" else
@@ -1016,7 +1022,7 @@ class Ops:
         length), partial (3 of 12) or full. An album is matched by title like the suggestions do (a "Deluxe" counts as the
         album), a single by its title among the artist's tracks. A release's length is looked up from Deezer only when
         you own part of it, at most a dozen per page view, and remembered."""
-        per_album, titles = library_browse.owned_index(self.db.browse_rows(), artist)
+        per_album, titles = library_browse.owned_index(self.db.library_view(), artist)
         lookups = 0
         for a in albums:
             nt = normalize_title(a["title"])
@@ -1426,6 +1432,8 @@ class Ops:
                 cached = self._players[user_id] = (key, SubsonicPlayer(url, user=login["username"],
                                                                        password=login["password"], label="account"))
             return cached[1]
+        if user_id > 0 and not self.db.get_user(user_id):
+            return None                                  # a stream link outliving its account is not a way in
         if self._player is None:
             self._player = build_player(self.config) or False
         return self._player or None
@@ -1505,11 +1513,11 @@ class Ops:
         """Every track an artist is credited on: their own albums first (newest first, as the artist page lists
         them), then what they appear on; each album in disc and track order."""
         key = library_browse.akey(str(name or ""))
-        rows = [r for r in self.db.browse_rows() if key and any(library_browse.akey(n) == key for n in library_browse.credited(r))]
-        if not rows:
+        rows = self.db.library_view().by_artist.get(key)
+        if not key or not rows:
             raise _not_found("artist")
-        rows.sort(key=lambda r: (library_browse.akey(library_browse.owner_of(r)) != key, -(r.get("year") or 0),
-                                 library_browse.albkey(r.get("album")), r.get("disc_no") or 1, r.get("track_no") or 10_000))
+        rows = sorted(rows, key=lambda r: (library_browse.akey(library_browse.owner_of(r)) != key, -(r.get("year") or 0),
+                                 library_browse.albkey(r.get("album")), *library_browse.disc_order(r)))
         return {"tracks": [self._play_view(r) for r in rows]}
 
     def player_random(self, n=100) -> dict:
@@ -1527,10 +1535,7 @@ class Ops:
         except (TypeError, ValueError):
             raise OpsError("invalid_count", "n must be a number", 400) from None
         rel = self.library_related(path)
-        by_artist: dict[str, list[dict]] = {}
-        for r in self.db.browse_rows():
-            for name in library_browse.credited(r):
-                by_artist.setdefault(library_browse.akey(name), []).append(r)
+        by_artist = self.db.library_view().by_artist
         related, pools = [], []
         for a in rel["related"]:
             mine = by_artist.get(library_browse.akey(a["name"]), [])
@@ -1678,17 +1683,15 @@ class Ops:
     # The server's lists name songs by its own ids; the player plays library files. Each server song is named as one of
     # our files by the playlist mirror's rules, run the other way (same path, path suffix, ISRC, artist + title near
     # the duration). A song that names no file exactly is left out and counted as ``missing``.
-    MATCHER_TTL = 60
-
     def _library_matcher(self) -> tuple:
-        now = time.monotonic()
-        if self._matcher is None or now - self._matcher[0] > self.MATCHER_TTL:
+        """(SongIndex over the library, its rows by path), rebuilt when the library changed."""
+        view, held = self.db.library_view(), self._matcher
+        if held is None or held[0] is not view:
             from .mirror import SongIndex
-            rows = self.db.library_match_rows()
             songs = [{"id": r["path"], "path": r["path"], "isrc": r.get("isrc"), "title": r.get("title"),
-                      "artist": r.get("artist"), "duration": str((r.get("duration_ms") or 0) // 1000 or "")} for r in rows]
-            self._matcher = (now, SongIndex(songs), {r["path"]: r for r in rows})
-        return self._matcher[1], self._matcher[2]
+                      "artist": r.get("artist"), "duration": str((r.get("duration_ms") or 0) // 1000 or "")} for r in view.rows]
+            held = self._matcher = (view, SongIndex(songs))
+        return held[1], view.by_path
 
     def _server_call(self, fn, *args, **kwargs):
         try:
@@ -1720,7 +1723,7 @@ class Ops:
 
     def _server_albums(self, albums: list) -> list[dict]:
         """A server's albums as tiles: ``local`` when the library has the album (its page and its own cover then)."""
-        groups = library_browse._album_groups(self.db.browse_rows())
+        groups = self.db.library_view().groups
         out = []
         for a in albums:
             key = (library_browse.akey(a.get("artist")), library_browse.albkey(a.get("name")))
@@ -1729,7 +1732,7 @@ class Ops:
                  "year": a.get("year"), "songs": a.get("songCount"), "play_count": a.get("playCount"),
                  "starred": bool(a.get("starred")), "local": bool(local), "cover_id": str(a.get("coverArt") or "")}
             if local:
-                first = sorted(local, key=lambda r: (r.get("disc_no") or 1, r.get("track_no") or 10_000))[:3]
+                first = sorted(local, key=library_browse.disc_order)[:3]
                 v["cover_paths"] = [r["path"] for r in first]
             out.append(v)
         return out
@@ -1777,7 +1780,7 @@ class Ops:
         p = self._need_player(user_id)
         s = self._server_call(p.starred)
         tracks, missing = self._server_tracks(p, s["song"])
-        have = {library_browse.akey(n) for r in self.db.browse_rows() for n in library_browse.credited(r)}
+        have = self.db.library_view().by_artist
         artists = [{"id": str(a.get("id") or ""), "name": a.get("name") or "", "albums": a.get("albumCount"),
                     "local": library_browse.akey(a.get("name")) in have, "cover_id": str(a.get("coverArt") or "")}
                    for a in s["artist"]]
@@ -1917,13 +1920,13 @@ class Ops:
         self._server_call(p.star_item, kind, str(found["id"]), bool(starred))
         return {"ok": True, "starred": bool(starred)}
 
-    def player_cover(self, cover_id: str, size=0, user_id: int = 0):
-        """The server's picture for a cover art id (the API relays it and closes it)."""
+    def player_cover(self, cover_id: str, size=0, user_id: int = 0) -> tuple[bytes, dict]:
+        """The server's picture for a cover art id, and its headers."""
         try:
             size = max(0, min(int(size or 0), 1200))
         except (TypeError, ValueError):
             size = 0
-        return self._server_call(self._need_player(user_id).open_cover, str(cover_id), size)
+        return self._server_call(self._need_player(user_id).cover, str(cover_id), size)
 
     # ── streaming quality, the server's play queue, more on artists and albums, the server's radio ──
     BOOKMARK_MIN_MS = 10 * 60_000          # tracks this long remember where you stopped (a mix, a talk, an audiobook)
@@ -1991,9 +1994,6 @@ class Ops:
         self._server_call(p.save_play_queue, song_ids, current, position_ms)
         return {"ok": True, "saved": len(song_ids), "missing": len(paths) - len(song_ids)}
 
-    def _local_artist_keys(self) -> set:
-        return {library_browse.akey(n) for r in self.db.browse_rows() for n in library_browse.credited(r)}
-
     def player_artist_info(self, name: str, user_id: int = 0) -> dict:
         """What the server knows about an artist (from Last.fm, through it): a biography, artists like them (marked
         when the library has them) and their most played songs that the library holds."""
@@ -2001,7 +2001,7 @@ class Ops:
         found = self._server_item(p, "artist", str(name or ""))
         info = self._server_call(p.artist_info, str(found["id"]), 12)
         top, missing = self._server_tracks(p, self._server_call(p.top_songs, found.get("name") or str(name), 10))
-        have = self._local_artist_keys()
+        have = self.db.library_view().by_artist
         similar = [{"id": str(a.get("id") or ""), "name": a.get("name") or "",
                     "local": library_browse.akey(a.get("name")) in have} for a in info.get("similarArtist") or [] if a.get("name")]
         return {"id": str(found["id"]), "name": found.get("name") or str(name), "bio": _plain(info.get("biography")),

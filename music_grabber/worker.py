@@ -187,6 +187,19 @@ class GrabPipeline:
                 self.db.add_grab_event(item_id, "note", note)
         return found
 
+    PROGRESS_EVERY = 1.0                      # seconds between progress writes: providers report every few kilobytes
+
+    def _progress(self, item_id):
+        """A progress callback that keeps the queue row fresh without a database write per network chunk."""
+        last = [float("-inf")]
+
+        def report(fraction):
+            now = time.monotonic()
+            if fraction >= 1 or now - last[0] >= self.PROGRESS_EVERY:
+                last[0] = now
+                self.db.update_grab(item_id, progress=fraction)
+        return report
+
     def _download_with_fallback(self, item_id, candidates, tmp_dir):
         """(candidate, DownloadedFile, "") on success, else (None, None, reason)
         where reason is the last error — shown in the queue and the ntfy ping."""
@@ -200,7 +213,7 @@ class GrabPipeline:
             for _attempt in range(2):  # up to 2 attempts per candidate
                 try:
                     df = provider.download(c, tmp_dir,
-                                           progress_cb=lambda f: self.db.update_grab(item_id, progress=f))
+                                           progress_cb=self._progress(item_id))
                     return c, df, ""
                 except ProviderAuthError as exc:
                     self._auth_failed(item_id, provider, exc)

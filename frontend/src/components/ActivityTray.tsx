@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { JOB_WORD } from "../lib/api";
 import { ago, useActivity } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import { CloseButton, Pill } from "./ui";
-
-const WORD: Record<string, string> = { pending: "Waiting", searching: "Searching", downloading: "Downloading", transcoding: "Converting", tagging: "Tagging", placing: "Filing" };
 
 /** Always-on view of background work: a floating button with the running count, a sheet with
  *  progress, and a toast the moment a download finishes or fails. */
 export default function ActivityTray() {
   const { data } = useActivity();
   const toast = useToast();
+  const navigate = useNavigate();              // not a page load: that would stop the music
   const [open, setOpen] = useState(false);
   const seen = useRef<Map<number, { title: string }> | null>(null);
   const loc = useLocation();
@@ -25,11 +25,11 @@ export default function ActivityTray() {
         if (now.has(id)) continue;
         const done = data.recent.find((r) => r.id === id);
         if (done?.status === "done") toast.push({ kind: "ok", text: `Downloaded: ${info.title}` });
-        else if (done?.status === "failed") toast.push({ kind: "err", text: `Failed: ${info.title}`, action: { label: "Details", run: () => (window.location.href = "/queue") } });
+        else if (done?.status === "failed") toast.push({ kind: "err", text: `Failed: ${info.title}`, action: { label: "Details", run: () => navigate("/queue") } });
       }
     }
     seen.current = now;
-  }, [data, toast]);
+  }, [data, toast, navigate]);
 
   const active = data?.active ?? [];
   const slot = document.getElementById("tray-slot");
@@ -47,7 +47,7 @@ export default function ActivityTray() {
             <div key={a.id} style={{ padding: "8px 0", borderBottom: "1px solid var(--rule)" }}>
               <div className="row" style={{ justifyContent: "space-between", flexWrap: "nowrap" }}>
                 <div className="clamp"><b>{a.title}</b> <span className="muted">{a.artist}</span></div>
-                <span className="mono muted">{WORD[a.status] ?? a.status}</span>
+                <span className="mono muted">{JOB_WORD[a.status] ?? a.status}</span>
               </div>
               <div className="bar" style={{ marginTop: 6 }}><i style={{ width: `${Math.round((a.progress || 0) * 100)}%` }} /></div>
             </div>

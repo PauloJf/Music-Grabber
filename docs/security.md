@@ -55,9 +55,16 @@ web pages visited from the owner's browser.
 | 9 | Low | SQLite file (holds the Spotify refresh token) used the default umask | `chmod 0600` on the DB and its WAL/SHM files |
 | 10 | Low | MD5/SHA-1 flagged by bandit | They are protocol/ID uses (Subsonic token auth, a cache key); marked `usedforsecurity=False` |
 | 11 | Bug | ntfy pings with a non-Latin-1 character in the title (an en dash, é, ♫) were never sent (`UnicodeEncodeError` swallowed) | Headers are RFC 2047 encoded |
+| 12 | Medium | The player's relay passed on whatever an account's own Subsonic server answered: an SVG cover with script was served from this app's address | Covers only as raster images, at most 10 MB; audio with any other type becomes `application/octet-stream` |
+| 13 | Medium | The Subsonic client followed redirects anywhere, so an account's server could have this app fetch, and return, any internal URL | Redirects are followed only within the same host |
+| 14 | Medium | Four stalled audio streams held every server thread: any signed-in user could freeze the app | 16 threads, at most 10 relayed streams at once (then 503) |
+| 15 | Low | A signed stream link outlived its deleted account and played through the installation's own login | Refused once the account is gone |
+| 16 | Low | `react-router` advisories (SSR and turbo-stream code, not used here) | Upgraded to 7.18.8 |
 
 ## Residual risks and advice
 
+- **An account can still name any host** as its Navidrome address, on purpose (it is usually on the home network). The
+  app then calls that host's `/rest/...` paths. Give accounts only to people you trust with that.
 - **API keys** (for other apps) are scoped (`request`, `browse`, `library`), stored as SHA-256 hashes, shown
   once, revocable, and refused on every route outside `/api/v1`; wrong keys share the lockout. A leaked
   key can still queue downloads within its scopes: revoke it, and keep keys on a server, never in a browser.

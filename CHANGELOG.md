@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+- **Much faster with a big library.** The Library's artist and album pages, the player's lists and the "do I have
+  this?" checks used to read and regroup the whole library each time. It is now grouped once and kept until the
+  library changes (also when the command line changed it). Looking a track up by ISRC, done for every track of every
+  sync, now uses an index instead of reading the whole table. Measured with 20,000 tracks: an artist page went from
+  about 415 ms to 1 ms, 100 ISRC lookups from 330 ms to about 1 ms.
+- **Less data over the network.** JSON lists and the web UI's files are sent gzipped to browsers that accept it. The
+  Albums page fetches 200 albums at a time instead of all of them, the Queue page no longer re-reads every finished
+  download every two seconds, and pages most visits never open (Settings, Wrapped, Listening, Inbox, Account, Help)
+  load when first opened.
+- **Albums can be sorted** by title, artist, newest or oldest. In the API: `GET /api/library/albums` takes `limit`,
+  `offset` and `sort` (without `limit` it still returns them all), and `GET /api/queue` takes `status=unfinished`.
+- **Lighter while music plays.** Only the seek bar and the lyrics redraw as a track plays, not the whole page, and the
+  saved queue is no longer rewritten every five seconds.
+- **Fewer database writes while downloading** (progress is saved at most once a second), connections to the database
+  and to Deezer are reused, an artist's Deezer page asks for its parts side by side, and cached cover thumbnails older
+  than 90 days are cleaned up.
+- **Security: your music server is no longer trusted with what we serve.** Each account may name its own Navidrome
+  address, and its answers are passed on from this app's address. Covers are now passed on only as JPEG, PNG, WebP,
+  GIF, AVIF or BMP up to 10 MB (an SVG could carry script), audio never as a page, and a redirect to another host is
+  refused (it could reach other machines on your network). **If your Navidrome address redirects to another host
+  name, enter the final address.** A stream link also stops working once its account is deleted.
+- **Security:** `react-router` updated to 7.18.8 (two advisories, neither in a part this app uses).
+- **Fixed: a few paused players could freeze the whole app.** Every open audio stream held one of the server's four
+  threads. There are now sixteen, and streams may use at most ten.
+- **Fixed:** a failed download's *Details* button reloaded the page and stopped the music; a queued track without a
+  Spotify id made every playlist track without one count as queued; *Clear completed* could fail on a very long
+  history; a JSON body that isn't an object gave a server error on the player's routes; the backup made before an
+  upgrade could miss the last changes after an unclean stop.
+
 ## 1.19.0 (2026-12-21)
 
 - **Listening: your music server's own lists in the Library.** A new *Listening* tab (shown while the player is on)

@@ -7,10 +7,10 @@ import { ACTIVITY, STATUS, mockApi, renderApp } from "../test-utils";
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("help", () => {
-  it("explains the app, with an in-page index for every section", () => {
+  it("explains the app, with an in-page index for every section", async () => {
     mockApi({ "GET /api/activity": ACTIVITY, "GET /api/status": STATUS });
     renderApp(<Help />);
-    expect(screen.getByRole("heading", { name: "How Music Grabber works" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "How Music Grabber works" })).toBeTruthy();
     for (const h of ["Getting started", "Finding and queueing music", "What the badges mean", "Queue and Inbox",
       "Accounts and people", "Watching Spotify playlists", "Listening to your library", "Wrapped", "Settings", "When something goes wrong", "Keeping it safe"]) {
       expect(screen.getByRole("heading", { name: h })).toBeTruthy();
@@ -21,10 +21,10 @@ describe("help", () => {
     fireEvent.click(screen.getByRole("link", { name: "Getting started" }));
   });
 
-  it("is reachable from the header", () => {
+  it("is reachable from the header", async () => {
     mockApi({ "GET /api/activity": ACTIVITY, "GET /api/status": STATUS });
     renderApp(<App />, { route: "/help" });
     expect(screen.getByRole("link", { name: "Help" }).getAttribute("href")).toBe("/help");
-    expect(screen.getByRole("heading", { name: "How Music Grabber works" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "How Music Grabber works" })).toBeTruthy();
   });
 });

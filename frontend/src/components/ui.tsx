@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { errorText, get, post } from "../lib/api";
+import { JOB_WORD, errorText, get, post } from "../lib/api";
 import { coverName, resignCover, useFreshCover } from "../lib/covers";
 import { fmtDuration, useRefreshJobs } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
@@ -33,7 +33,7 @@ function CoverOf({ src, name, cls }: { src?: string; name: string; cls: string }
 /** A cover fades in once it has loaded (a new src is a new image, so it fades in too). */
 function CoverImg({ cls, src, onBad }: { cls: string; src: string; onBad: () => void }) {
   const [ready, setReady] = useState(false);
-  return <img className={`${cls} ${ready ? "ld" : ""}`} src={src} alt="" loading="lazy" onError={onBad} onLoad={() => setReady(true)}
+  return <img className={`${cls} ${ready ? "ld" : ""}`} src={src} alt="" loading="lazy" decoding="async" onError={onBad} onLoad={() => setReady(true)}
     ref={(el) => { if (el?.complete && el.naturalWidth && !ready) setReady(true); }} />;
 }
 
@@ -70,8 +70,6 @@ export function Pill({ kind, children, title }: { kind: "ok" | "warn" | "err" | 
   return <span className={`pill ${kind}`} title={title}>{children}</span>;
 }
 
-const STATUS_WORD: Record<string, string> = { searching: "Searching", downloading: "Downloading", transcoding: "Converting", tagging: "Tagging", placing: "Filing" };
-
 /** One control that tells the whole story of a track: queue it, or see where it is. */
 export function StateControl({ track, busy }: { track: CatTrack; busy: boolean }) {
   const { queueTracks } = useQueueing();
@@ -84,8 +82,8 @@ export function StateControl({ track, busy }: { track: CatTrack; busy: boolean }
   if (s.kind === "active") {
     const pct = Math.round((s.progress || 0) * 100);
     return (
-      <div className="state row tight" title={STATUS_WORD[s.status] ?? s.status}>
-        <span className="muted" style={{ fontSize: 12 }}>{STATUS_WORD[s.status] ?? s.status}</span>
+      <div className="state row tight" title={JOB_WORD[s.status] ?? s.status}>
+        <span className="muted" style={{ fontSize: 12 }}>{JOB_WORD[s.status] ?? s.status}</span>
         <div className="ring" style={{ ["--p" as string]: pct }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span>{pct}</span></div>
       </div>
     );

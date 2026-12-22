@@ -52,6 +52,7 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
 | `music_grabber/worker.py` | `GrabPipeline` (search, score, download, transcode, tag, place, ledger), `GrabPool` |
 | `music_grabber/library.py` | `LibrarySource` port, `FilesystemSource`, `LibraryIndex` |
 | `music_grabber/library_opensubsonic.py`, `subsonic.py` | OpenSubsonic `LibrarySource` (BPM Tagger / Navidrome) and its tiny client |
+| `music_grabber/library_browse.py` | browsing by artist and album; `View` is the whole library grouped once, kept by `db.library_view()` until the `library_revision` counter moves (every write to `library_tracks` must bump it). Its rows are shared: never modify them |
 | `music_grabber/analysis.py` | `PostDownloadAnalysis` port: `NoAnalysis`, `IntakeFolderAnalysis`, `ApiAnalysis` |
 | `music_grabber/coalesce.py`, `hooks.py` | debounce/max-wait/min-interval `Coalescer`; Mediarium + Navidrome post-import hooks |
 | `music_grabber/wiring.py` | config to source/analysis, `ConfigError` |
