@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.21.0 (2026-12-22)
 
 - **A page of your own: Me.** Your picture replaces your name at the top of every page and opens it: Wrapped first (it no
   longer takes a tab in December), then your listening week by week, then *Account settings*. Add a photo there, or keep
