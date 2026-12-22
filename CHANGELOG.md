@@ -6,6 +6,8 @@
   changed on Spotify; it is now when it was last checked successfully.
 - **Fixed: a playlist that could not be synced failed silently.** Its error was cleared at the end of the same sync, and
   *Sync* answered "Synced". The Playlists page now names the playlist and the reason, and *Sync* reports the failure.
+- **The Library tabs fit on a phone**, *Listening* included (it was cut off at the edge), and *Shuffle all* is an icon
+  beside them instead of a row of its own.
 
 ## 1.20.0 (2026-12-22)
 

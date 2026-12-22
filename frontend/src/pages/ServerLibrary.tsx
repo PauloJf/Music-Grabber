@@ -5,7 +5,7 @@ import { Cover, Empty, Eq, ErrorState, Pill, Skeleton, Tile } from "../component
 import { Pause, Play, Plus, X } from "../components/icons";
 import { ShareButton } from "../components/ServerActions";
 import { del, errorText, get, patch } from "../lib/api";
-import { ago, fmtDuration, usePlayerOn } from "../lib/hooks";
+import { ago, fmtDuration, showActiveTab, usePlayerOn } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import { useMusic, type PlayTrack } from "../lib/music";
 import { useToast } from "../lib/toast";
@@ -24,7 +24,7 @@ export const serverAlbumPath = (a: ServerAlbum) => (a.local ? albumPath(a.artist
 function ServerNav() {
   const cls = ({ isActive }: { isActive: boolean }) => (isActive ? "on" : "");
   return (
-    <nav className="seg" aria-label="Listening" style={{ margin: "12px 0 4px" }}>
+    <nav className="seg tabs" ref={showActiveTab} aria-label="Listening" style={{ margin: "12px 0 4px" }}>
       <NavLink to="/library/server" end className={cls}>Shelves</NavLink>
       <NavLink to="/library/server/starred" className={cls}>Favourites</NavLink>
       <NavLink to="/library/server/genres" className={cls}>Genres</NavLink>

@@ -45,6 +45,12 @@ export function useTitle(title?: string | null) {
   useEffect(() => { if (title) document.title = `${title} · Music Grabber`; }, [title]);
 }
 
+/** Ref for a strip of tabs: where it is too narrow for all of them, scroll it (not the page) to the open one. */
+export const showActiveTab = (nav: HTMLElement | null) => {
+  const on = nav?.querySelector<HTMLElement>(".on");
+  if (nav && on) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+};
+
 /** A filter box whose text lives in the address (?q=, replacing it), so Back returns to the filtered list. ``set``
  *  puts another choice there too. Changes build on each other even before the router has caught up with the last one. */
 export function useUrlFilter(ms = 250) {
