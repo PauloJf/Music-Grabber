@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.20.0 (2026-12-22)
 
 - **Suggestions follow what you listen to.** *For you* now goes by what each account played in the last three months
   (its ListenBrainz name, else its Navidrome login; recent plays count more) and by starred albums and artists as well
