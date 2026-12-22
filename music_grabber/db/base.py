@@ -240,6 +240,7 @@ class _DBBase:
                 last_login    TEXT
             )
         """)
+        conn.execute("CREATE TABLE IF NOT EXISTS user_avatars (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,

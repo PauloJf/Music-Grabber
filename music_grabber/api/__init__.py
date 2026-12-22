@@ -290,7 +290,8 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.get("/api/me")
     def me():
         p = g.principal
-        return jsonify(user={k: p.get(k) for k in ("id", "username", "role", "prefs", "created_at", "last_login")},
+        avatar = ops.db.get_avatar(p["id"]) if p["id"] else ""
+        return jsonify(user={"avatar": avatar, **{k: p.get(k) for k in ("id", "username", "role", "prefs", "created_at", "last_login")}},
                        via="token" if p["id"] is None else "session")
 
     def need_account():
@@ -302,6 +303,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def me_password():
         b = body()
         return jsonify(ops.change_password(need_account(), b.get("current", ""), b.get("new", ""), g.bearer))
+
+    @app.put("/api/me/avatar")
+    def me_avatar():
+        return jsonify(ops.avatar_set(need_account(), body().get("image")))
 
     @app.patch("/api/me/prefs")
     def me_prefs():
@@ -438,6 +443,21 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.delete("/api/releases/<album_id>/dismiss")
     def release_undismiss(album_id):
         return jsonify(ops.release_dismiss(uid(), album_id, False))
+
+    @app.get("/api/weeks")
+    def weeks():
+        out = ops.weeks(uid())
+        return jsonify(out), 200 if out["state"] == "ready" else 202
+
+    @app.post("/api/weeks/refresh")
+    def weeks_refresh():
+        out = ops.weeks(uid(), refresh=True)
+        return jsonify(out), 200 if out["state"] == "ready" else 202
+
+    @app.get("/api/weeks/<start>")
+    def week(start):
+        out = ops.week(uid(), start)
+        return jsonify(out), 200 if out["state"] == "ready" else 202
 
     @app.get("/api/wrapped")
     def wrapped_years():

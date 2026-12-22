@@ -1,15 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { get } from "../lib/api";
 import { enter } from "../lib/motion";
 import { useActivity, useMe, useStatus } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import { useScrollMemory } from "../lib/scroll";
 import ActivityTray from "./ActivityTray";
 import PlayerBar from "./PlayerBar";
-import type { WrappedYears } from "../lib/types";
-import { Gear, Gift, Inbox, Library, Queue, Search, Spark } from "./icons";
+import { Cover } from "./ui";
+import { Gear, Inbox, Library, Queue, Search, Spark } from "./icons";
 
 const TABS = [
   { to: "/", label: "For you", icon: Spark, end: true },          // only while New releases and suggestions are on
@@ -17,12 +15,11 @@ const TABS = [
   { to: "/queue", label: "Queue", icon: Queue },
   { to: "/inbox", label: "Inbox", icon: Inbox },
   { to: "/playlists", label: "Library", icon: Library, also: ["/library"] },
-  { to: "/wrapped", label: "Wrapped", icon: Gift },               // only in December, when this year's opens
 ];
 
 const TITLES: [RegExp, string][] = [[/^\/discover/, "Discover"], [/^\/queue/, "Queue"], [/^\/inbox/, "Inbox"], [/^\/releases/, "New releases"],
   [/^\/library\/server/, "Listening"], [/^\/library\/artists/, "Artists"], [/^\/library\/albums/, "Albums"], [/^\/playlists\/owned/, "Tracks"],
-  [/^\/playlists/, "Playlists"], [/^\/wrapped/, "Wrapped"], [/^\/help/, "Help"], [/^\/account/, "Account"], [/^\/settings/, "Settings"], [/^\/$/, "For you"]];
+  [/^\/playlists/, "Playlists"], [/^\/me(\/|$)/, "Me"], [/^\/wrapped/, "Wrapped"], [/^\/help/, "Help"], [/^\/account/, "Account"], [/^\/settings/, "Settings"], [/^\/$/, "For you"]];
 const NO_SPOTIFY = "mg.nospotify";                                 // the "Spotify isn't configured" note was dismissed
 
 /** Library's sub-pages live under /playlists and /library; light the tab on both. */
@@ -36,8 +33,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isAdmin = !user || user.role === "admin";          // until we know, don't flash the tab away
   const status = useStatus();
   const forYou = !!status.data?.releases_enabled;
-  const wrapped = useQuery({ queryKey: ["wrapped"], queryFn: () => get<WrappedYears>("/api/wrapped"), staleTime: 10 * 60_000, retry: false });
-  const tabs = TABS.filter((t) => (t.to !== "/" || forYou) && (t.to !== "/wrapped" || !!wrapped.data?.current_open));
+  const tabs = TABS.filter((t) => (t.to !== "/" || forYou));
   const theme = user?.prefs.theme, volume = user?.prefs.preview_volume;
   useEffect(() => {
     const root = document.documentElement;
@@ -99,7 +95,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             </form>
           )}
           {isAdmin && <NavLink to="/settings" className="helplink" aria-label="Settings" title="Settings"><Gear width={18} height={18} /></NavLink>}
-          <NavLink to="/account" className="acctlink" title="Account">{user?.username ?? "Account"}</NavLink>
+          <NavLink to="/me" className={({ isActive }) => (isActive || /^\/(account|wrapped)/.test(loc.pathname) ? "melink active" : "melink")} aria-label="Me" title={user?.username ?? "Me"}><Cover src={user?.avatar} name={user?.username ?? "?"} round /></NavLink>
           <NavLink to="/help" className="helplink" aria-label="Help" title="Help">?</NavLink>
           <div id="tray-slot" className="tray" />
         </div>

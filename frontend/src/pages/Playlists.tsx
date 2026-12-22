@@ -43,7 +43,8 @@ export default function Playlists() {
   const fail = (e: unknown) => toast.push({ kind: "err", text: errorText(e) });
   const add = useMutation({ mutationFn: (v: string) => post<{ connected: boolean }>("/api/playlists", { value: v }), onError: fail,
     onSuccess: (r) => { setValue(""); ok(r.connected ? "Playlist added, syncing" : "Added. Connect Spotify to sync it")(); } });
-  const sync = useMutation({ mutationFn: (id: number | null) => post(id == null ? "/api/sync" : `/api/playlists/${id}/sync`), onSuccess: ok("Synced"), onError: fail });
+  const sync = useMutation({ mutationFn: (id: number | null) => post<{ error?: string }>(id == null ? "/api/sync" : `/api/playlists/${id}/sync`), onError: fail,
+    onSuccess: (r) => { if (r.error) { refresh(); fail(new Error(`Some playlists didn't sync. ${r.error}`)); } else ok("Synced")(); } });
   const toggle = useMutation({ mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => patch(`/api/playlists/${id}`, { enabled }), onSuccess: ok("Updated"), onError: fail });
   const queueMissing = useMutation({ mutationFn: (id: number) => post<{ enqueued: number }>(`/api/playlists/${id}/enqueue-missing`), onError: fail,
     onSuccess: (r) => ok(r.enqueued ? `Queued ${r.enqueued} missing track${r.enqueued > 1 ? "s" : ""}` : "Nothing missing")() });

@@ -4,7 +4,7 @@ import { Link, NavLink } from "react-router-dom";
 import { Play, Plus, Search, Shuffle } from "../components/icons";
 import { Cover, Empty, ErrorState, Skeleton } from "../components/ui";
 import { errorText, get } from "../lib/api";
-import { fmtDuration, usePlayerOn, useUrlFilter } from "../lib/hooks";
+import { fmtDuration, showActiveTab, usePlayerOn, useUrlFilter } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
 import { useToast } from "../lib/toast";
 import type { OwnedPage, OwnedRelated, OwnedTrack } from "../lib/types";
@@ -14,7 +14,7 @@ const PAGE = 100;
 
 export function LibraryTabs() {
   return (
-    <div className="row" style={{ marginTop: 14, justifyContent: "space-between" }}>
+    <div className="libtabs">
       <LibraryNav />
       <ShuffleAll />
     </div>
@@ -29,8 +29,8 @@ function ShuffleAll() {
   const [busy, setBusy] = useState(false);
   if (!on) return null;
   return (
-    <button className="btn sm" disabled={busy} onClick={() => { setBusy(true); m.shuffleAll().catch((e) => toast.push({ kind: "err", text: errorText(e) })).finally(() => setBusy(false)); }}>
-      <Shuffle width={16} height={16} />Shuffle all
+    <button className="btn sm shuffleall" aria-label="Shuffle all" title="Shuffle all" disabled={busy} onClick={() => { setBusy(true); m.shuffleAll().catch((e) => toast.push({ kind: "err", text: errorText(e) })).finally(() => setBusy(false)); }}>
+      <Shuffle width={16} height={16} /><span>Shuffle all</span>
     </button>
   );
 }
@@ -38,7 +38,7 @@ function ShuffleAll() {
 function LibraryNav() {
   const on = usePlayerOn();          // Listening reads your music server, through the player's login
   return (
-    <nav className="seg" aria-label="Library">
+    <nav className="seg tabs" aria-label="Library" key={String(on)} ref={showActiveTab}>{/* keyed: Listening comes in late */}
       <NavLink to="/playlists" end className={({ isActive }) => (isActive ? "on" : "")}>Playlists</NavLink>
       <NavLink to="/library/artists" className={({ isActive }) => (isActive ? "on" : "")}>Artists</NavLink>
       <NavLink to="/library/albums" className={({ isActive }) => (isActive ? "on" : "")}>Albums</NavLink>

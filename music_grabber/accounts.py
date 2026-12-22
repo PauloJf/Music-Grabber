@@ -57,3 +57,25 @@ def check_password(password: str, username: str = "") -> str | None:
     if username and password.lower() == username.lower():
         return "password must not be the same as the username"
     return None
+
+
+AVATAR_MAX = 100_000                 # bytes; the web UI sends a 256 px JPEG of about 15 KB
+AVATAR_TYPES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n"}
+
+
+def clean_avatar(data) -> str:
+    """A profile photo as a ``data:`` URL, checked and written again: JPEG or PNG by content, not only by name.
+    Raises ``ValueError`` with what is wrong."""
+    head, _, body = str(data or "").partition(";base64,")
+    kind = head.removeprefix("data:")
+    if kind not in AVATAR_TYPES:
+        raise ValueError("the photo must be a JPEG or PNG")
+    if len(body) > AVATAR_MAX * 4 // 3 + 4:
+        raise ValueError(f"the photo is too big (at most {AVATAR_MAX // 1000} KB)")
+    try:
+        raw = base64.b64decode(body, validate=True)
+    except ValueError:
+        raise ValueError("the photo could not be read") from None
+    if not raw.startswith(AVATAR_TYPES[kind]):
+        raise ValueError("the photo must be a JPEG or PNG")
+    return f"data:{kind};base64,{base64.b64encode(raw).decode()}"

@@ -7,7 +7,7 @@ import { useAuth } from "../lib/auth";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { NavidromeLogin, User } from "../lib/types";
-import { ListenBrainzName } from "./Wrapped";
+import { ListenBrainzName } from "../components/insights";
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return <section style={{ margin: "30px 0", maxWidth: 560 }}><h2>{title}</h2>{hint && <p className="muted" style={{ margin: "2px 0 12px" }}>{hint}</p>}<div className="stack" style={{ marginTop: 12 }}>{children}</div></section>;

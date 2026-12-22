@@ -90,9 +90,25 @@ class UsersMixin:
             conn.execute("DELETE FROM artist_taste WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM artist_plays WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM song_suggestions WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM user_avatars WHERE user_id=?", (user_id,))
             cur = conn.execute("DELETE FROM users WHERE id=?", (user_id,))
             conn.commit()
             return cur.rowcount > 0
+
+    # ── profile photos (small data: URLs, kept out of the users rows) ─────────
+    def get_avatar(self, user_id: int) -> str:
+        with self._connect() as conn:
+            r = conn.execute("SELECT data FROM user_avatars WHERE user_id=?", (user_id,)).fetchone()
+            return r[0] if r else ""
+
+    def set_avatar(self, user_id: int, data: str) -> None:
+        """Save the photo; an empty one removes it."""
+        with self._connect() as conn:
+            if data:
+                conn.execute("INSERT OR REPLACE INTO user_avatars (user_id, data) VALUES (?, ?)", (user_id, data))
+            else:
+                conn.execute("DELETE FROM user_avatars WHERE user_id=?", (user_id,))
+            conn.commit()
 
     # ── an account's own Navidrome (Subsonic) login ───────────────────────────
     def get_user_subsonic(self, user_id: int) -> Optional[dict]:

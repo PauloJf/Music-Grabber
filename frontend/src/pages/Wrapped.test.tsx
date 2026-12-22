@@ -43,7 +43,6 @@ describe("Wrapped", () => {
     expect(screen.getByText("grabbed")).toBeTruthy();
     expect(screen.getByText(/an evening listener/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "2025" }).getAttribute("href")).toBe("/wrapped/2025");
-    expect(screen.getAllByRole("link", { name: "Wrapped" }).length).toBe(2);         // the December tab
   });
 
   it("says it is still reading, and when this year opens", async () => {
@@ -53,7 +52,6 @@ describe("Wrapped", () => {
     await screen.findByText("Reading 2025 from ListenBrainz…");
     expect(screen.getByText(/3,000 plays so far/)).toBeTruthy();
     expect(screen.getByText("Your 2026 Wrapped opens on 1 December.")).toBeTruthy();
-    expect(screen.queryAllByRole("link", { name: "Wrapped" })).toHaveLength(0);        // no tab before December
   });
 
   it("plays the story: intro, cards that advance on a tap, the fan and taste twin cards, and closes", async () => {
