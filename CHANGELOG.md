@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.22.0 (2026-12-23)
 
 - **Ready for Deezer closing its public catalogue (January 2027).** Searching, artist and album pages, New releases,
   suggestions, previews and missing tags can now run on MusicBrainz, ListenBrainz and iTunes. It switches by itself when
