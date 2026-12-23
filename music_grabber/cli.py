@@ -204,6 +204,8 @@ def fmt_status(d: dict) -> str:
         + ("\nMirror      navidrome" + ("  DISABLED (Navidrome rejected the credentials)" if d['mirror']['disabled'] else "")
            if d.get("mirror", {}).get("enabled") else ""),
         f"Providers   {', '.join(d['providers']) or 'none (set DEEZER_ARL or PROVIDER_ORDER)'}",
+        *([f"Catalogue   Deezer {'is closed' if d['catalog']['deezer'] == 'closed' else 'is not answering'}: using "
+           "MusicBrainz, ListenBrainz and iTunes"] if d.get("catalog", {}).get("deezer", "ok") != "ok" else []),
         f"Playlists   {pl['watched']}/{pl['total']} watched: {pl['have']} have, {pl['missing']} missing, "
         f"{pl['queued']} queued",
         "Queue       " + (", ".join(f"{n} {s}" for s, n in sorted(q.items())) or "empty"),

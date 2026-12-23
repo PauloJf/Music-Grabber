@@ -49,7 +49,7 @@ export default function ForYou() {
       <section className="hero">
         <div className="eyebrow">For you</div>
         <h1>Based on what<br />you already play.</h1>
-        <p>Songs to try, new artists, what your artists put out lately and albums you're missing. <Link to="/discover">Search Deezer</Link></p>
+        <p>Songs to try, new artists, what your artists put out lately and albums you're missing. <Link to="/discover">Search</Link></p>
         {d && <BasedOn d={d} />}
       </section>
       {q.isLoading && <Skeleton />}
@@ -107,7 +107,7 @@ export default function ForYou() {
         <section>
           <div className="sectionhead"><h2>Albums you're missing</h2></div>
           {d.gaps.length === 0
-            ? <Empty title="No gaps found">Albums by artists you own show up here once they have been read from Deezer.</Empty>
+            ? <Empty title="No gaps found">Albums by artists you own show up here once they have been read from the catalogue.</Empty>
             : <div className="grid">{d.gaps.map((g) => (
               <TileCard key={g.dz_album_id} to={`/album/${g.dz_album_id}`} cover={g.cover_url} title={g.title}
                   sub={`${g.artist_name}${g.release_date ? ` · ${g.release_date.slice(0, 4)}` : ""} · ${g.state === "partial" ? `you have ${g.owned} of ${g.track_count}` : "none of it"}`}>

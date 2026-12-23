@@ -88,9 +88,9 @@ def test_nothing_outside_the_library_or_that_is_not_a_file_is_read(env, rel):
 
 
 def test_only_deezers_image_servers_are_ever_redirected_to():
-    assert lc.deezer_cover(DZ) and lc.deezer_cover("https://e-cdns-images.dzcdn.net/x.jpg")
+    assert lc.catalogue_cover(DZ) and lc.catalogue_cover("https://e-cdns-images.dzcdn.net/x.jpg")
     for bad in ("http://cdn-images.dzcdn.net/x.jpg", "https://evil.example/dzcdn.net/x.jpg", "https://dzcdn.net.evil.example/x.jpg", "", "javascript:alert(1)"):
-        assert not lc.deezer_cover(bad)
+        assert not lc.catalogue_cover(bad)
 
 
 def test_the_albums_use_their_own_cover_and_try_the_next_track_when_the_first_has_none(env):

@@ -22,6 +22,7 @@ from .library import file_token
 from .lrclib import fetch_lyrics
 from .lyrics import write_lyrics
 from .path_template import render, unique_path
+from .catalog import Catalog
 from .providers import build_providers
 from .providers.base import ProviderAuthError, ProviderCandidate, TrackMeta, exc_text
 from . import metadata_fill
@@ -78,7 +79,8 @@ class GrabPipeline:
         self._spotify_lock = threading.Lock()
         # Fills a queue item's blank tags from Deezer before the download (FILL_METADATA, read
         # live). Built on first use; tests pass a fake.
-        self._metadata_fill = metadata_fill
+        self._metadata_fill = metadata_fill      # injected (tests); else one per catalogue, made when first needed
+        self._fillers: dict = {}
         self._fill_lock = threading.Lock()
 
     def reload_settings(self) -> None:
@@ -94,20 +96,22 @@ class GrabPipeline:
         self.dry_run = bool(c.get("grab_dry_run", False))
 
     def _fill_metadata(self, item: dict) -> None:
-        """Fill the item's blank tags from Deezer's catalogue (see metadata_fill). Best effort:
+        """Fill the item's blank tags from the catalogue (see metadata_fill). Best effort:
         a failure or an unknown song leaves the item as it was. What changed is saved on the
         item (so a retry or an Inbox choice starts from it) and noted in its history."""
         if not self.config.get("fill_metadata") or not metadata_fill.missing(item):
             return
         with self._fill_lock:
-            if self._metadata_fill is None:
-                self._metadata_fill = metadata_fill.DeezerFill()
             filler = self._metadata_fill
+            if filler is None:
+                kind = metadata_fill.OpenFill if Catalog(self.config, self.db).open_now() else metadata_fill.DeezerFill
+                filler = self._fillers.get(kind) or self._fillers.setdefault(kind, kind())
+        source = getattr(filler, "source", "Deezer")
         try:
             changes = filler.fill(item)
         except Exception as exc:
             log.info("Tag fill skipped for item %s: %s", item.get("id"), type(exc).__name__)
-            self.db.add_grab_event(item["id"], "info", "missing tags not filled: Deezer did not answer")
+            self.db.add_grab_event(item["id"], "info", f"missing tags not filled: {source} did not answer")
             return
         if not changes:
             return
@@ -116,10 +120,10 @@ class GrabPipeline:
         self.db.update_grab(item["id"], **changes)
         if "title" in changes or "artist" in changes:
             self.db.add_grab_event(item["id"], "info",
-                                   f"matched on Deezer as {item.get('artist')} – {item.get('title')} (was {before})")
+                                   f"matched on {source} as {item.get('artist')} – {item.get('title')} (was {before})")
         filled = {k: v for k, v in changes.items() if k not in ("title", "artist")}
         if filled:
-            self.db.add_grab_event(item["id"], "info", f"filled from Deezer: {metadata_fill.describe(filled)}")
+            self.db.add_grab_event(item["id"], "info", f"filled from {source}: {metadata_fill.describe(filled)}")
 
     def _provider(self, name):
         return next((p for p in self.providers if p.name == name), None)

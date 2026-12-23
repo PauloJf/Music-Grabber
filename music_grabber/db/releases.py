@@ -67,19 +67,21 @@ class ReleasesMixin:
             return {r["norm_name"]: {"dz_id": r["dz_artist_id"], "image_url": r["image_url"] or ""} for r in conn.execute(
                 "SELECT norm_name, dz_artist_id, image_url FROM artist_map WHERE dz_artist_id IS NOT NULL")}
 
-    def artists_missing_image(self, limit: int) -> list[dict]:
+    def artists_missing_image(self, limit: int, no_deezer: bool = False) -> list[dict]:
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(
                 "SELECT norm_name, name, dz_artist_id FROM artist_map WHERE dz_artist_id IS NOT NULL "
-                "AND (image_url IS NULL OR image_url='') LIMIT ?", (limit,))]
+                "AND (image_url IS NULL OR image_url='') AND (? = 0 OR dz_artist_id GLOB '*[^0-9]*') LIMIT ?", (int(no_deezer), limit))]
 
-    def art_artists_to_poll(self, limit: int) -> list[dict]:
-        """Matched artists outside New releases (inactive) whose albums have never been read."""
+    def art_artists_to_poll(self, limit: int, no_deezer: bool = False) -> list[dict]:
+        """Matched artists outside New releases (inactive) whose albums have never been read. ``no_deezer`` leaves out the
+        ones still under a Deezer id."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT m.dz_artist_id AS id, m.name AS name FROM artist_map m "
                 "LEFT JOIN artist_checks c ON c.dz_artist_id = m.dz_artist_id "
-                "WHERE m.active=0 AND m.dz_artist_id IS NOT NULL AND c.checked_at IS NULL LIMIT ?", (limit,)).fetchall()
+                "WHERE m.active=0 AND m.dz_artist_id IS NOT NULL AND c.checked_at IS NULL "
+                "AND (? = 0 OR m.dz_artist_id GLOB '*[^0-9]*') LIMIT ?", (int(no_deezer), limit)).fetchall()
         return [dict(r) for r in rows]
 
     def mark_checked(self, dz_artist_id: str, name: str) -> None:
@@ -98,7 +100,7 @@ class ReleasesMixin:
         """{dz artist id: [(normalised title, cover url, dz album id)]} from the cached discographies."""
         out: dict = {}
         with self._connect() as conn:
-            for r in conn.execute("SELECT dz_artist_id, norm_title, cover_url, dz_album_id FROM album_cache WHERE kind IN ('album','ep','single','compile')"):
+            for r in conn.execute("SELECT dz_artist_id, norm_title, cover_url, dz_album_id FROM album_cache WHERE kind IN ('album','ep','single','compile','live','remix')"):
                 out.setdefault(r["dz_artist_id"], []).append((r["norm_title"], r["cover_url"] or "", r["dz_album_id"]))
         return out
 
@@ -116,17 +118,17 @@ class ReleasesMixin:
                 "library_artists": total or 0, "library_matched": m["mapped"] or 0, "library_photos": m["photos"] or 0}
 
     # ── polling Deezer ────────────────────────────────────────────────────────
-    def artists_to_poll(self, stale_before: str, limit: int) -> list[dict]:
+    def artists_to_poll(self, stale_before: str, limit: int, no_deezer: bool = False) -> list[dict]:
         """Mapped active artists and everyone's followed artists whose releases were last checked
-        before ``stale_before`` (never-checked first), oldest first."""
+        before ``stale_before`` (never-checked first), oldest first. ``no_deezer`` as above."""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT d.dz_artist_id AS id, d.name AS name, c.checked_at AS checked_at FROM ("
                 "  SELECT dz_artist_id, name FROM artist_map WHERE active=1 AND dz_artist_id IS NOT NULL "
                 "  UNION SELECT dz_artist_id, name FROM artist_prefs WHERE follow=1) d "
                 "LEFT JOIN artist_checks c ON c.dz_artist_id = d.dz_artist_id "
-                "WHERE c.checked_at IS NULL OR c.checked_at < ? "
-                "ORDER BY c.checked_at IS NOT NULL, c.checked_at LIMIT ?", (stale_before, limit)).fetchall()
+                "WHERE (c.checked_at IS NULL OR c.checked_at < ?) AND (? = 0 OR d.dz_artist_id GLOB '*[^0-9]*') "
+                "ORDER BY c.checked_at IS NOT NULL, c.checked_at LIMIT ?", (stale_before, int(no_deezer), limit)).fetchall()
         return [dict(r) for r in rows]
 
     def save_releases(self, dz_artist_id: str, name: str, albums: list[dict]) -> None:
@@ -290,7 +292,7 @@ class ReleasesMixin:
         """Replace an account's suggested songs: catalogue tracks with ``source`` and ``because``, best first."""
         rows = [(user_id, s["dz_id"], i, s["source"], s["because"],
                  json.dumps({**{k: v for k, v in s.items() if k not in ("source", "because")}, "preview_url": "",
-                             "preview_later": bool(s.get("preview_url"))}))       # Deezer's preview links expire
+                             "preview_later": bool(s.get("preview_url") or s.get("preview_later"))}))       # Deezer's preview links expire
                 for i, s in enumerate(songs)]
         with self._connect() as conn:
             conn.execute("DELETE FROM song_suggestions WHERE user_id=?", (user_id,))
@@ -351,8 +353,9 @@ class ReleasesMixin:
         """What this user dismissed from the suggestions, with names: {artists: [...], albums: [...], songs: [...]}."""
         with self._connect() as conn:
             artists = [dict(r) for r in conn.execute(
-                "SELECT DISTINCT d.ref AS dz_artist_id, COALESCE(r.rel_name, m.name, d.ref) AS name FROM item_dismissals d "
-                "LEFT JOIN related_cache r ON r.rel_id = d.ref LEFT JOIN artist_map m ON m.dz_artist_id = d.ref WHERE d.user_id=? AND d.kind='artist' "
+                "SELECT DISTINCT d.ref AS dz_artist_id, COALESCE(r.rel_name, m.name, c.name, d.ref) AS name FROM item_dismissals d "
+                "LEFT JOIN related_cache r ON r.rel_id = d.ref LEFT JOIN artist_map m ON m.dz_artist_id = d.ref "
+                "LEFT JOIN catalog_ids c ON c.kind='artist' AND c.mbid = d.ref WHERE d.user_id=? AND d.kind='artist' "
                 "GROUP BY d.ref", (user_id,))]
             albums = [dict(r) for r in conn.execute(
                 "SELECT a.dz_album_id, a.dz_artist_id, a.title, a.artist_name FROM item_dismissals d "

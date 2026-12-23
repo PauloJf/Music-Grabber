@@ -36,6 +36,17 @@ class RateLimiter:
                 wait = self.period - (now - self._calls[0])
             time.sleep(min(max(wait, 0.01), 0.25))
 
+    def try_acquire(self) -> bool:
+        """Take a slot if one is free now; never waits (a page view would rather use another source)."""
+        with self._lock:
+            now = time.monotonic()
+            while self._calls and now - self._calls[0] >= self.period:
+                self._calls.popleft()
+            if len(self._calls) >= self.max_calls:
+                return False
+            self._calls.append(now)
+            return True
+
 
 # Half of Deezer's documented 50 req / 5 s, shared by all callers.
 deezer_limiter = RateLimiter(max_calls=25, period=5.0)

@@ -1,10 +1,10 @@
 """The background pass behind New releases and the suggestions (docs/plans/integration-and-suggestions.md, part 2).
 
 Never on page view: pick your artists (library artists with a few tracks, artists on watched playlists),
-map each to a Deezer artist, then read each mapped artist's albums, and (when suggestions are on) the
+map each to an artist of the catalogue (catalog.py: Deezer, or the open one), then read each mapped artist's albums, and (when suggestions are on) the
 related artists of your top artists, what you starred, what you played lately and songs to try. Mapping is conservative: a track's ISRC
-names its Deezer artist exactly, a name search is accepted only when the normalised name is equal, and
-"no confident match" is remembered (and shown nowhere) rather than guessed. Every Deezer failure leaves
+names its artist exactly, a name search is accepted only when the normalised name is equal, and
+"no confident match" is remembered (and shown nowhere) rather than guessed. Every failure leaves
 the cache as it was. Everything is switchable at runtime: ``releases_enabled`` (the whole thing),
 ``suggest_gaps``, ``suggest_artists``, ``suggest_songs``, ``suggest_stars`` and ``suggest_plays``.
 """
@@ -17,8 +17,9 @@ from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 from typing import Optional
 
-from . import deezer_catalog as dz
 from . import taste
+from .catalog import Catalog, CatalogError
+from .id_bridge import IdBridge
 from .listenbrainz import ListenBrainz, ListenBrainzError, clean_user
 from .notify import Notifier
 from .subsonic import SubsonicError, call
@@ -51,7 +52,8 @@ SONGS_KEPT = 60               # ... how many, from how many recommendations and 
 SONGS_LOOKED_UP = 40
 MIX_SEEDS = 8
 SONGS_PER_ARTIST = 2
-IDLE_SECONDS = 300            # how often a switched-off tracker looks at its switch
+IDLE_SECONDS = 300            # how often the thread looks up: at its switch, and at whether Deezer still answers
+MOVING_SECONDS = 20           # ... and between batches while Deezer ids are being saved or moved (id_bridge.py)
 
 
 def _stamp(days: float) -> str:
@@ -61,6 +63,8 @@ def _stamp(days: float) -> str:
 class ReleaseTracker:
     def __init__(self, config: dict, db, lb: Optional[ListenBrainz] = None):
         self.config, self.db, self.lb = config, db, lb or ListenBrainz()
+        self.cat = Catalog(config, db, background=True)
+        self.bridge = IdBridge(db, self.cat)
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._lock = threading.Lock()
@@ -75,18 +79,8 @@ class ReleaseTracker:
 
     # ── one pass ──────────────────────────────────────────────────────────────
     def map_artist(self, cand: dict) -> tuple[Optional[str], float, str, str]:
-        """(Deezer artist id | None, confidence, how, photo url). May raise CatalogError (Deezer unreachable)."""
-        norm = cand["norm"]
-        for isrc in cand["isrcs"]:
-            d = dz.track_detail_by_isrc(isrc)
-            artist = (d or {}).get("artist") or {}
-            if artist.get("id") and normalize_artist(artist.get("name")) == norm:
-                return str(artist["id"]), 1.0, "isrc", artist.get("picture_medium") or artist.get("picture") or ""
-        hits = [h for h in dz.search("artist", cand["name"], limit=5) if normalize_artist(h["name"]) == norm]
-        if hits:
-            best = max(hits, key=lambda h: h.get("fans") or 0)
-            return best["dz_id"], 0.8, "name", best.get("image_url") or ""
-        return None, 0.0, "none", ""
+        """(artist id | None, confidence, how, photo url). May raise CatalogError (the catalogue is unreachable)."""
+        return self.cat.match_artist(cand)
 
     def refresh(self, force: bool = False) -> dict:
         """One pass. Returns what it did; never raises."""
@@ -116,7 +110,7 @@ class ReleaseTracker:
         for c in need[:MAP_BATCH]:
             try:
                 dz_id, conf, how, image = self.map_artist(c)
-            except dz.CatalogError as exc:
+            except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
                 stats["failed"] += 1
@@ -128,13 +122,13 @@ class ReleaseTracker:
 
         failures = 0
         stale = _stamp(0) if force else _stamp(self.refresh_hours * 0.9 / 24)
-        due = self.db.artists_to_poll(stale, POLL_BATCH + 1)
+        due = self.db.artists_to_poll(stale, POLL_BATCH + 1, self.cat.open_now())
         self.more_to_do = self.more_to_do or len(due) > POLL_BATCH
         cutoff = (datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).date().isoformat()
         for a in due[:POLL_BATCH]:
             try:
-                albums = dz.artist_albums(a["id"])
-            except dz.CatalogError as exc:
+                albums = self.cat.artist_albums(a["id"])
+            except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
                 stats["failed"] += 1
@@ -147,7 +141,7 @@ class ReleaseTracker:
 
         self._read_library_art(cands, retry_before, stats)
         self._read_photos(stats)
-        if self.db.artists_missing_image(1):
+        if not self.cat.open_now() and self.db.artists_missing_image(1):
             self.more_to_do = True
         if self.config.get("suggest_stars", True):
             self._read_stars()
@@ -201,7 +195,7 @@ class ReleaseTracker:
         for c in need[:ART_MAP_BATCH]:
             try:
                 dz_id, conf, how, image = self.map_artist(c)
-            except dz.CatalogError as exc:
+            except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
                 stats["failed"] += 1
@@ -210,12 +204,12 @@ class ReleaseTracker:
                 continue
             self.db.save_artist_map(c["norm"], c["name"], dz_id, conf, how, active=False, image_url=image)
             stats["art_mapped"] = stats.get("art_mapped", 0) + 1
-        due = self.db.art_artists_to_poll(ART_POLL_BATCH + 1)
+        due = self.db.art_artists_to_poll(ART_POLL_BATCH + 1, self.cat.open_now())
         failures = 0
         for a in due[:ART_POLL_BATCH]:
             try:
-                albums = dz.artist_albums(a["id"])
-            except dz.CatalogError as exc:
+                albums = self.cat.artist_albums(a["id"])
+            except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
                 stats["failed"] += 1
@@ -237,11 +231,13 @@ class ReleaseTracker:
 
     def _read_photos(self, stats: dict) -> None:
         """Photos for artists matched before photos were kept (the library browser shows them). One small call each."""
+        if self.cat.open_now():
+            return self._read_spotify_photos(stats)
         failures = 0
         for a in self.db.artists_missing_image(PHOTO_BATCH):
             try:
-                image = dz.artist_info(a["dz_artist_id"]).get("image_url") or ""
-            except dz.CatalogError as exc:
+                image = self.cat.artist_info(a["dz_artist_id"]).get("image_url") or ""
+            except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
                 stats["failed"] += 1
@@ -251,15 +247,32 @@ class ReleaseTracker:
             self.db.set_artist_image(a["dz_artist_id"], image or "-")        # "-": looked, none, so not asked again
             stats["photos"] = stats.get("photos", 0) + 1
 
+    def _read_spotify_photos(self, stats: dict) -> None:
+        """The open catalogue has no artist photos: Spotify's search does, when it is connected. Best effort."""
+        from .spotify import SpotifyClient, SpotifyError
+        todo = self.db.artists_missing_image(PHOTO_BATCH, no_deezer=True)
+        client = SpotifyClient(self.config, self.db) if todo else None
+        if client is None or not client.is_connected():
+            return
+        for a in todo:
+            try:
+                hits = client.search_artists(a["name"], limit=5)
+            except SpotifyError as exc:
+                log.info("Artist photos not read from Spotify: %s", exc)
+                return
+            image = next((h.get("image_url") for h in hits if normalize_artist(h.get("name")) == a["norm_name"]), "")
+            self.db.set_artist_image(a["dz_artist_id"], image or "-")
+            stats["photos"] = stats.get("photos", 0) + 1
+
     def _read_related(self, stats: dict, force: bool) -> None:
-        ids = list(dict.fromkeys(s["dz_id"] for uid in self._people() for s in seeds(self.db, user_id=uid)))
+        ids = list(dict.fromkeys(s["dz_id"] for uid in self._people() for s in seeds(self.db, user_id=uid) if self.cat.usable(s["dz_id"])))
         due = self.db.related_due(ids, _stamp(0) if force else _stamp(RELATED_DAYS))
         self.more_to_do = self.more_to_do or len(due) > RELATED_BATCH
         failures = 0
         for dz_id in due[:RELATED_BATCH]:
             try:
-                related = dz.artist_related(dz_id)
-            except dz.CatalogError as exc:
+                related = self.cat.artist_related(dz_id)
+            except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
                 stats["failed"] += 1
@@ -341,7 +354,7 @@ class ReleaseTracker:
                 asked += 1
                 try:
                     dz_id, conf, how, image = self.map_artist(cand)
-                except dz.CatalogError as exc:
+                except CatalogError as exc:
                     failures += 1
                     self.last_error = str(exc)
                     stats["failed"] += 1
@@ -357,7 +370,7 @@ class ReleaseTracker:
                 continue
             try:
                 songs = self._pick_songs(uid)
-            except dz.CatalogError as exc:
+            except CatalogError as exc:
                 self.last_error = str(exc)
                 stats["failed"] += 1
                 return
@@ -373,16 +386,17 @@ class ReleaseTracker:
                 for want in self.lb.recommended(name, limit=SONGS_LOOKED_UP):
                     if (normalize_artist(want["artist"]), normalize_title(want["title"])) in own:
                         continue
-                    hit = taste.same_song(want, dz.search("track", f"{want['artist']} {want['title']}", limit=5))
+                    hit = self.cat.find_song(want)
                     if hit:
                         picked.append({**hit, "source": "listenbrainz", "because": ""})
             except ListenBrainzError as exc:
                 log.warning("Could not read recommendations for account %s: %s", uid, exc)
-        for s in seeds(self.db, MIX_SEEDS, uid):
-            others = [t for t in dz.artist_radio(s["dz_id"]) if t["artist_id"] != s["dz_id"]]
+        for s in [s for s in seeds(self.db, user_id=uid) if self.cat.usable(s["dz_id"])][:MIX_SEEDS]:
+            others = [t for t in self.cat.artist_radio(s["dz_id"]) if t["artist_id"] != s["dz_id"]]
             mixes += [(s["weight"] / (1 + i / 4), {**t, "source": s["why"], "because": s["name"]}) for i, t in enumerate(others)]
         mixes = [t for _, t in sorted(mixes, key=lambda x: -x[0])]
-        out, seen, per_artist = [], set(own), Counter()
+        gone = {(normalize_artist(t["artist"]), normalize_title(t["title"])) for t in self.db.dismissed_songs(uid)}
+        out, seen, per_artist = [], set(own) | gone, Counter()
         for t in (t for pair in zip_longest(picked, mixes) for t in pair if t):
             key = (normalize_artist(t["artist"]), normalize_title(t["title"]))
             if key in seen or per_artist[key[0]] >= SONGS_PER_ARTIST:
@@ -432,11 +446,15 @@ class ReleaseTracker:
     def _run(self) -> None:
         if self._stop.wait(90):                                    # let the library index load first
             return
+        due = 0.0
         while not self._stop.is_set():
-            if self.config.get("releases_enabled"):
+            # Whether or not New releases is on: is Deezer still there, and are its ids known elsewhere too?
+            self.cat.tick()
+            moving = self.bridge.step()
+            if self.config.get("releases_enabled") and (time.monotonic() >= due or self._wake.is_set()):
+                self._wake.clear()
                 self.refresh()
-                wait = 600 if self.more_to_do else self.refresh_hours * 3600
-            else:
-                wait = IDLE_SECONDS                                # off: look at the switch now and then
-            self._wake.wait(wait)
-            self._wake.clear()
+                due = time.monotonic() + (600 if self.more_to_do else self.refresh_hours * 3600)
+            self._wake.wait(MOVING_SECONDS if moving else IDLE_SECONDS)
+            if not self.config.get("releases_enabled"):
+                self._wake.clear()

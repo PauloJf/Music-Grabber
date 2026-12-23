@@ -110,7 +110,7 @@ export function LibraryArtist() {
         <ItemStar kind="artist" artist={a.name} />
       </header>
       <PlayButtons label={`artist ${a.name}`} load={() => get<{ tracks: PlayTrack[] }>(`/api/player/artist?name=${enc(a.name)}`).then((r) => r.tracks)} />
-      {a.dz_artist_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/artist/${a.dz_artist_id}`}>See everything on Deezer</Link></div>}
+      {a.dz_artist_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/artist/${a.dz_artist_id}`}>See everything they released</Link></div>}
       <ArtistInfo name={a.name} />
       {a.albums.length > 0 && (
         <section>
@@ -203,7 +203,7 @@ export function LibraryAlbum() {
         {a.title !== NO_ALBUM && <ShareButton body={{ kind: "album", artist: a.artist, album: a.title }} label={`album ${a.title}`} />}
       </div>}
       {a.title !== NO_ALBUM && <AlbumNotes artist={a.artist} album={a.title} />}
-      {a.dz_album_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/album/${a.dz_album_id}`}>See on Deezer and queue what's missing</Link></div>}
+      {a.dz_album_id && <div style={{ margin: "6px 0 14px" }}><Link className="btn sm" to={`/album/${a.dz_album_id}`}>See the whole album and queue what's missing</Link></div>}
       <ul className="list">
         {a.tracks_list.map((t, i) => (
           <li key={t.path} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>

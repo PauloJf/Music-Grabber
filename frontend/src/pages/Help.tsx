@@ -32,7 +32,7 @@ export default function Help() {
       <section className="hero" style={{ paddingBottom: 0 }}>
         <div className="eyebrow">Help</div>
         <h1>How Music Grabber works</h1>
-        <p>It finds songs on Deezer, downloads the ones your library is missing, tags them and files them in your music folder.</p>
+        <p>It finds songs in a public catalogue, downloads the ones your library is missing, tags them and files them in your music folder.</p>
       </section>
 
       <nav aria-label="On this page" className="row" style={{ margin: "16px 0 0", gap: 8, flexWrap: "wrap" }}>
@@ -136,7 +136,8 @@ export default function Help() {
             <li><b>Signed out suddenly:</b> your session expired (after 14 days without use), someone reset your password, or the server's <code>API_TOKEN</code> changed. Sign in again.</li>
             <li><b>Too many attempts:</b> several wrong passwords or tokens in a row lock the address for a minute. Wait, then try again.</li>
             <li><b>Everything fails on Deezer:</b> the ARL probably expired. Get a fresh one and test it in Settings.</li>
-            <li><b>No previews or covers:</b> a browser extension or network is blocking Deezer's image/audio servers.</li>
+            <li><b>No previews or covers:</b> a browser extension or network is blocking the catalogue's image/audio servers.</li>
+            <li><b>Deezer's catalogue is gone:</b> Deezer is closing its public catalogue in January 2027. Searching, new releases and suggestions then use MusicBrainz, ListenBrainz and iTunes by themselves; downloads come from YouTube. Pages can be a little slower, and artist photos need Spotify connected.</li>
             <li><b>A song was matched wrongly:</b> press <i>Wrong song?</i> next to it in the <Link to="/queue">Queue</Link>, then pick another candidate or search with different words. The old file stays in your library until you delete it.</li>
           </ul>
         </Section>

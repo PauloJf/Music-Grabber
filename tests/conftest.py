@@ -51,3 +51,14 @@ for _var in _PROXY_VARS:
     os.environ.pop(_var, None)
 socket.socket.connect = _guarded_connect
 socket.getaddrinfo = _guarded_getaddrinfo
+
+
+@pytest.fixture(autouse=True)
+def _fresh_catalogue():
+    """Whether Deezer answers, and the shared open catalogue, are process-wide: no test inherits them from another."""
+    from music_grabber import catalog, deezer_catalog
+    deezer_catalog.health.reset()
+    catalog.use(None)
+    yield
+    deezer_catalog.health.reset()
+    catalog.use(None)

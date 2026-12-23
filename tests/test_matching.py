@@ -189,3 +189,9 @@ def test_library_match_none_when_absent():
           "isrc": "", "norm_artist": m.normalize_artist("The Weeknd"),
           "norm_title": m.normalize_title("Blinding Lights")}
     assert m.library_match(sp, idx) is None
+
+
+def test_an_exact_match_without_an_album_is_confident():
+    song = {"title": "Houdini", "artist": "Dua Lipa", "duration_ms": 185000}
+    assert m.confident_match(song, {**song, "album": "Radical Optimism"})        # 0.9, whatever the rounding says
+    assert not m.confident_match(song, {**song, "title": "Houdini (Live)"})

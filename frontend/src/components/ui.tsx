@@ -10,6 +10,8 @@ import { useToast } from "../lib/toast";
 import type { CatAlbum, CatTrack, TrackState } from "../lib/types";
 import { Check, Explicit, Pause, Play, Plus, Retry, X } from "./icons";
 
+/** Catalogue ids say where they are from: a bare number is Deezer's. */
+export const isDeezerId = (id: string) => /^\d+$/.test(id);
 const NO_PREVIEW_HINT = "Deezer has no preview for this track. That usually means Deezer can't download it either, so it will have to come from YouTube.";
 
 export function Cover({ src, name, size = "", round = false }: { src?: string; name: string; size?: "lg" | "xl" | ""; round?: boolean }) {
@@ -113,7 +115,7 @@ export function PreviewButton({ track }: { track: CatTrack }) {
     if (on || track.preview_url) { toggle(track.dz_id, track.preview_url); return; }
     setBusy(true);
     get<{ url: string }>(`/api/browse/track/${track.dz_id}/preview`)
-      .then((r) => (r.url ? toggle(track.dz_id, r.url) : toast.push({ kind: "info", text: "No preview on Deezer for this one" })))
+      .then((r) => (r.url ? toggle(track.dz_id, r.url) : toast.push({ kind: "info", text: "No preview for this one" })))
       .catch((e) => toast.push({ kind: "err", text: errorText(e) })).finally(() => setBusy(false));
   };
   return (
@@ -160,7 +162,7 @@ export function TrackRow({ track, ord, selected, onSelect, hideAlbum = false, hi
               !hideArtist && track.artist ? (track.artist_id ? <Link key="ar" to={`/artist/${track.artist_id}`}>{track.artist}</Link> : track.artist) : null,
               !hideAlbum && track.album ? (track.album_id ? <Link key="al" to={`/album/${track.album_id}`}>{track.album}</Link> : track.album) : null,
               track.duration_ms ? <span key="d" className="mono">{fmtDuration(track.duration_ms)}</span> : null,
-              !track.preview_url && !track.preview_later ? <Pill key="np" kind="mute" title={NO_PREVIEW_HINT}>No preview on Deezer</Pill> : null,
+              !track.preview_url && !track.preview_later ? <Pill key="np" kind="mute" title={isDeezerId(track.dz_id) ? NO_PREVIEW_HINT : undefined}>{isDeezerId(track.dz_id) ? "No preview on Deezer" : "No preview"}</Pill> : null,
             ].filter(Boolean).flatMap((x, i) => (i ? [" · ", x] : [x]))}
           </div>
           {note && <div className="s wrap">{note}</div>}
@@ -198,8 +200,10 @@ export function TilePreview({ kind, id }: { kind: "artist" | "album"; id: string
       const tracks: CatTrack[] = kind === "artist"
         ? (await qc.fetchQuery({ ...opts, queryFn: () => get<{ top: CatTrack[] }>(`/api/browse/artist/${id}`) })).top
         : (await qc.fetchQuery({ ...opts, queryFn: () => get<{ album: CatAlbum; tracks: CatTrack[] }>(`/api/browse/album/${id}`) })).tracks;
-      const t = tracks.find((x) => x.preview_url);
-      if (t) toggle(key, t.preview_url); else toast.push({ kind: "info", text: "No preview on Deezer for this one, so it probably can't be downloaded from there" });
+      // The open catalogue has no preview links in its lists: the first song's is looked up.
+      const t = tracks.find((x) => x.preview_url) ?? tracks.find((x) => x.preview_later);
+      const url = !t ? "" : t.preview_url || (await get<{ url: string }>(`/api/browse/track/${t.dz_id}/preview`)).url;
+      if (url) toggle(key, url); else toast.push({ kind: "info", text: isDeezerId(id) ? "No preview on Deezer for this one, so it probably can't be downloaded from there" : "No preview for this one" });
     } catch (e) {
       toast.push({ kind: "err", text: errorText(e) });
     } finally {

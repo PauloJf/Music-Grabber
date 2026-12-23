@@ -392,6 +392,21 @@ class _DBBase:
                 PRIMARY KEY (user_id, dz_artist_id)
             )
         """)
+        # What a Deezer id (artist or track) is called elsewhere, saved while Deezer answers (id_bridge.py): the MusicBrainz
+        # id of an artist ('' when nobody could say), the ISRC of a track. The dz_* columns above and below hold whichever
+        # catalogue's id is in use: a bare number is Deezer's, a UUID MusicBrainz's, "it..." iTunes's.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS catalog_ids (
+                kind       TEXT NOT NULL,
+                dz_id      TEXT NOT NULL,
+                mbid       TEXT NOT NULL DEFAULT '',
+                isrc       TEXT NOT NULL DEFAULT '',
+                name       TEXT NOT NULL DEFAULT '',
+                artist     TEXT NOT NULL DEFAULT '',
+                checked_at TEXT,
+                PRIMARY KEY (kind, dz_id)
+            )
+        """)
         # Suggestions: every album of a mapped artist (gaps), related artists (artists you may like),
         # and the stars read from the library server (taste).
         conn.execute("""

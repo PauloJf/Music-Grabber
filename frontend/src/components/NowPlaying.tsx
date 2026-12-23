@@ -217,8 +217,8 @@ function ServerRadio({ path }: { path: string }) {
   return <button className="btn quiet sm" disabled={busy} onClick={go} title="Songs like this one, chosen by your music server">Server radio</button>;
 }
 
-/** Artists like this one (Deezer's "fans also like"): yours link to your library and make a radio of your own tracks,
- *  the others link to their Deezer page, where they can be grabbed. */
+/** Artists like this one (the catalogue's "fans also like"): yours link to your library and make a radio of your own tracks,
+ *  the others link to their catalogue page, where they can be grabbed. */
 function SimilarPane({ path, onLeave }: { path: string; onLeave: () => void }) {
   const m = useMusic();
   const q = useQuery({
@@ -226,9 +226,9 @@ function SimilarPane({ path, onLeave }: { path: string; onLeave: () => void }) {
     queryFn: () => get<Similar>(`/api/player/similar?path=${encodeURIComponent(path)}`),
   });
   if (q.isLoading) return <p className="muted np-empty">Looking for similar artists…</p>;
-  if (q.isError) return <p className="muted np-empty">Similar artists couldn't be loaded (Deezer may be unreachable).</p>;
+  if (q.isError) return <p className="muted np-empty">Similar artists couldn't be loaded (the catalogue may be unreachable).</p>;
   const s = q.data!;
-  if (!s.found) return <p className="muted np-empty">This artist couldn't be found on Deezer, so there's nothing to compare.</p>;
+  if (!s.found) return <p className="muted np-empty">This artist couldn't be found with certainty, so there's nothing to compare.</p>;
   const mine = s.related.filter((r) => r.in_library), others = s.related.filter((r) => !r.in_library);
   const row = (r: Similar["related"][number]) => (
     <li key={r.dz_id} className="item np-sim">
@@ -246,7 +246,7 @@ function SimilarPane({ path, onLeave }: { path: string; onLeave: () => void }) {
         <button className="btn quiet sm" disabled={!s.tracks.length} onClick={() => m.add(s.tracks)}>Add to the end</button>
         <ServerRadio path={path} />
       </div>
-      {s.related.length === 0 && <p className="muted np-empty">Deezer knows no artists like {s.artist?.name ?? "this one"}.</p>}
+      {s.related.length === 0 && <p className="muted np-empty">No similar artists listed for {s.artist?.name ?? "this one"}.</p>}
       {mine.length > 0 && <><h3 className="eyebrow">In your library</h3><ol className="list">{mine.map(row)}</ol></>}
       {others.length > 0 && <><h3 className="eyebrow">Not in your library yet</h3><ol className="list">{others.map(row)}</ol></>}
     </div>

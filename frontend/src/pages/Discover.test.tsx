@@ -7,7 +7,7 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 const base = { "GET /api/activity": ACTIVITY, "GET /api/status": STATUS };
 const submit = (text: string) => {
-  fireEvent.change(screen.getByRole("searchbox", { name: /search deezer/i }), { target: { value: text } });
+  fireEvent.change(screen.getByRole("searchbox", { name: /search music/i }), { target: { value: text } });
   fireEvent.submit(screen.getByRole("search"));
 };
 

@@ -1,7 +1,7 @@
 """Album covers from your own files: the picture embedded in a track, shrunk and cached.
 
 The Albums and Artists pages ask for ``/api/library/cover/<name>``, where ``name`` is a signed, opaque bundle: up to
-three library paths of the album's tracks (tried in order) and, as a fallback, the Deezer cover the New releases pass
+three library paths of the album's tracks (tried in order) and, as a fallback, the catalogue cover the New releases pass
 cached. This module only reads files the index already knows (the path must be in the library cache and stay inside
 the library folder), and it never talks to the network.
 """
@@ -50,11 +50,14 @@ def query(secret: bytes, name: str, ttl: int = COVER_TTL, now=time.time) -> str:
 valid = signature_ok
 
 
-def deezer_cover(url: str) -> bool:
-    """Only Deezer's image servers are ever redirected to."""
+COVER_HOSTS = ("dzcdn.net", "coverartarchive.org", "mzstatic.com")
+
+
+def catalogue_cover(url: str) -> bool:
+    """Only the catalogues' image servers (Deezer, Cover Art Archive, iTunes) are ever redirected to."""
     parts = urlsplit(url or "")
     host = parts.hostname or ""
-    return parts.scheme == "https" and (host == "dzcdn.net" or host.endswith(".dzcdn.net"))
+    return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in COVER_HOSTS)
 
 
 class CoverCache:

@@ -37,7 +37,7 @@ describe("library browser", () => {
       appears_on: [alb({ artist: "Various Artists", title: "Now 100", tracks: 1, cover_url: "", dz_album_id: null })] } });
     renderApp(<App />, { route: "/library/artists/Dua%20Lipa" });
     await screen.findByRole("heading", { name: "Dua Lipa" });
-    expect(screen.getByRole("link", { name: "See everything on Deezer" }).getAttribute("href")).toBe("/artist/7");
+    expect(screen.getByRole("link", { name: "See everything they released" }).getAttribute("href")).toBe("/artist/7");
     expect(screen.getByRole("link", { name: /Future Nostalgia/ }).getAttribute("href")).toBe("/library/albums/Dua%20Lipa/Future%20Nostalgia");
     expect(screen.getByRole("link", { name: /Now 100/ }).getAttribute("href")).toBe("/library/albums/Various%20Artists/Now%20100");
     expect(screen.getByText("Appears on")).toBeTruthy();

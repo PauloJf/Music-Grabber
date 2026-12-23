@@ -8,7 +8,7 @@ import { useQueueing } from "../lib/queueing";
 import { useToast } from "../lib/toast";
 import type { ArtistPref, CatAlbum, CatArtist, CatTrack } from "../lib/types";
 
-interface Page { artist: CatArtist; top: CatTrack[]; albums: CatAlbum[]; related: CatArtist[] }
+interface Page { artist: CatArtist; top: CatTrack[]; albums: CatAlbum[]; related: CatArtist[]; missing?: string[] }
 
 /** How much of a release the library has, from the server's match by title: "In library", "2 of 4 in library", "2 tracks in library". */
 function OwnNote({ a }: { a: CatAlbum }) {
@@ -50,8 +50,9 @@ export default function Artist() {
   if (q.isError) return <><BackLink /><ErrorState error={q.error} retry={() => q.refetch()} /></>;
   const { artist, top, albums, related } = q.data!;
   const missing = top.filter((t) => t.state.kind === "none");
-  const albumsOnly = albums.filter((a) => a.kind === "album" || a.kind === "compile");
-  const singles = albums.filter((a) => a.kind !== "album" && a.kind !== "compile");
+  const isAlbum = (a: CatAlbum) => ["album", "compile", "live"].includes(a.kind);
+  const albumsOnly = albums.filter(isAlbum);
+  const singles = albums.filter((a) => !isAlbum(a));
   const shown = (kind === "album" ? albumsOnly : singles);
   const busy = missing.some((t) => pending.has(t.dz_id));
 
@@ -87,7 +88,10 @@ export default function Artist() {
             <button role="tab" aria-selected={kind === "single"} onClick={() => setKind("single")}>Singles &amp; EPs ({singles.length})</button>
           </div>
         </div>
-        {shown.length ? <div className="grid">{shown.map((a) => <Tile key={a.dz_id} to={`/album/${a.dz_id}`} cover={a.cover_url} title={a.title} sub={[a.year, a.track_count ? `${a.track_count} tracks` : ""].filter(Boolean).join(" · ")} note={<OwnNote a={a} />} />)}</div> : <p className="muted">Nothing here.</p>}
+        {shown.length ? <div className="grid">{shown.map((a) => <Tile key={a.dz_id} to={`/album/${a.dz_id}`} cover={a.cover_url} title={a.title} sub={[a.year, a.track_count ? `${a.track_count} tracks` : ""].filter(Boolean).join(" · ")} note={<OwnNote a={a} />} />)}</div>
+          : q.data!.missing?.includes("albums")
+            ? <p className="muted">The releases couldn't be read just now: MusicBrainz is busy. <button className="btn sm" disabled={q.isFetching} onClick={() => q.refetch()}>{q.isFetching ? "Trying…" : "Try again"}</button></p>
+            : <p className="muted">Nothing here.</p>}
       </section>
 
       {related.length > 0 && (

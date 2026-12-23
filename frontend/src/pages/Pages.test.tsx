@@ -245,7 +245,7 @@ describe("settings", () => {
   it("turns filling missing tags from Deezer off", async () => {
     const calls = mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings": { ok: true, applied: ["fill_metadata"], restart_required: [] } });
     renderApp(<Settings />);
-    const box = await screen.findByLabelText(/fill missing tags from deezer/i);
+    const box = await screen.findByLabelText(/fill missing tags from the catalogue/i);
     expect((box as HTMLInputElement).checked).toBe(true);
     fireEvent.click(box);
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
@@ -384,7 +384,7 @@ describe("owned tracks", () => {
     });
     renderApp(<Owned />);
     fireEvent.click(await screen.findByRole("button", { name: "Related to Owned 1" }));
-    await screen.findByText(/can't find this artist on Deezer with certainty/i);
+    await screen.findByText(/can't find this artist with certainty/i);
   });
 
   it("explains an empty index", async () => {

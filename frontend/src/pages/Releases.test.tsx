@@ -27,7 +27,7 @@ describe("new releases", () => {
     renderApp(<App />, { route: "/releases" });
     await screen.findByText("New Album");
     expect(screen.getByText(/2 of 3 artists matched/)).toBeTruthy();
-    expect(screen.getByText(/530 of 685 artists matched on Deezer, 400 with a photo/)).toBeTruthy();
+    expect(screen.getByText(/530 of 685 artists matched, 400 with a photo/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Hide artist" }));
     await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ hide_releases: true, name: "Dua Lipa" }));
     fireEvent.click(screen.getByRole("button", { name: "Hidden artists and releases" }));

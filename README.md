@@ -1,11 +1,11 @@
 # Music Grabber
 
-**Watch your Spotify playlists, browse Deezer, and fill the gaps in your Navidrome library.**
+**Watch your Spotify playlists, browse for music, and fill the gaps in your Navidrome library.**
 
 Music Grabber looks at what you already own, finds what's missing, downloads it (Deezer through
 your own account, then YouTube), converts everything to one format, tags it and files it in your
 music folder. It is a standalone companion to a [Navidrome](https://www.navidrome.org/) library,
-with a web UI (search Deezer, queue songs, an inbox for ambiguous matches, live progress), a CLI and
+with a web UI (search, queue songs, an inbox for ambiguous matches, live progress), a CLI and
 a JSON API, plus accounts with a login page.
 
 ## Where it comes from
@@ -77,7 +77,7 @@ A download is tagged with what its queue item knows: title, artist, album, album
 and disc number, year, ISRC, cover and genre. Sources often know less: a request from another
 app or one typed by hand may be a bare title and artist, and a track queued from a Deezer search
 result has no track number or year. With `FILL_METADATA` on (the default, also in Settings), the
-blanks are filled from Deezer's catalogue just before the download. The song is found by its
+blanks are filled from Deezer's catalogue (or [the open one](#when-deezer-closes-its-catalogue)) just before the download. The song is found by its
 Deezer id, else its ISRC, else a confident artist + title search. Only blanks are filled. A
 request found by search takes Deezer's spelling of the title and artist, so "Megadeath" is tagged
 "Megadeth". Album details (track number, year, cover) come only from the same release, never from
@@ -173,7 +173,7 @@ item in the web UI.
 With `API_TOKEN` set, the same process serves the app at `http://host:8099/`. It is built for a phone
 first (tab bar, thumb-sized targets, safe areas) and works as well on a desktop.
 
-- **Discover**: search Deezer for songs, artists and albums (search as you type, recent searches,
+- **Discover**: search for songs, artists and albums (search as you type, recent searches,
   `/` to focus). Open an **artist** (popular tracks, albums vs singles and EPs with how much of each you already have, related artists) or an
   **album** (track list, select some or queue what's missing). Every song shows its state live:
   *Queue*, *Queued*, a progress ring while it downloads, *In library*, *Needs you*, or *Failed* with a
@@ -190,10 +190,35 @@ first (tab bar, thumb-sized targets, safe areas) and works as well on a desktop.
 - **Settings**: Spotify, Deezer ARL (with a test button), ntfy, formats, thresholds, path template
   with a live example; changes apply without a restart.
 
-Cover art and previews come from Deezer's CDN (the only external hosts the page may contact; strict
-CSP otherwise). It signs in with a username and password (the session is kept on that device until Sign out or 14 days unused; an API-token sign-in lasts for the tab only). The Docker image
+Cover art and previews come from the catalogue's servers (Deezer's; Cover Art Archive and iTunes when the open
+catalogue is used), the only external hosts the page may contact; strict CSP otherwise. It signs in with a username and password (the session is kept on that device until Sign out or 14 days unused; an API-token sign-in lasts for the tab only). The Docker image
 builds it; from a checkout: `cd frontend && npm ci && npm run build` (`npm run dev` proxies to
-`:8099`). Browsing needs Deezer's public catalogue to be reachable; queued downloads don't.
+`:8099`). Browsing needs a catalogue to be reachable; queued downloads don't.
+
+### When Deezer closes its catalogue
+
+Deezer has announced that its public API closes in January 2027. Music Grabber uses it for searching, artist and
+album pages, New releases, suggestions, previews and missing tags, so all of that can also run on open services:
+
+| What | Without Deezer |
+|---|---|
+| Song search, previews | iTunes Search (MusicBrainz when iTunes refuses: it takes about 20 calls a minute) |
+| Artists, albums, New releases | MusicBrainz, with covers from the Cover Art Archive |
+| Top songs, similar artists, mixes | ListenBrainz |
+| Missing tags | iTunes and MusicBrainz |
+| Artist photos | Spotify, when it is connected; those already read are kept |
+
+`CATALOG=auto` (the default, also in Settings) does it by itself. When Deezer stops answering, pages use the open
+catalogue at once and a notice says so; if Deezer comes back, so do they. After a full day of silence Deezer counts as
+closed, and the artists, follows, hides and dismissals kept under Deezer ids are moved to MusicBrainz ids.
+**Update before January 2027:** while Deezer answers, a background job saves the MusicBrainz id beside each artist's
+Deezer id, and the ISRC beside each queued song's. Without that the move goes by name, and an artist whose name
+several others share may stay unmatched. `CATALOG=open` switches now, `CATALOG=deezer` never does and undoes the
+verdict (artists already moved keep working under their new ids).
+
+What to expect: pages open slower (MusicBrainz allows one call a second), and small or very new releases can be missing
+or arrive later. **Downloads from Deezer** search the same public catalogue, so they are expected to stop too: the next
+provider in `PROVIDER_ORDER` (yt-dlp) takes over.
 
 ### JSON API
 
@@ -223,7 +248,7 @@ only call `/api/v1`; every other route answers 403. Use it as `Authorization: Be
 curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"   -d '{"dz_id": "3135556", "source_ref": "bpm:42"}' http://host:8099/api/v1/requests
 ```
 
-- `POST /api/v1/requests` takes `dz_id` (a Deezer track id), or `isrc`, or `title` + `artist` (+ `album`,
+- `POST /api/v1/requests` takes `dz_id` (a Deezer track id; also send `title` and `artist`, or `isrc`, since Deezer's catalogue is closing), or `isrc`, or `title` + `artist` (+ `album`,
   `duration_ms`, `isrc`), an optional `source_ref` of yours, and an optional `requested_for` (the person in
   your app who asked, up to 80 characters). It answers `queued` (201, with `id`), `in_library`,
   `already_queued` (with the `id` and `status` of the item already in flight, so you can follow it), or
@@ -265,7 +290,7 @@ python -m music_grabber users passwd alice              # also the way back afte
 runtime: `output_format`, `path_template`, `provider_order`, `deezer_quality`, `deezer_arl`,
 `auto_accept_threshold`, `ask_threshold`, `grab_dry_run`, `lyrics_enabled`, `write_spotify_id_tag`, `fill_metadata`,
 `spotify_sync_minutes`, `grab_workers`, `ntfy_url`, `ntfy_topic`, `ntfy_notify_done`,
-`ui_public_url`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_songs`,
+`ui_public_url`, `catalog`, `releases_enabled`, `releases_notify`, `suggest_gaps`, `suggest_artists`, `suggest_songs`,
 `suggest_stars`, `suggest_plays`, `bpm_tagger_url`, `bpm_tagger_api_key`. Values are validated, saved to `settings.json` (mode 0600, next to the database)
 and applied to the running instance without a restart (`grab_workers` and `spotify_sync_minutes`
 need one, and so does `bpm_tagger_url` with `ANALYSIS=api`). Settings saved this way override the environment
@@ -347,7 +372,8 @@ What counts as **your top artists**, for all of it:
   days count double.
 - **Follows**, and **how many tracks you own** (which weighs half as much as plays and likes).
 
-Your ListenBrainz name is sent to ListenBrainz, and artist and song names to Deezer; nothing else leaves the server.
+Your ListenBrainz name is sent to ListenBrainz, and artist and song names to the catalogue (Deezer; MusicBrainz, ListenBrainz and
+iTunes; Spotify for artist photos); nothing else leaves the server.
 
 - **Switches**, all in Settings (*New releases and suggestions*) and applied at once, no restart: the
   master switch (`RELEASES_ENABLED`), `SUGGEST_GAPS`, `SUGGEST_ARTISTS`,
@@ -623,7 +649,7 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `GRAB_DRY_RUN` | `false` | search and score, never download |
 | `LYRICS_ENABLED` | `false` | embed LRCLIB lyrics |
 | `WRITE_SPOTIFY_ID_TAG` | `true` | write the Spotify track id into files it grabs (`SPOTIFY_TRACK_ID` tag; never into existing files); see [Library and the ledger](#library-and-the-ledger) |
-| `FILL_METADATA` | `true` | fill a download's missing tags from Deezer's catalogue before it is downloaded: track and disc number, year, album, album artist, ISRC, cover and genre; see [Tags](#tags) |
+| `FILL_METADATA` | `true` | fill a download's missing tags from the catalogue before it is downloaded: track and disc number, year, album, album artist, ISRC, cover and genre; see [Tags](#tags) |
 | `LIBRARY_INDEX` | `filesystem` | `filesystem` \| `opensubsonic` |
 | `LIBRARY_URL`, `LIBRARY_API_KEY` (or `LIBRARY_USER` + `LIBRARY_PASS`) | | for `opensubsonic`: BPM Tagger's Subsonic API or Navidrome |
 | `ANALYSIS` | `none` | `none` \| `intake` \| `api` |
@@ -636,7 +662,9 @@ an environment variable; a few can also be changed at runtime ([Settings](#setti
 | `NAVIDROME_URL`, `NAVIDROME_USER`, `NAVIDROME_PASS` | | the installation's login: the `navidrome` hook, the playlist mirror, and the library player for accounts without their own login (Account page) |
 | `PLAYLIST_MIRROR` | | `navidrome` writes watched playlists to Navidrome (off when empty); see [the mirror](#spotify-playlists-in-navidrome-the-mirror) |
 | `MIRROR_PREFIX` | `Spotify: ` | prefix of the mirrored playlists' names |
-| `RELEASES_ENABLED` | `false` | turns on [New releases and suggestions](#new-releases-and-suggestions) (reads Deezer's public catalogue in the background); also a switch in Settings |
+| `CATALOG` | `auto` | where searches, New releases, suggestions, previews and missing tags come from: `auto` (Deezer while it answers) \| `deezer` \| `open` (MusicBrainz, ListenBrainz, iTunes); see [When Deezer closes its catalogue](#when-deezer-closes-its-catalogue); also in Settings |
+| `ITUNES_COUNTRY` | `US` | the iTunes store to search with the open catalogue, as a two-letter country code (`PT`, `GB`...) |
+| `RELEASES_ENABLED` | `false` | turns on [New releases and suggestions](#new-releases-and-suggestions) (reads the public catalogue in the background); also a switch in Settings |
 | `SUGGEST_GAPS` | `true` | suggestions: albums you are missing from artists you own (needs `RELEASES_ENABLED`; also in Settings) |
 | `SUGGEST_ARTISTS` | `true` | suggestions: artists you may like (needs `RELEASES_ENABLED`; also in Settings) |
 | `RELEASES_NOTIFY` | `false` | one ntfy ping when new releases from your artists turn up (needs `RELEASES_ENABLED` and ntfy; also in Settings) |
@@ -693,6 +721,7 @@ Decided, not forgotten (the questions are in [`docs/plans/extraction.md`](docs/p
   playlist (`playlist queue-missing ID`) if the library really is empty.
 - **"Spotify is not connected".** Run `spotify-login`, or *Connect Spotify* in the UI. If Spotify
   complains about the redirect URI, it must match the dashboard entry exactly (see Spotify setup).
+- **"Deezer's catalogue isn't answering".** See [When Deezer closes its catalogue](#when-deezer-closes-its-catalogue).
 - **Deezer login failed ping.** The ARL expired. Set a fresh one; downloads use yt-dlp meanwhile.
 - **A track sits in the inbox.** The best match scored under `AUTO_ACCEPT_THRESHOLD`. Pick a
   candidate, search for something else, or skip it. Raising the threshold makes more go to the
