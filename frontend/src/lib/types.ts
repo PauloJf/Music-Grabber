@@ -15,6 +15,8 @@ export interface Status {
   playlists: { total: number; watched: number; have: number; missing: number; queued: number };
   dry_run: boolean;
   releases_enabled?: boolean;
+  /** Which catalogue answers (Deezer's, or MusicBrainz + ListenBrainz + iTunes) and how Deezer's is doing. */
+  catalog?: { mode: "auto" | "deezer" | "open"; active: "deezer" | "open"; deezer: "ok" | "down" | "closed"; since: string | null };
 }
 
 /** The Navidrome mirror of a playlist; null/absent when the mirror is not configured. */
@@ -114,7 +116,7 @@ export interface CatTrack {
   /** Has a preview whose link is fetched when it is played (Deezer's links expire, and this row came from a cache). */
   preview_later?: boolean;
 }
-export interface CatArtist { dz_id: string; name: string; image_url: string; fans: number | null; album_count: number | null }
+export interface CatArtist { dz_id: string; name: string; note?: string; image_url: string; fans: number | null; album_count: number | null }
 export interface CatAlbum { dz_id: string; title: string; artist: string; artist_id: string; cover_url: string; year: number | null; track_count: number | null; kind: string; explicit: boolean; owned?: number; owned_total?: number | null; own_state?: "none" | "some" | "partial" | "full" }
 
 export interface Activity {

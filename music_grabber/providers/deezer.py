@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 ARL_REJECTED = ("Deezer rejected the ARL (expired or invalid) — "
                 "set a fresh DEEZER_ARL")
 ARL_MISSING = "No Deezer ARL configured"
+CATALOGUE_DOWN = "Deezer's catalogue isn't answering, so it wasn't searched"
 
 # Human-readable quality → streamrip quality integer.
 _QUALITY_MAP = {"MP3_128": 0, "MP3_320": 1, "FLAC": 2}
@@ -38,6 +39,26 @@ def _quality_name(q: int) -> str:
         if i == q:
             return name
     return "MP3_128"
+
+
+class DeezerSilent(Exception):
+    """Deezer kept not answering the same call."""
+
+
+def _limit_retries(session, most: int = 3) -> None:
+    """Make deezer-py give up. It repeats a call for as long as the connection fails or Deezer says "too many calls",
+    with no limit: with api.deezer.com gone, one search would hold a download worker for half an hour or more. It
+    catches ``requests`` errors only, so after ``most`` repeats of one call this raises something else."""
+    real, last, count = session.request, None, 0
+
+    def request(method, url, **kw):
+        nonlocal last, count
+        this = (method.upper(), url, repr(kw.get("params")), repr(kw.get("json")))
+        last, count = this, count + 1 if this == last else 1
+        if count > most:
+            raise DeezerSilent("Deezer did not answer")
+        return real(method, url, **{**kw, "timeout": min(kw.get("timeout") or 15, 15)})
+    session.request = request
 
 
 class DeezerProvider(Provider):
@@ -59,7 +80,9 @@ class DeezerProvider(Provider):
         from streamrip.config import Config
         cfg = Config.defaults()
         cfg.session.deezer.arl = self.arl
-        return DeezerClient(cfg)
+        client = DeezerClient(cfg)
+        _limit_retries(client.client.session)
+        return client
 
     @staticmethod
     async def _login(client):
@@ -90,6 +113,9 @@ class DeezerProvider(Provider):
     def search(self, meta: TrackMeta, limit: int = 8) -> list[ProviderCandidate]:
         if not self.arl:
             return []
+        from ..deezer_catalog import health
+        if health.down:                          # searching needs the public catalogue: go to the next source at once
+            return SearchResults((), CATALOGUE_DOWN)
         # ISRC first: an exact id the text search below can miss (feat./remaster/
         # edit suffixes, multi-artist credits). It leads the list, with the text
         # hits behind it as fallbacks if its download fails. Falls through to the
@@ -105,6 +131,8 @@ class DeezerProvider(Provider):
         except ProviderAuthError:
             raise  # not a per-query miss: let the caller surface it
         except Exception as exc:
+            if isinstance(exc, DeezerSilent):
+                health.failed("no answer")
             log.warning("Deezer search failed: %s", exc_text(exc))
             return SearchResults(found, note)
         return SearchResults(

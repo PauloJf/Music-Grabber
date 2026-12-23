@@ -19,9 +19,11 @@ from html import unescape
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import accounts, deezer_catalog, library_browse, library_covers, lrclib, suggest, tagger_link
+from . import accounts, library_browse, library_covers, lrclib, suggest, tagger_link
+from .catalog import MODES as CATALOG_MODES, Catalog, CatalogError, is_deezer, valid_id
 from .config import SECRET_KEYS, __version__, masked, save_settings, settings_file_path
 from .db import GRAB_TERMINAL
+from .deezer_catalog import health as deezer_health
 from .library_covers import CoverCache
 from .listenbrainz import ListenBrainzError, clean_user
 from .notify import Notifier
@@ -44,6 +46,7 @@ MASK = "********"
 OAUTH_STATE_TTL = 600
 SESSION_DAYS = 14
 # Integration API keys: what a key may do (docs/plans/integration-and-suggestions.md).
+ISRC = re.compile(r"[A-Z]{2}[A-Z0-9]{3}\d{7}")
 API_SCOPES = ("browse", "request", "library", "suggestions", "stats")
 KEY_PREFIX = "mgk_"
 # Per-user preferences: key -> (kind, allowed values or range).
@@ -94,6 +97,7 @@ SETTINGS = {
     "ntfy_topic":            ("secret", None),
     "ntfy_notify_done":      ("bool", None),
     "ui_public_url":         ("str", None),
+    "catalog":               ("enum", CATALOG_MODES),
     "releases_enabled":      ("bool", None),
     "releases_notify":       ("bool", None),
     "suggest_gaps":          ("bool", None),
@@ -177,7 +181,8 @@ class Ops:
         self._wrapped = None                             # WrappedService, made on first use
         self._weekly = None                              # Weeks, over the same service
         self._media: dict = {}                           # (ListenBrainz user, year) -> (when, Deezer previews/photos)
-        self._totals: dict[str, int] = {}                # Deezer album id -> track count, for "3 of 12 in library"
+        self.cat = Catalog(config, self.db)
+        self._totals: dict[str, int] = {}                # catalogue album id -> track count, for "3 of 12 in library"
         self._player = None                              # SubsonicPlayer, made on first use (False: not configured)
         self._players: dict = {}                         # user id -> (their login, their SubsonicPlayer)
         self._matcher: Optional[tuple] = None            # (library view, SongIndex over it)
@@ -214,6 +219,7 @@ class Ops:
             },
             "dry_run": bool(self.config.get("grab_dry_run")),
             "releases_enabled": bool(self.config.get("releases_enabled")),
+            "catalog": self.cat.status(),
             "player": self.player_info(user_id),
         }
 
@@ -459,19 +465,20 @@ class Ops:
 
     def inbox_preview(self, item_id: int, candidate_id=None) -> dict:
         """Something to listen to before choosing: a candidate's 30-second Deezer preview, or (no
-        candidate) the track being looked for, found on Deezer by its ISRC. ``url`` is empty when
+        candidate) the track being looked for, found in the catalogue. ``url`` is empty when
         there is none; a YouTube candidate has no preview but ``open_url`` to listen to it there."""
         item = self._item(item_id)
         if candidate_id in (None, ""):
-            res = deezer_catalog.track_by_isrc(item.get("isrc") or "") if item.get("isrc") else {}
-            return {"url": res.get("preview_url", ""), "open_url": "",
-                    "reason": "" if res.get("preview_url") else "no preview found for the original track"}
+            url = self.cat.original_preview(item)
+            return {"url": url, "open_url": "",
+                    "reason": "" if url else "no preview found for the original track"}
         cand = self.db.get_grab_candidate(int(candidate_id))
         if not cand or cand["queue_item_id"] != item["id"]:
             raise OpsError("invalid_candidate", "that candidate does not belong to this item")
         if cand["provider"] == "deezer":
-            url = deezer_catalog.track_preview_url(cand["provider_track_id"] or "")
-            return {"url": url, "open_url": "", "reason": "" if url else "Deezer has no preview for this track"}
+            url = (self.cat.original_preview(cand) if self.cat.open_now()
+                   else self.cat.track_preview_url(cand["provider_track_id"] or ""))
+            return {"url": url, "open_url": "", "reason": "" if url else "no preview found for this track"}
         link = cand.get("url") or (f"https://music.youtube.com/watch?v={cand['provider_track_id']}"
                                    if cand["provider"] == "ytdlp" and cand.get("provider_track_id") else "")
         link = link if link.startswith("https://") else ""
@@ -608,12 +615,12 @@ class Ops:
             got = self.covers.thumbnail(str(p))
             if got:
                 return {"file": got[0], "mime": got[1]}
-        if fallback and library_covers.deezer_cover(fallback):
+        if fallback and library_covers.catalogue_cover(fallback):
             return {"redirect": fallback}
         raise _not_found("cover")
 
     def library_related(self, path: str) -> dict:
-        """Where an owned track lives on Deezer, and who is related to its artist. The ISRC names the track,
+        """Where an owned track lives in the catalogue, and who is related to its artist. The ISRC names the track,
         artist and album exactly; without one only the artist can be found (the artist map the new releases
         keep, then an equal-name search), never a guess. ``found`` is False when nothing is certain."""
         row = self.db.library_track(str(path or ""))
@@ -622,9 +629,9 @@ class Ops:
         artist = album = track = None
         how = ""
         if row.get("isrc"):
-            d = deezer_catalog.track_detail_by_isrc(row["isrc"])
+            d = self.cat.track_detail_by_isrc(row["isrc"])
             if d is None:
-                raise OpsError("deezer_unreachable", "Deezer is unreachable", 502)
+                raise OpsError(*self._unreachable("the catalogue is unreachable"))
             if d.get("id") and (d.get("artist") or {}).get("id"):
                 artist = {"dz_id": str(d["artist"]["id"]), "name": d["artist"].get("name") or ""}
                 if (d.get("album") or {}).get("id"):
@@ -636,7 +643,7 @@ class Ops:
             if mapped and mapped.get("dz_artist_id"):
                 artist, how = {"dz_id": mapped["dz_artist_id"], "name": mapped.get("name") or row.get("artist") or ""}, "artist_map"
         if artist is None and row.get("artist"):
-            hits = [h for h in self._catalog(deezer_catalog.search, "artist", row["artist"], 5)
+            hits = [h for h in self._catalog(self.cat.search, "artist", row["artist"], 5)
                     if normalize_artist(h["name"]) == normalize_artist(row["artist"])]
             if hits:
                 best = max(hits, key=lambda h: h.get("fans") or 0)
@@ -644,7 +651,7 @@ class Ops:
         related = []
         if artist:
             related = [{k: a[k] for k in ("dz_id", "name", "image_url", "fans")}
-                       for a in self._catalog(deezer_catalog.artist_related, artist["dz_id"])]
+                       for a in self._catalog(self.cat.artist_related, artist["dz_id"])]
         return {"found": artist is not None, "matched_by": how or None, "artist": artist, "album": album,
                 "track": track, "related": related}
 
@@ -891,6 +898,11 @@ class Ops:
         if {"spotify_client_id", "spotify_client_secret"} & set(updates):
             reconnect = self.svc.client.set_credentials(self.config.get("spotify_client_id", ""),
                                                         self.config.get("spotify_client_secret", ""))
+        if "catalog" in updates:
+            deezer_health.reset()                        # look again now, whatever was concluded before
+            self.cat.tick()
+            if self.svc.releases:
+                self.svc.releases.request()
         if {"bpm_tagger_url", "bpm_tagger_api_key"} & set(updates):
             self._wake_claims()                          # linked now: send what is waiting
         if {"releases_enabled", "suggest_artists", "suggest_songs", "suggest_stars", "suggest_plays"} & set(updates) and self.svc.releases:
@@ -1010,12 +1022,15 @@ class Ops:
         except SpotifyError as exc:
             raise OpsError("spotify_error", str(exc), 502) from None
 
-    # ── browse Deezer's catalogue and queue from it ───────────────────────────
+    # ── browse the catalogue and queue from it ───────────────────────────
     def _catalog(self, fn, *a):
         try:
             return fn(*a)
-        except deezer_catalog.CatalogError as exc:
-            raise OpsError("deezer_unreachable", str(exc), 502) from None
+        except CatalogError as exc:
+            raise OpsError(*self._unreachable(str(exc))) from None
+
+    def _unreachable(self, message: str) -> tuple:
+        return ("catalog_unreachable" if self.cat.open_now() else "deezer_unreachable"), message, 502
 
     def _states(self, tracks: list) -> list:
         """Annotate catalogue tracks with what this app already knows: in the library, queued
@@ -1045,7 +1060,7 @@ class Ops:
         query = (query or "").strip()
         if not query:
             raise OpsError("query_required", "type something to search for")
-        results = self._catalog(deezer_catalog.search, kind, query)
+        results = self._catalog(self.cat.search, kind, query)
         if kind == "track":
             self._states(results)
         return {"kind": kind, "query": query, "results": results}
@@ -1053,7 +1068,7 @@ class Ops:
     MAX_TOTAL_LOOKUPS = 12
 
     def browse_artist(self, dz_id: str) -> dict:
-        page = self._catalog(deezer_catalog.artist_page, str(dz_id))
+        page = self._catalog(self.cat.artist_page, str(dz_id))
         self._states(page["top"])
         self._ownership(page["artist"]["name"], page["albums"])
         return page
@@ -1071,12 +1086,13 @@ class Ops:
             total = a.get("track_count") or self._totals.get(a["dz_id"])
             if owned == 0 and a.get("kind") == "single" and nt in titles:
                 owned, total = 1, 1                      # the track is in the library, on some other album
-            if owned and not total and lookups < self.MAX_TOTAL_LOOKUPS:
+            # Only Deezer is quick enough to ask for lengths while a page waits (MusicBrainz: one call a second).
+            if owned and not total and lookups < self.MAX_TOTAL_LOOKUPS and is_deezer(a["dz_id"]) and self.cat.usable(a["dz_id"]):
                 lookups += 1
                 try:
-                    detail = deezer_catalog.album_page(a["dz_id"])
+                    detail = self.cat.album_page(a["dz_id"])
                     total = detail["album"].get("track_count") or len(detail["tracks"]) or None
-                except deezer_catalog.CatalogError:
+                except CatalogError:
                     total = None
                 if total:
                     self._totals[a["dz_id"]] = total
@@ -1084,13 +1100,16 @@ class Ops:
             a["own_state"] = ("none" if not owned else "some" if not total else "full" if owned >= total else "partial")
 
     def browse_album(self, dz_id: str) -> dict:
-        page = self._catalog(deezer_catalog.album_page, str(dz_id))
+        page = self._catalog(self.cat.album_page, str(dz_id))
+        if page["tracks"]:
+            self._totals[page["album"]["dz_id"]] = page["album"].get("track_count") or len(page["tracks"])
         self._states(page["tracks"])
         return page
 
     def browse_track_preview(self, dz_id: str) -> dict:
-        """A track's 30-second preview, asked for when it is played: Deezer's preview links expire."""
-        return {"url": deezer_catalog.track_preview_url(str(dz_id)) if str(dz_id).isdigit() else ""}
+        """A track's 30-second preview, asked for when it is played: Deezer's preview links expire, and MusicBrainz has
+        none (iTunes is asked for the same song)."""
+        return {"url": self.cat.track_preview_url(str(dz_id)) if valid_id(dz_id) else ""}
 
     MAX_QUEUE_BATCH = 100
 
@@ -1121,6 +1140,7 @@ class Ops:
                     "album_artist": t.get("album_artist") or t.get("artist") or "",
                     "duration_ms": t.get("duration_ms"), "cover_url": t.get("cover_url") or "",
                     "track_no": t.get("track_no"), "disc_no": t.get("disc_no"), "year": t.get("year"),
+                    "isrc": str(t.get("isrc") or "").upper() if ISRC.fullmatch(str(t.get("isrc") or "").upper()) else "",
                     "requested_by": requested_by or None, "requested_for": owner}
             item_id = enqueue_track(self.db, self.svc, meta, dz_track_id=str(t["dz_id"]))
             if item_id is None:
@@ -1135,7 +1155,7 @@ class Ops:
         return {"ok": True, "queued": len(ids), "item_ids": ids, "results": out}
 
     def browse_queue_album(self, dz_id: str, force: bool = False, requested_by: Optional[str] = None) -> dict:
-        page = self._catalog(deezer_catalog.album_page, str(dz_id))
+        page = self._catalog(self.cat.album_page, str(dz_id))
         return {**self.browse_queue(page["tracks"], force, requested_by), "album": page["album"]["title"]}
 
     def undo_queue(self, item_ids: list) -> dict:
@@ -1195,11 +1215,14 @@ class Ops:
                 return {"ok": True, "result": "already_requested", "id": prev["id"], "status": prev["status"]}
         dz_id, isrc = str(data.get("dz_id") or "").strip(), str(data.get("isrc") or "").strip().upper()
         title, artist = str(data.get("title") or "").strip(), str(data.get("artist") or "").strip()
+        if title and artist and is_deezer(dz_id) and not self.cat.usable(dz_id):
+            dz_id = ""                                  # Deezer cannot say what this id is; the caller did
         if dz_id or (isrc and not (title and artist)):
-            found = self._catalog(deezer_catalog.track_page, dz_id or f"isrc:{isrc}")
+            found = self._catalog(self.cat.track_page, dz_id or f"isrc:{isrc}")
             if not found:
                 raise OpsError("not_found", "the catalogue has no such track", 404)
-            dz_id = found["dz_id"]
+            dz_id, isrc = found["dz_id"], found.get("isrc") or isrc
+            found["isrc"] = isrc
             meta = {k: found.get(k) for k in ("title", "artist", "album", "duration_ms", "cover_url", "track_no",
                                               "disc_no", "year", "isrc")}
         elif title and artist:
@@ -1297,8 +1320,8 @@ class Ops:
 
     def artist_pref_set(self, user_id: int, dz_id: str, data: dict) -> dict:
         dz_id = str(dz_id or "").strip()
-        if not dz_id.isdigit():
-            raise OpsError("invalid_artist", "artist id must be a Deezer artist id")
+        if not valid_id(dz_id):
+            raise OpsError("invalid_artist", "that is not a catalogue artist id")
         changes = {k: data[k] for k in ("follow", "hide_releases", "hide_suggestions") if k in data}
         if not changes or any(not isinstance(v, bool) for v in changes.values()):
             raise OpsError("invalid_pref", "send follow, hide_releases and/or hide_suggestions as true or false")
@@ -1316,14 +1339,14 @@ class Ops:
             cached = conn.execute("SELECT artist_name FROM release_cache WHERE dz_artist_id=? LIMIT 1", (dz_id,)).fetchone()
         if cached:
             return cached[0]
-        return self._catalog(deezer_catalog.artist_page, dz_id)["artist"]["name"]
+        return self._catalog(self.cat.artist_page, dz_id)["artist"]["name"]
 
     def artist_prefs(self, user_id: int) -> dict:
         return {"prefs": self.db.get_artist_prefs(user_id)}
 
     def release_dismiss(self, user_id: int, album_id: str, on: bool = True) -> dict:
-        if not str(album_id).isdigit():
-            raise OpsError("invalid_release", "release id must be a Deezer album id")
+        if not valid_id(album_id):
+            raise OpsError("invalid_release", "that is not a catalogue album id")
         self.db.dismiss_item(user_id, "release", str(album_id), on)
         return {"ok": True}
 
@@ -1350,8 +1373,8 @@ class Ops:
                 "status": self.svc.releases.status() if on and self.svc.releases else None}
 
     def suggest_dismiss(self, user_id: int, kind: str, ref: str, on: bool = True) -> dict:
-        if kind not in ("album", "artist", "song") or not str(ref).isdigit():
-            raise OpsError("invalid_suggestion", "kind must be album, artist or song, with a Deezer id")
+        if kind not in ("album", "artist", "song") or not valid_id(ref):
+            raise OpsError("invalid_suggestion", "kind must be album, artist or song, with a catalogue id")
         self.db.dismiss_item(user_id, kind, str(ref), on)
         return {"ok": True}
 
@@ -1498,8 +1521,8 @@ class Ops:
     def _dz_first(self, kind: str, query: str, artist: str, title: str = "", strict: bool = False) -> Optional[dict]:
         """The first Deezer hit whose artist (and title) match, else (unless ``strict``) for a track the first hit."""
         try:
-            hits = deezer_catalog.search(kind, query, 5)
-        except deezer_catalog.CatalogError:
+            hits = self.cat.search(kind, query, 5)
+        except CatalogError:
             return None
         want_a, want_t = normalize_artist(artist), normalize_title(title)
         for h in hits:

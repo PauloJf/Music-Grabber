@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import { Play, Plus, Search, Shuffle } from "../components/icons";
-import { Cover, Empty, ErrorState, Skeleton } from "../components/ui";
+import { Cover, Empty, ErrorState, Skeleton, isDeezerId } from "../components/ui";
 import { errorText, get } from "../lib/api";
 import { fmtDuration, showActiveTab, usePlayerOn, useUrlFilter } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
@@ -48,7 +48,7 @@ function LibraryNav() {
   );
 }
 
-/** What Deezer knows around one owned track: its artist, album and track pages, and related artists. Looked up
+/** What the catalogue knows around one owned track: its artist, album and track pages, and related artists. Looked up
  * only when the row is opened. */
 function Related({ track }: { track: OwnedTrack }) {
   const q = useQuery({ queryKey: ["owned-related", track.path], queryFn: () => get<OwnedRelated>(`/api/library/related?path=${encodeURIComponent(track.path)}`), staleTime: 10 * 60_000 });
@@ -63,14 +63,16 @@ function Related({ track }: { track: OwnedTrack }) {
       {track.album && <Link className="btn quiet sm" to={albumPath(owner, track.album)}>{track.album}</Link>}
     </div>
   );
-  if (!d.found) return <div className="stack" style={{ gap: 10, minWidth: 0 }}>{local}<p className="muted" style={{ margin: 0 }}>Can't find this artist on Deezer with certainty, so there is nothing more to show.</p></div>;
+  if (!d.found) return <div className="stack" style={{ gap: 10, minWidth: 0 }}>{local}<p className="muted" style={{ margin: 0 }}>Can't find this artist with certainty, so there is nothing more to show.</p></div>;
   return (
     <div className="stack" style={{ gap: 10, minWidth: 0 }}>
       {local}
       <div className="row tight">
         {d.artist && <Link className="btn sm" to={`/artist/${d.artist.dz_id}`}>Artist: {d.artist.name}</Link>}
         {d.album && <Link className="btn sm" to={`/album/${d.album.dz_id}`}>Album: {d.album.title}</Link>}
-        {d.track && <a className="btn sm" href={`https://www.deezer.com/track/${d.track.dz_id}`} target="_blank" rel="noopener noreferrer">Track on Deezer</a>}
+        {d.track && (isDeezerId(d.track.dz_id)
+          ? <a className="btn sm" href={`https://www.deezer.com/track/${d.track.dz_id}`} target="_blank" rel="noopener noreferrer">Track on Deezer</a>
+          : <a className="btn sm" href={`https://musicbrainz.org/recording/${d.track.dz_id}`} target="_blank" rel="noopener noreferrer">Track on MusicBrainz</a>)}
       </div>
       {!d.album && <span className="muted" style={{ fontSize: 13 }}>No ISRC on this file, so only the artist could be matched.</span>}
       {d.related.length > 0 ? (

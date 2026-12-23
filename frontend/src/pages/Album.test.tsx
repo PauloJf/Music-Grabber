@@ -54,6 +54,14 @@ describe("album page", () => {
 });
 
 describe("artist page", () => {
+  it("says when the releases could not be read, instead of showing none", async () => {
+    mockApi({ ...base, "GET /api/browse/artist/7": { artist: { dz_id: "7", name: "Dua Lipa", image_url: "", fans: null, album_count: null },
+      top: [], albums: [], related: [], missing: ["albums"] } });
+    renderApp(<Routes><Route path="/artist/:id" element={<Artist />} /></Routes>, { route: "/artist/7" });
+    expect(await screen.findByText(/releases couldn't be read/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
   const artist = { dz_id: "7", name: "Dua Lipa", image_url: "", fans: 6200000, album_count: 5 };
   it("shows popular tracks, releases split into albums and singles, and related artists", async () => {
     mockApi({ ...base, "GET /api/browse/artist/7": { artist, top: [track(1, "Levitating"), track(2, "Cool", { kind: "library" })],

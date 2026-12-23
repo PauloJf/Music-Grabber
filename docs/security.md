@@ -27,14 +27,14 @@ Yes, since phase 8. The web UI signs people in with a **username and password**:
 ## Threat model
 
 One owner, or a few trusted people, on a home network or a small VPS. The attacker is anyone who can reach the port,
-a malicious or compromised remote catalogue (Deezer/Spotify metadata and URLs), and malicious
+a malicious or compromised remote catalogue (Deezer, Spotify, MusicBrainz, ListenBrainz or iTunes metadata and URLs), and malicious
 web pages visited from the owner's browser.
 
 ## What is already sound
 
 - Every `/api/*` route needs the token; only `/healthz` and the OAuth `/callback` are open.
 - No cookies, so no CSRF; Spotify `state` is single-use with a 10-minute lifetime.
-- Strict CSP (same-origin scripts, only Deezer/Spotify image CDNs, Deezer previews), `nosniff`,
+- Strict CSP (same-origin scripts, only the Deezer, Spotify, Cover Art Archive and iTunes image hosts, Deezer and iTunes previews), `nosniff`,
   `no-referrer`, `frame-ancestors 'none'`, `Cache-Control: no-store`.
 - No `shell=True`, no `eval`/`pickle`, all SQL values parameterised; file names from the catalogue are
   sanitised and placement stays inside the music folder; React escapes all rendered text.
@@ -69,7 +69,7 @@ web pages visited from the owner's browser.
   once, revocable, and refused on every route outside `/api/v1`; wrong keys share the lockout. A leaked
   key can still queue downloads within its scopes: revoke it, and keep keys on a server, never in a browser.
 - **Album covers** (`GET /api/library/cover/<name>`) are open like the preview clips: an `<img>` cannot send a bearer token.
-  The link is an opaque bundle of up to three library paths plus an optional Deezer image address, signed with an HMAC of
+  The link is an opaque bundle of up to three library paths plus an optional catalogue image address, signed with an HMAC of
   the API token and valid for 6 hours. A link we did not sign is refused; the path must also be in the library index and
   resolve inside the library folder (no `..`, no absolute paths, symlinks resolved); a redirect goes only to `https` on
   `dzcdn.net`. Thumbnails are cached under `covers/` beside the database; only JPEG, PNG and WEBP are decoded.

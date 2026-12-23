@@ -42,7 +42,7 @@ describe("for you", () => {
   it("falls back to Discover when the feature is off", async () => {
     mockApi({ ...base, "GET /api/suggest": reply({ ...on, enabled: false, gaps_enabled: false, artists_enabled: false, gaps: [], artists: [], status: null }) });
     renderApp(<App />, { route: "/" });
-    await screen.findByLabelText("Search Deezer");
+    await screen.findByLabelText("Search music");
   });
 
   it("the old /for-you address lands on the home page", async () => {
@@ -111,7 +111,7 @@ describe("the menu", () => {
   it("has For you first while the feature is on, and Settings in the header, not the tab bar", async () => {
     mockApi({ ...base, "GET /api/status": on2, "GET /api/suggest": reply(on), "GET /api/releases": reply({ enabled: true, days: 90, releases: [], following: [], status: null }) });
     renderApp(<App />, { route: "/discover" });
-    await screen.findByLabelText("Search Deezer");
+    await screen.findByLabelText("Search music");
     await waitFor(() => expect(within(screen.getAllByRole("navigation", { name: "Main" })[0]).queryByText("For you")).not.toBeNull());
     const main = screen.getAllByRole("navigation", { name: "Main" });
     for (const nav of main) {
@@ -126,7 +126,7 @@ describe("the menu", () => {
   it("hides For you while the feature is off", async () => {
     mockApi({ ...base });
     renderApp(<App />, { route: "/discover" });
-    await screen.findByLabelText("Search Deezer");
+    await screen.findByLabelText("Search music");
     await waitFor(() => expect(screen.getAllByRole("navigation", { name: "Main" })[0].textContent).toContain("Queue"));
     for (const nav of screen.getAllByRole("navigation", { name: "Main" })) expect(within(nav).queryByText("For you")).toBeNull();
   });

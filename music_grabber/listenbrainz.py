@@ -145,6 +145,18 @@ class ListenBrainz:
         data = self._call(f"/1/stats/artist/{quote(artist_mbid, safe='')}/listeners", {"range": range_})
         return (data or {}).get("payload") if data else None
 
+    def artist_radio(self, artist_mbid: str, artists: int = 12, per_artist: int = 8) -> dict:
+        """{similar artist's MBID: [{recording_mbid, similar_artist_name, ...}]}, the artist itself included."""
+        data = self._call(f"/1/lb-radio/artist/{quote(artist_mbid, safe='')}", {
+            "mode": "easy", "max_similar_artists": artists, "max_recordings_per_artist": per_artist,
+            "pop_begin": 0, "pop_end": 100})
+        return data if isinstance(data, dict) else {}
+
+    def top_recordings(self, artist_mbid: str) -> list[dict]:
+        """An artist's most listened recordings, the most popular first."""
+        data = self._call(f"/1/popularity/top-recordings-for-artist/{quote(artist_mbid, safe='')}")
+        return [r for r in data if isinstance(r, dict)] if isinstance(data, list) else []
+
     def recording_metadata(self, mbids: list[str]) -> dict:
         """{recording MBID: metadata} with the artist (and their area), genre tags and the release (and its year),
         in batches. MBIDs ListenBrainz does not know are simply absent."""

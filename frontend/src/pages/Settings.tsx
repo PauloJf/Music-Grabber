@@ -5,9 +5,15 @@ import { Banner, ErrorState, Pill, Section, Skeleton, Switch } from "../componen
 import { errorText, get, post } from "../lib/api";
 import { ago, useMe, useStatus } from "../lib/hooks";
 import { useToast } from "../lib/toast";
+import type { Status } from "../lib/types";
 
 interface Settings { settings: Record<string, string | number | boolean | null>; editable: Record<string, { kind: string; options: string[] | null }> }
 const MASK = "********";
+function catalogHint(c: Status["catalog"]) {
+  if (c?.deezer === "closed") return "Deezer has closed its public catalogue: MusicBrainz, ListenBrainz and iTunes are used.";
+  if (c?.deezer === "down") return "Deezer isn't answering at the moment.";
+  return "Where searches, new releases and suggestions come from. Deezer is closing its public catalogue in January 2027.";
+}
 const PROVIDERS = [["deezer,ytdlp", "Deezer, then YouTube"], ["ytdlp", "YouTube only"], ["deezer", "Deezer only"]];
 
 /** The page's sections, in order: who can use it, what it connects to, how it downloads and files, what it tells
@@ -142,7 +148,7 @@ export default function SettingsPage() {
           <div className="grow"><Field label="Auto-download above" hint="A match at or above this score downloads without asking"><input type="number" step="0.01" min="0" max="1" value={str("auto_accept_threshold")} onChange={(e) => set("auto_accept_threshold", e.target.value)} /></Field></div>
           <div className="grow"><Field label="Ask below" hint="Below this there's nothing worth asking about"><input type="number" step="0.01" min="0" max="1" value={str("ask_threshold")} onChange={(e) => set("ask_threshold", e.target.value)} /></Field></div>
         </div>
-        <Switch checked={!!draft.fill_metadata} onChange={(v) => set("fill_metadata", v)} label="Fill missing tags from Deezer" hint="(track number, year, ISRC, genre; before each download)" />
+        <Switch checked={!!draft.fill_metadata} onChange={(v) => set("fill_metadata", v)} label="Fill missing tags from the catalogue" hint="(track number, year, ISRC, genre; before each download)" />
         <Switch checked={!!draft.lyrics_enabled} onChange={(v) => set("lyrics_enabled", v)} label="Embed lyrics when available" />
         <Switch checked={!!draft.grab_dry_run} onChange={(v) => set("grab_dry_run", v)} label="Dry run" hint="(search and score, never download)" />
       </Section>
@@ -163,7 +169,14 @@ export default function SettingsPage() {
         <Switch checked={!!draft.ntfy_notify_done} onChange={(v) => set("ntfy_notify_done", v)} label="Ping for every finished track" hint="(off = only problems)" />
       </Section>
 
-      <Section id="discovery" title="New releases and suggestions" hint="Reads Deezer's public catalogue in the background and your own library. Each part can be switched off; what is already learned is kept.">
+      <Section id="discovery" title="New releases and suggestions" hint="Reads the public catalogue in the background and your own library. Each part can be switched off; what is already learned is kept.">
+        <Field label="Catalogue" hint={catalogHint(status.data?.catalog)}>
+          <select value={str("catalog") || "auto"} onChange={(e) => set("catalog", e.target.value)}>
+            <option value="auto">Automatic: Deezer while it answers</option>
+            <option value="open">MusicBrainz, ListenBrainz and iTunes</option>
+            <option value="deezer">Deezer only</option>
+          </select>
+        </Field>
         <Switch checked={!!draft.releases_enabled} onChange={(v) => set("releases_enabled", v)} label="New releases and suggestions" />
         {/* The parts only matter with the feature on: hidden until then. */}
         {!!draft.releases_enabled && (

@@ -51,7 +51,7 @@ export default function PlaylistDetail() {
           </li>
         ))}
       </ul>
-      <p style={{ marginTop: 18 }}><Link to={`/discover?q=${encodeURIComponent(pl?.name ?? "")}`} className="muted">Search Deezer for something similar</Link></p>
+      <p style={{ marginTop: 18 }}><Link to={`/discover?q=${encodeURIComponent(pl?.name ?? "")}`} className="muted">Search for something similar</Link></p>
     </>
   );
 }

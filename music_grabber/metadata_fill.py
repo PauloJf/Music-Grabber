@@ -1,4 +1,5 @@
-"""Fill a queue item's missing tags from Deezer's catalogue, just before it is downloaded.
+"""Fill a queue item's missing tags from the catalogue, just before it is downloaded: ``DeezerFill``, or ``OpenFill``
+(MusicBrainz and iTunes) when Deezer's catalogue is gone. What follows holds for both.
 
 A queue item carries only what its source knew. A Spotify playlist row is complete except
 for the genre; a request from another app, or one typed by hand, may be a bare title and
@@ -24,6 +25,7 @@ import threading
 from typing import Optional
 
 from . import deezer_catalog as dz
+from .itunes import ItunesError
 from .matching import confident_match, same_album
 
 log = logging.getLogger(__name__)
@@ -44,6 +46,7 @@ def describe(changes: dict) -> str:
 
 
 class DeezerFill:
+    source = "Deezer"
     MAX_ALBUMS = 500          # cached album lookups (artist, genre, year), so an album's tracks cost one call
     SEARCH_LIMIT = 10
 
@@ -136,3 +139,87 @@ class DeezerFill:
             put("cover_url", dz._img(al, "cover_xl", "cover_big", "cover_medium", "cover"))
         put("genre", album.get("genre"))
         return changes
+
+
+class OpenFill(DeezerFill):
+    """The same without Deezer. MusicBrainz knows a song by its ISRC or its id, iTunes has the album details, the genre
+    and the cover. Both answers are put in Deezer's shape, so the rules above are the same ones."""
+
+    source = "iTunes and MusicBrainz"
+
+    def __init__(self, catalog=None):
+        super().__init__()
+        self._catalog = catalog
+
+    @property
+    def cat(self):
+        from .catalog import shared
+        return self._catalog or shared()
+
+    def _album(self, album_id) -> dict:
+        with self._lock:
+            return self._albums.get(str(album_id), {})             # filled by _shape: iTunes sends it with the song
+
+    def _shape(self, r: dict, isrc: str = "") -> dict:
+        from .open_catalog import _art, itunes_track
+        t = itunes_track(r)
+        with self._lock:
+            if len(self._albums) >= self.MAX_ALBUMS:
+                self._albums.clear()
+            self._albums[t["album_id"]] = {"artist": r.get("collectionArtistName") or r.get("artistName") or "",
+                                           "genre": r.get("primaryGenreName") or "", "year": t["year"]}
+        return {"id": t["dz_id"], "title": t["title"], "artist": {"name": t["artist"]}, "isrc": isrc,
+                "duration": (t["duration_ms"] or 0) / 1000, "track_position": t["track_no"], "disk_number": t["disc_no"],
+                "album": {"id": t["album_id"], "title": t["album"], "cover_xl": _art(r, 1000)}}
+
+    @staticmethod
+    def _from_mb(t: dict) -> dict:
+        cover = t["cover_url"].replace("/front-250", "/front-1200")
+        return {"id": t["dz_id"], "title": t["title"], "artist": {"name": t["artist"]}, "isrc": t.get("isrc") or "",
+                "duration": (t["duration_ms"] or 0) / 1000,
+                "album": {"id": "", "title": t["album"], "cover_xl": cover, "release_date": str(t["year"] or "")}}
+
+    def find(self, item: dict) -> tuple[Optional[dict], str]:
+        from .catalog import is_deezer
+        from .open_catalog import is_itunes
+        ref, isrc = str(item.get("dz_track_id") or ""), (item.get("isrc") or "").strip().upper()
+        known, how = {}, ""
+        if is_itunes(ref):
+            row = next((r for r in self.cat._it_lookup(ref) if r.get("trackId")), None)
+            if row:
+                return self._shape(row, isrc or self._isrc(item)), "id"
+        elif ref and not is_deezer(ref):
+            known, how = self.cat.track_page(ref), "id"
+        if not known and isrc:
+            known, how = self.cat.track_page(f"isrc:{isrc}"), "isrc"
+        title, artist = (known.get("title") or item.get("title") or "").strip(), (known.get("artist") or item.get("artist") or "").strip()
+        if not (title and artist):
+            return None, ""
+        row, silent = None, None
+        try:                                                       # a download can wait its turn at iTunes
+            row = (self.cat.itunes_match(artist, title, item.get("duration_ms"), item.get("album") or "", patient=True)
+                   # Yours may be from another release (a compilation): the song and its genre are the same.
+                   or (self.cat.itunes_match(artist, title, item["duration_ms"], patient=True)
+                       if item.get("album") and item.get("duration_ms") else None))
+        except ItunesError as exc:
+            silent = exc
+        if row:
+            # The same song, perhaps on another release: "isrc" makes fill() check the album before its numbers.
+            return self._shape(row, isrc or known.get("isrc") or self._isrc(item)), "isrc" if known else "search"
+        if known:
+            return self._from_mb(known), how
+        found = self.cat.find_song(artist, title)
+        if found and confident_match({**item, "title": title, "artist": artist}, found):
+            return self._from_mb(found), "search"
+        if silent:
+            raise silent
+        return None, ""
+
+    def _isrc(self, item: dict) -> str:
+        """The ISRC MusicBrainz has for exactly this song when the lengths agree, or ""."""
+        try:
+            t = self.cat.find_song(item.get("artist") or "", item.get("title") or "") or {}
+        except dz.CatalogError:
+            return ""
+        a, b = item.get("duration_ms"), t.get("duration_ms")
+        return t.get("isrc") or "" if a and b and abs(a - b) <= 4000 else ""

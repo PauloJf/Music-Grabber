@@ -59,7 +59,10 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
 | `music_grabber/matching.py`, `text.py` | scoring and normalizers (`text.py` is a pinned duplicate of BPM Tagger's) |
 | `music_grabber/suggest.py`, `taste.py`, `releases.py` | suggestions: `taste.py` turns plays and likes into a score per artist, `suggest.py` reads the cache (no network), the `ReleaseTracker` pass in `releases.py` fills it from Deezer, ListenBrainz and the music server |
 | `music_grabber/wrapped.py`, `weekly.py` | Wrapped (a year) and the Me page's weeks, both computed from the ListenBrainz listens cached in `db/wrapped.py`; `WrappedService` does the fetching for both |
-| `music_grabber/metadata_fill.py` | `DeezerFill`: fills a queue item's blank tags (and genre) from Deezer's catalogue before the download (`FILL_METADATA`) |
+| `music_grabber/catalog.py` | `Catalog`: which catalogue answers (Deezer or the open one), id translation, noticing that Deezer has closed. Browse, releases, fill and enqueue ask this, never `deezer_catalog.py` directly |
+| `music_grabber/open_catalog.py`, `itunes.py`, `musicbrainz.py`, `listenbrainz.py` | the catalogue without Deezer, in `deezer_catalog.py`'s shapes. Ids live in the same `dz_*` fields: a number is Deezer's, a UUID MusicBrainz's, `it...` iTunes's |
+| `music_grabber/id_bridge.py`, `db/catalog_ids.py` | saves MusicBrainz ids and ISRCs beside Deezer ids, and moves artists over once Deezer is closed |
+| `music_grabber/metadata_fill.py` | `DeezerFill` / `OpenFill`: fills a queue item's blank tags (and genre) from the catalogue before the download (`FILL_METADATA`) |
 | `music_grabber/providers/` | Deezer (streamrip) and yt-dlp, lazily imported |
 | `music_grabber/preview_clips.py` | 30 s YouTube preview clips for Inbox candidates: yt-dlp + ffmpeg, a small cache under the data folder, HMAC-signed short-lived URLs (`GET /api/clips/<name>` is the one open route besides auth) |
 | `music_grabber/spotify.py` | Spotify Web API client (Authorization Code flow) |

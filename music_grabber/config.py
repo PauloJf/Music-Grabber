@@ -125,7 +125,11 @@ def build_config() -> dict:
         # Fill a download's missing tags (track number, year, ISRC, genre...) from Deezer's catalogue.
         "fill_metadata":         _bool("FILL_METADATA", "true"),
 
-        # New releases from artists you own or follow (off by default; Deezer's public API).
+        # Which catalogue to browse: auto (Deezer while it answers, then MusicBrainz/ListenBrainz/iTunes) | deezer | open.
+        "catalog":               os.environ.get("CATALOG", "auto").strip().lower() or "auto",
+        "itunes_country":        os.environ.get("ITUNES_COUNTRY", "US"),
+
+        # New releases from artists you own or follow (off by default; see "catalog").
         "releases_enabled":      _bool("RELEASES_ENABLED"),
         "releases_refresh_hours": float(os.environ.get("RELEASES_REFRESH_HOURS", "24")),
         # Part of the same feature: "albums you are missing" from artists you own (can be switched off in Settings).

@@ -27,7 +27,7 @@ describe("login", () => {
     await screen.findByText(/sign in to continue/i);
     fill("Username", "  paulo "); fill("Password", "a long password");
     fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
-    await screen.findByRole("searchbox", { name: /search deezer/i });
+    await screen.findByRole("searchbox", { name: /search music/i });
     expect(tokenStore.get()).toBe("sess-123");
     expect(calls.find((c) => c.path === "/api/auth/login")?.body).toEqual({ username: "paulo", password: "a long password" });
   });
@@ -39,7 +39,7 @@ describe("login", () => {
     fireEvent.click(screen.getByRole("button", { name: /api token instead/i }));
     fill(/api token/i, "  good-token  ");
     fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
-    await screen.findByRole("searchbox", { name: /search deezer/i });
+    await screen.findByRole("searchbox", { name: /search music/i });
     expect(tokenStore.get()).toBe("good-token");
   });
 
@@ -54,7 +54,7 @@ describe("login", () => {
     expect(calls.some((c) => c.path === "/api/auth/setup")).toBe(false);
     fill("Repeat password", "a long password");
     fireEvent.click(screen.getByRole("button", { name: /create account/i }));
-    await screen.findByRole("searchbox", { name: /search deezer/i });
+    await screen.findByRole("searchbox", { name: /search music/i });
     expect(calls.find((c) => c.path === "/api/auth/setup")?.body).toEqual({ username: "paulo", password: "a long password", api_token: "tok" });
   });
 

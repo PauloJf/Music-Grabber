@@ -125,7 +125,7 @@ def confident_match(wanted: dict, found: dict, threshold: float = 0.9) -> bool:
     title (normalised), a near-exact artist (one typo, as in "Megadeath") and no variant mismatch
     (live, remix, demo...) are enough."""
     total, parts = score(wanted, found)
-    if total >= threshold:
+    if total >= threshold - 1e-9:        # 0.4 + 0.3 + 0.2 adds up to 0.8999999999999999
         return True
     if wanted.get("duration_ms") or wanted.get("album"):
         return False

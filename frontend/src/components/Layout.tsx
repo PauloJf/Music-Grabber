@@ -91,7 +91,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           {loc.pathname !== "/discover" && (
             <form className="search topsearch" role="search" onSubmit={submit}>
               <Search />
-              <input type="search" data-search aria-label="Search Deezer" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} style={{ minHeight: 36 }} />
+              <input type="search" data-search aria-label="Search music" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} style={{ minHeight: 36 }} />
             </form>
           )}
           {isAdmin && <NavLink to="/settings" className="helplink" aria-label="Settings" title="Settings"><Gear width={18} height={18} /></NavLink>}
@@ -103,12 +103,16 @@ export default function Layout({ children }: { children: ReactNode }) {
       <main id="main" tabIndex={-1} className="shell" ref={page}>
         {sp && !sp.configured && !noSpotify && (
           <div className="banner warn row" style={{ marginTop: 14 }}>
-            <span className="grow">Spotify isn't configured. You can still browse Deezer and queue downloads; watching playlists needs Spotify{isAdmin ? <> (<Link to="/settings#connections">set it up</Link>)</> : ""}.</span>
+            <span className="grow">Spotify isn't configured. You can still search and queue downloads; watching playlists needs Spotify{isAdmin ? <> (<Link to="/settings#connections">set it up</Link>)</> : ""}.</span>
             <button className="btn sm" onClick={hideSpotify}>Don't show again</button>
           </div>)}
         {status.data?.library.auto_queue_paused && <div className="banner warn" role="status" style={{ marginTop: 14 }}><b>The library looks empty,</b> so playlists don't queue anything for now: every song would count as missing. Check that the music folder is mounted, then refresh the library.</div>}
         {status.isError && <div className="banner err" role="alert" style={{ marginTop: 14 }}>Can't reach Music Grabber. Retrying…</div>}
         {status.data?.dry_run && <div className="banner warn" style={{ marginTop: 14 }}><b>Dry run is on.</b> Searches and scoring happen, but nothing is downloaded. Turn it off in Settings.</div>}
+        {status.data?.catalog?.deezer === "down" && (
+          <div className="banner warn" role="status" style={{ marginTop: 14 }}><b>Deezer's catalogue isn't answering.</b> {status.data.catalog.active === "open"
+            ? "Searching uses MusicBrainz and iTunes meanwhile, and songs download from the other sources."
+            : <>Searching won't work until it does{isAdmin ? <>, or <Link to="/settings#discovery">use the open catalogue</Link></> : ""}.</>}</div>)}
         {children}
       </main>
       <ActivityTray />

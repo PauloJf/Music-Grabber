@@ -34,7 +34,7 @@ export default function Releases() {
       </section>
       {feed.isLoading && <Skeleton />}
       {feed.isError && <ErrorState error={feed.error} retry={() => feed.refetch()} />}
-      {d && !d.enabled && <Empty title="New releases are off">{isAdmin ? <><Link to="/settings#discovery">Turn them on in Settings</Link>. </> : "An administrator can turn them on in Settings. "}It reads Deezer's public catalogue in the background, a few dozen artists at a time.</Empty>}
+      {d && !d.enabled && <Empty title="New releases are off">{isAdmin ? <><Link to="/settings#discovery">Turn them on in Settings</Link>. </> : "An administrator can turn them on in Settings. "}It reads the public catalogue in the background, a few dozen artists at a time.</Empty>}
       {d?.enabled && (
         <>
           <div className="row" style={{ margin: "0 0 14px", justifyContent: "space-between" }}>
@@ -45,10 +45,10 @@ export default function Releases() {
           </div>
           {d.status && !!d.status.library_artists && (
             <p className="muted mono" style={{ margin: "0 0 10px" }}>
-              Photos and covers for your library: {d.status.library_matched} of {d.status.library_artists} artists matched on Deezer, {d.status.library_photos} with a photo{d.status.more_to_do ? " · still filling in" : ""}
+              Photos and covers for your library: {d.status.library_matched} of {d.status.library_artists} artists matched, {d.status.library_photos} with a photo{d.status.more_to_do ? " · still filling in" : ""}
             </p>
           )}
-          {d.status?.last_error && <p className="muted">Deezer said: {d.status.last_error}. What is shown may be out of date.</p>}
+          {d.status?.last_error && <p className="muted">The last check failed: {d.status.last_error}. What is shown may be out of date.</p>}
           {d.releases.length === 0
             ? <Empty title={`Nothing new in ${d.days} days`}>Releases show up here after the first pass has looked at your artists. Follow an artist from its page to include one you don't own.</Empty>
             : <div className="grid">{d.releases.map((r) => (

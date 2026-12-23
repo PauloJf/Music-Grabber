@@ -13,6 +13,7 @@ before every call, and log-and-return-empty on any failure.
 
 import logging
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http.cookiejar import DefaultCookiePolicy
 from typing import Optional
@@ -38,7 +39,97 @@ def _session() -> requests.Session:
     return s
 
 
+class DeezerDown(Exception):
+    """Not asked: Deezer's public catalogue has stopped answering (see Health)."""
+
+
+class Health:
+    """Whether Deezer's public catalogue answers. Deezer said it will end unauthenticated access in January 2027, and
+    a closed API may refuse, vanish from DNS or hang; without this every page and download would wait for each call.
+
+    An answer that says "not allowed" counts at once, a failed connection after three in a row. From then on calls fail
+    immediately (``DeezerDown``) except for one probe after a pause that doubles from 5 minutes to 6 hours."""
+
+    TOLERATED = 3
+    PAUSE, MAX_PAUSE = 300.0, 6 * 3600.0
+
+    def __init__(self, clock=time.monotonic):
+        self._clock, self._lock = clock, threading.Lock()
+        self.reset()
+
+    def reset(self) -> None:
+        self.failures, self.down, self.reason = 0, False, ""
+        self._pause, self._retry_at = self.PAUSE, 0.0
+
+    def probe_due(self) -> bool:
+        return self.down and self._clock() >= self._retry_at
+
+    def worked(self) -> None:
+        if self.down:
+            log.info("Deezer's public catalogue answers again")
+        with self._lock:
+            self.reset()
+
+    def failed(self, reason: str, definite: bool = False) -> None:
+        with self._lock:
+            self.failures += 1
+            self.reason = reason
+            if not (self.down or definite or self.failures >= self.TOLERATED):
+                return
+            if not self.down:
+                log.warning("Deezer's public catalogue is not answering (%s)", reason)
+            else:
+                self._pause = min(self._pause * 2, self.MAX_PAUSE)
+            self.down, self._retry_at = True, self._clock() + self._pause
+
+
+health = Health()
+REFUSED = (401, 403, 404, 410, 451)      # a missing track is a 200 with an error object, so these mean the API itself
+DENIED = (200, 300)                      # Deezer's own error codes for "no permission" and "invalid token"
+
+
 def _get(path: str, params: Optional[dict] = None) -> dict:
+    """One GET against api.deezer.com, unless it is known to be down (``DeezerDown``). Raises on HTTP error."""
+    if health.down:
+        raise DeezerDown(health.reason)
+    return _ask(path, params)
+
+
+def probe() -> bool:
+    """Ask Deezer something harmless when it is time to see whether it is back. True when it answers."""
+    return answers() if health.probe_due() else not health.down
+
+
+def answers() -> bool:
+    """Ask Deezer something harmless now, down or not."""
+    try:
+        _ask("infos")
+        return True
+    except Exception as exc:
+        log.debug("Deezer does not answer: %s", exc)
+        return False
+
+
+def _ask(path: str, params: Optional[dict] = None) -> dict:
+    try:
+        d = _fetch(path, params)
+    except requests.HTTPError as exc:
+        code = exc.response.status_code if exc.response is not None else 0
+        if code != 429:
+            health.failed(f"HTTP {code}", definite=code in REFUSED)
+        raise
+    except (requests.RequestException, ValueError) as exc:       # ValueError: an answer that is not JSON
+        health.failed(type(exc).__name__)
+        raise
+    err = d.get("error") if isinstance(d, dict) else None
+    if isinstance(err, dict) and err.get("code") in DENIED:
+        health.failed(err.get("message") or "access denied", definite=True)
+        raise DeezerDown(health.reason)
+    health.worked()
+    return d
+
+
+def _fetch(path: str, params: Optional[dict] = None) -> dict:
     """One rate-limited GET against api.deezer.com. Raises on HTTP error."""
     deezer_limiter.acquire()
     url = f"https://api.deezer.com/{path.lstrip('/')}"

@@ -31,7 +31,7 @@ services:
       GRAB_WORKERS: "1"
       GRAB_DRY_RUN: "false"             # true: search and score, never download
       WRITE_SPOTIFY_ID_TAG: "true"      # Spotify track id in grabbed files (new files only)
-      FILL_METADATA: "true"             # fill missing tags (track no., year, ISRC, genre) from Deezer
+      FILL_METADATA: "true"             # fill missing tags (track no., year, ISRC, genre) from the catalogue
 
       # --- Working with BPM Tagger (see README: Working with BPM Tagger) -----------
       # ANALYSIS: intake                  # file into a folder BPM Tagger's watcher covers
@@ -52,7 +52,11 @@ services:
       # NAVIDROME_PASS: ""
       # MIRROR_PREFIX: "Spotify: "
 
-      # --- New releases from artists you own or follow (off by default; reads Deezer's public catalogue) ---
+      # --- Where searches, new releases, previews and tags come from (see README: When Deezer closes) ---
+      CATALOG: "auto"                   # auto (Deezer while it answers) | deezer | open (MusicBrainz, ListenBrainz, iTunes)
+      # ITUNES_COUNTRY: "US"              # the iTunes store the open catalogue searches
+
+      # --- New releases from artists you own or follow (off by default; reads the public catalogue) ---
       # RELEASES_ENABLED: "true"
       # RELEASES_REFRESH_HOURS: "24"
       # SUGGEST_GAPS: "true"              # albums you are missing from artists you own

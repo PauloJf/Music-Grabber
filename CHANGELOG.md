@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.22.0 (2026-12-23)
+
+- **Ready for Deezer closing its public catalogue (January 2027).** Searching, artist and album pages, New releases,
+  suggestions, previews and missing tags can now run on MusicBrainz, ListenBrainz and iTunes. It switches by itself when
+  Deezer stops answering, and a notice says so; *Settings > Catalogue* (`CATALOG`) chooses by hand. **Update before
+  January:** while Deezer still answers, a background job saves the MusicBrainz id beside each artist's Deezer id, so
+  follows, hides and dismissals survive the move. Downloads from Deezer are expected to stop; yt-dlp takes over.
+- **Fixed: a download could hang for a very long time when Deezer could not be reached.** Its library repeats a failed
+  call without end; it now gives up after three tries and the next source is used.
+- **Fixed: missing tags were not filled for a song with an exact title, artist and length but no album.** The match
+  fell short by a rounding error.
+
 ## 1.21.0 (2026-12-22)
 
 - **A page of your own: Me.** Your picture replaces your name at the top of every page and opens it: Wrapped first (it no
