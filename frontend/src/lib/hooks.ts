@@ -8,6 +8,13 @@ export const useStatus = () => useQuery({ queryKey: ["status"], queryFn: () => g
 /** Whether the library player can play (a Subsonic server is configured). */
 export const usePlayerOn = () => !!useStatus().data?.player?.enabled;
 
+/** Whether this account may change things there (favourites, ratings, playlists, shared links): not while it plays through
+ *  the installation's own login. */
+export const usePlayerEdit = () => { const p = useStatus().data?.player; return !!p?.enabled && p.can_edit !== false; };
+
+/** Whether there is a home page: it needs suggestions, or a player that knows what you played. */
+export const useHome = () => { const d = useStatus().data; return !!d && (!!d.releases_enabled || !!d.player?.enabled); };
+
 /** Live job feed: polls fast while anything is running, slowly otherwise. */
 export function useActivity() {
   return useQuery({
@@ -26,6 +33,12 @@ export function useRefreshJobs() {
   }, [qc]);
 }
 
+export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;
+/** A list's running time: "42 min", "1 h 5 min". */
+export const fmtLong = (ms?: number | null) => {
+  const m = Math.round((ms ?? 0) / 60000);
+  return !m ? "" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+};
 export const fmtDuration = (ms?: number | null) => {
   if (!ms) return "";
   const s = Math.round(ms / 1000);
@@ -42,12 +55,12 @@ export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => get<Me>("
 
 /** The browser tab's title, for a page named after what it shows. Layout names the others. */
 export function useTitle(title?: string | null) {
-  useEffect(() => { if (title) document.title = `${title} · Music Grabber`; }, [title]);
+  useEffect(() => { if (title) document.title = `${title} - Music Grabber`; }, [title]);
 }
 
 /** Ref for a strip of tabs: where it is too narrow for all of them, scroll it (not the page) to the open one. */
 export const showActiveTab = (nav: HTMLElement | null) => {
-  const on = nav?.querySelector<HTMLElement>(".on");
+  const on = nav?.querySelector<HTMLElement>(".on, [aria-selected=true]");
   if (nav && on) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
 };
 

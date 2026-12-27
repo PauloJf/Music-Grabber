@@ -1,39 +1,36 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { enter } from "../lib/motion";
-import { useActivity, useMe, useStatus } from "../lib/hooks";
+import { useActivity, useHome, useMe, useStatus } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
 import { useScrollMemory } from "../lib/scroll";
 import ActivityTray from "./ActivityTray";
 import PlayerBar from "./PlayerBar";
-import { Cover } from "./ui";
-import { Gear, Inbox, Library, Queue, Search, Spark } from "./icons";
+import { Banner, Cover } from "./ui";
+import { Down, Gear, Home, Library, Question, Search } from "./icons";
 
-const TABS = [
-  { to: "/", label: "For you", icon: Spark, end: true },          // only while New releases and suggestions are on
-  { to: "/discover", label: "Discover", icon: Search },
-  { to: "/queue", label: "Queue", icon: Queue },
-  { to: "/inbox", label: "Inbox", icon: Inbox },
-  { to: "/playlists", label: "Library", icon: Library, also: ["/library"] },
+// Find, play, get: the four places. `also` are the pages that belong to one without being under its address.
+const PLACES = [
+  { to: "/", label: "Home", icon: Home, end: true, also: ["/releases"] },          // while there is something to put on it
+  { to: "/discover", label: "Search", icon: Search, also: ["/artist", "/album"] },
+  { to: "/library/albums", label: "Library", icon: Library, also: ["/library"] },
+  { to: "/queue", label: "Downloads", icon: Down, also: ["/inbox", "/playlists"] },
 ];
 
-const TITLES: [RegExp, string][] = [[/^\/discover/, "Discover"], [/^\/queue/, "Queue"], [/^\/inbox/, "Inbox"], [/^\/releases/, "New releases"],
-  [/^\/library\/server/, "Listening"], [/^\/library\/artists/, "Artists"], [/^\/library\/albums/, "Albums"], [/^\/playlists\/owned/, "Tracks"],
-  [/^\/playlists/, "Playlists"], [/^\/me(\/|$)/, "Me"], [/^\/wrapped/, "Wrapped"], [/^\/help/, "Help"], [/^\/account/, "Account"], [/^\/settings/, "Settings"], [/^\/$/, "For you"]];
+const TITLES: [RegExp, string][] = [[/^\/discover/, "Search"], [/^\/queue/, "Downloads"], [/^\/inbox/, "To review"], [/^\/releases/, "New releases"],
+  [/^\/library\/server$/, "Recent"], [/^\/library\/artists/, "Artists"], [/^\/library\/albums/, "Albums"], [/^\/library\/songs/, "Songs"], [/^\/library/, "Library"],
+  [/^\/playlists/, "Spotify playlists"], [/^\/me(\/|$)/, "Your listening"], [/^\/wrapped/, "Wrapped"], [/^\/help/, "Help"], [/^\/account/, "Account"], [/^\/settings/, "Settings"], [/^\/$/, "Home"]];
 const NO_SPOTIFY = "mg.nospotify";                                 // the "Spotify isn't configured" note was dismissed
 
-/** Library's sub-pages live under /playlists and /library; light the tab on both. */
-const tabClass = (also: string[] | undefined, pathname: string) => ({ isActive }: { isActive: boolean }) =>
-  isActive || (also ?? []).some((p) => pathname === p || pathname.startsWith(p + "/")) ? "active" : "";
+const within = (paths: string[] | undefined, at: string) => (paths ?? []).some((p) => at === p || at.startsWith(p + "/"));
 
 export default function Layout({ children }: { children: ReactNode }) {
   const me = useMe();
   const player = usePlayer();
   const user = me.data?.user;
-  const isAdmin = !user || user.role === "admin";          // until we know, don't flash the tab away
+  const isAdmin = !user || user.role === "admin";          // until we know, don't flash the link away
   const status = useStatus();
-  const forYou = !!status.data?.releases_enabled;
-  const tabs = TABS.filter((t) => (t.to !== "/" || forYou));
+  const home = useHome();
+  const places = PLACES.filter((t) => t.to !== "/" || home);
   const theme = user?.prefs.theme, volume = user?.prefs.preview_volume;
   useEffect(() => {
     const root = document.documentElement;
@@ -44,26 +41,19 @@ export default function Layout({ children }: { children: ReactNode }) {
   const nav = useNavigate();
   const loc = useLocation();
   useScrollMemory();
-  // A new page fades in (not the first one, and not a change of query string only).
   const page = useRef<HTMLElement>(null);
-  const seen = useRef(loc.pathname);
-  useEffect(() => {
-    if (seen.current === loc.pathname) return;
-    seen.current = loc.pathname;
-    enter(page.current);
-  }, [loc.pathname]);
   // Before the pages' own effects, so a page named after an artist or album has the last word (useTitle).
   useLayoutEffect(() => {
     const name = TITLES.find(([re]) => re.test(loc.pathname))?.[1];
-    document.title = name ? `${name} · Music Grabber` : "Music Grabber";
+    document.title = name ? `${name} - Music Grabber` : "Music Grabber";
   }, [loc.pathname]);
-  // "/" goes to the search box on the page, or to Discover where there is none (a phone's header has no box).
+  // "/" goes to the search box on the page, or to Search where there is none.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || el?.closest?.("input, textarea, select, [contenteditable], [role=dialog]")) return;
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || el?.closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
       e.preventDefault();
-      const box = [...document.querySelectorAll<HTMLInputElement>("[data-search]")].find((x) => getComputedStyle(x.closest(".search") ?? x).display !== "none");
+      const box = document.querySelector<HTMLInputElement>("[data-search]");
       if (box) box.focus(); else nav("/discover");
     };
     window.addEventListener("keydown", onKey);
@@ -71,59 +61,47 @@ export default function Layout({ children }: { children: ReactNode }) {
   }, [nav]);
   const [noSpotify, setNoSpotify] = useState(() => { try { return !!localStorage.getItem(NO_SPOTIFY); } catch { return false; } });
   const hideSpotify = () => { try { localStorage.setItem(NO_SPOTIFY, "1"); } catch { /* storage blocked: hidden until reload */ } setNoSpotify(true); };
-  const [q, setQ] = useState("");
-  const pips: Record<string, number> = { "/queue": act?.active.length ?? 0, "/inbox": act?.inbox ?? 0 };
   const sp = status.data?.spotify;
-  const submit = (e: FormEvent) => { e.preventDefault(); if (q.trim()) nav(`/discover?q=${encodeURIComponent(q.trim())}`); };
+  const links = (count: boolean) => places.map((t) => {
+    const n = t.to === "/queue" ? act?.inbox ?? 0 : 0;             // what waits for you, not what runs: that is the activity button
+    return (
+      <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive || within(t.also, loc.pathname) ? "active" : "")}>
+        <t.icon />{t.label}{n && count ? <span className="count" title={`${n} to review`}>{n}</span> : null}
+      </NavLink>
+    );
+  });
 
   return (
     <>
       <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); page.current?.focus(); }}>Skip to content</a>
-      <header className="topbar">
-        <div className="topbar-in">
-          <NavLink to="/" className="wordmark">Music<i>·</i>Grabber</NavLink>
-          <nav className="navlinks" aria-label="Main">
-            {tabs.map((t) => (
-              <NavLink key={t.to} to={t.to} end={t.end} className={tabClass(t.also, loc.pathname)}>{t.label}{pips[t.to] ? <span className="pill signal" style={{ marginLeft: 6 }}>{pips[t.to]}</span> : null}</NavLink>
-            ))}
-          </nav>
-          <div className="grow" />
-          {loc.pathname !== "/discover" && (
-            <form className="search topsearch" role="search" onSubmit={submit}>
-              <Search />
-              <input type="search" data-search aria-label="Search music" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} style={{ minHeight: 36 }} />
-            </form>
-          )}
-          {isAdmin && <NavLink to="/settings" className="helplink" aria-label="Settings" title="Settings"><Gear width={18} height={18} /></NavLink>}
-          <NavLink to="/me" className={({ isActive }) => (isActive || /^\/(account|wrapped)/.test(loc.pathname) ? "melink active" : "melink")} aria-label="Me" title={user?.username ?? "Me"}><Cover src={user?.avatar} name={user?.username ?? "?"} round /></NavLink>
-          <NavLink to="/help" className="helplink" aria-label="Help" title="Help">?</NavLink>
-          <div id="tray-slot" className="tray" />
+      <header className="frame">
+        <Link to={home ? "/" : "/discover"} className="wordmark">Music Grabber</Link>
+        <nav className="mainnav" aria-label="Main">{links(true)}</nav>
+        <div className="grow" />
+        <div id="tray-slot" className="tray" />
+        <div className="railnav">
+          {isAdmin && <NavLink to="/settings"><Gear />Settings</NavLink>}
+          <NavLink to="/help"><Question />Help</NavLink>
         </div>
+        <NavLink to="/me" className={({ isActive }) => (isActive || within(["/account", "/wrapped"], loc.pathname) ? "melink active" : "melink")} title={user?.username ?? "You"}>
+          <Cover src={user?.avatar} name={user?.username ?? "?"} round /><span className="who">{user?.username ?? "You"}</span><span className="sr">, your listening and account</span></NavLink>
       </header>
       <main id="main" tabIndex={-1} className="shell" ref={page}>
         {sp && !sp.configured && !noSpotify && (
-          <div className="banner warn row" style={{ marginTop: 14 }}>
-            <span className="grow">Spotify isn't configured. You can still search and queue downloads; watching playlists needs Spotify{isAdmin ? <> (<Link to="/settings#connections">set it up</Link>)</> : ""}.</span>
-            <button className="btn sm" onClick={hideSpotify}>Don't show again</button>
-          </div>)}
-        {status.data?.library.auto_queue_paused && <div className="banner warn" role="status" style={{ marginTop: 14 }}><b>The library looks empty,</b> so playlists don't queue anything for now: every song would count as missing. Check that the music folder is mounted, then refresh the library.</div>}
-        {status.isError && <div className="banner err" role="alert" style={{ marginTop: 14 }}>Can't reach Music Grabber. Retrying…</div>}
-        {status.data?.dry_run && <div className="banner warn" style={{ marginTop: 14 }}><b>Dry run is on.</b> Searches and scoring happen, but nothing is downloaded. Turn it off in Settings.</div>}
+          <Banner kind="warn" action={<button className="btn sm" onClick={hideSpotify}>Don't show again</button>}>
+            Spotify isn't configured. You can still search and download; watching playlists needs Spotify{isAdmin ? <> (<Link to="/settings#connections">set it up</Link>)</> : ""}.</Banner>)}
+        {status.data?.library.auto_queue_paused && <Banner kind="warn"><b>The library looks empty,</b> so playlists don't download anything for now: every song would count as missing. Check that the music folder is mounted, then refresh the library.</Banner>}
+        {status.isError && <Banner kind="err">Can't reach Music Grabber. Retrying…</Banner>}
+        {status.data?.dry_run && <Banner kind="warn"><b>Dry run is on.</b> Searches and scoring happen, but nothing is downloaded. Turn it off in Settings.</Banner>}
         {status.data?.catalog?.deezer === "down" && (
-          <div className="banner warn" role="status" style={{ marginTop: 14 }}><b>Deezer's catalogue isn't answering.</b> {status.data.catalog.active === "open"
+          <Banner kind="warn"><b>Deezer's catalogue isn't answering.</b> {status.data.catalog.active === "open"
             ? "Searching uses MusicBrainz and iTunes meanwhile, and songs download from the other sources."
-            : <>Searching won't work until it does{isAdmin ? <>, or <Link to="/settings#discovery">use the open catalogue</Link></> : ""}.</>}</div>)}
+            : <>Searching won't work until it does{isAdmin ? <>, or <Link to="/settings#discovery">use the open catalogue</Link></> : ""}.</>}</Banner>)}
         {children}
       </main>
       <ActivityTray />
       <PlayerBar />
-      <nav className="tabbar" aria-label="Main" style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}>
-        {tabs.map((t) => (
-          <NavLink key={t.to} to={t.to} end={t.end} className={tabClass(t.also, loc.pathname)}>
-            <t.icon />{t.label}{pips[t.to] ? <span className="pip">{pips[t.to]}</span> : null}
-          </NavLink>
-        ))}
-      </nav>
+      <nav className="tabbar" aria-label="Main" style={{ gridTemplateColumns: `repeat(${places.length}, 1fr)` }}>{links(true)}</nav>
     </>
   );
 }

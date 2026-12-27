@@ -1,25 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Bars, Card, DAYPART, ListenBrainzName, day, hour, n } from "../components/insights";
-import { Banner, Cover, Empty, ErrorState, Pill, Skeleton } from "../components/ui";
+import { BackLink, Banner, Cover, Empty, ErrorState, PageHead, Pill, Skeleton } from "../components/ui";
 import { ApiError, errorText, get, post } from "../lib/api";
-import { ago, useMe, usePlayerOn } from "../lib/hooks";
+import { ago, plural, useMe, usePlayerOn } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
+import { PlayButtons } from "../components/ServerActions";
+import { Play } from "../components/icons";
 import { useToast } from "../lib/toast";
 import type { Wrapped as W, WrappedMore, WrappedShare, WrappedTop, WrappedTrack, WrappedYear, WrappedYears } from "../lib/types";
-import { PlayButtons } from "./LibraryBrowse";
 import WrappedStory, { GENRE_TYPE } from "./WrappedStory";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function TrackList({ items, round = false }: { items: WrappedTrack[]; round?: boolean }) {
   return (
-    <ol className="list wr-list">
+    <ol className="list">
       {items.map((t, i) => (
-        <li key={`${t.title}-${t.artist}`} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+        <li key={`${t.title}-${t.artist}`} className="song ranked">
           <span className="ord">{i + 1}</span>
           <Cover src={t.cover_url} name={t.title} round={round} />
-          <div className="wrap"><div className="t">{t.title}</div><div className="s">{t.artist}</div></div>
-          <div className="row tight">{t.grabbed && <Pill kind="ok" title="Music Grabber filed this one">grabbed</Pill>}<span className="mono muted">{n(t.plays)}×</span></div>
+          <div className="wrap"><div className="t clamp2">{t.title}</div><div className="s">{t.artist}</div></div>
+          <div className="row tight">{t.grabbed && <Pill kind="ok" title="Music Grabber downloaded this one">Downloaded here</Pill>}<span className="muted small num">{plural(t.plays, "play")}</span></div>
         </li>
       ))}
     </ol>
@@ -29,7 +30,7 @@ function TrackList({ items, round = false }: { items: WrappedTrack[]; round?: bo
 const pc = (v: number) => `${Math.round(v * 100)}%`;
 const covers = (c: number) => (c < 0.95 ? <p className="wr-note">From the {pc(c)} of your plays MusicBrainz knows about.</p> : null);
 const ShareList = ({ items }: { items: WrappedShare[] }) => (
-  <ol className="wr-shares">{items.map((x) => <li key={x.name}><span className="clamp">{x.name}</span><span className="mono muted">{pc(x.share)}</span></li>)}</ol>
+  <ol className="wr-shares">{items.map((x) => <li key={x.name}><span className="clamp">{x.name}</span><span className="muted num">{pc(x.share)}</span></li>)}</ol>
 );
 
 /** The cards that need more than your listens: looked up once per year from ListenBrainz and MusicBrainz. */
@@ -37,16 +38,16 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
   const d = m.discoveries;
   return (
     <>
-      {m.enriching && <Card eyebrow="Still looking" wide><p className="muted">Looking up genres, release years, languages and places for your {year} plays. More cards appear here when that's done.</p></Card>}
+      {m.enriching && <Card title="Still looking" wide><p className="muted">Looking up genres, release years, languages and places for your {year} plays. More cards appear here when that's done.</p></Card>}
       {m.sonic && (
-        <Card eyebrow="Sonic age" tone="signal">
+        <Card title="Sonic age" tone="signal">
           <div className="wr-big sm">{m.sonic.age}</div>
           <p>Your music sounds like you were 18 in <b>{m.sonic.median_year}</b>: half your plays came out before then. Mostly the {m.sonic.decades[0]?.name}; the oldest from {m.sonic.oldest}.</p>
           {covers(m.sonic.coverage)}
         </Card>
       )}
       {m.genres && (
-        <Card eyebrow="Genres">
+        <Card title="Genres">
           <div className="wr-big sm">{n(m.genres.count)}</div>
           <p>genres. You're <b>{GENRE_TYPE[m.genres.type][0]}</b>: {GENRE_TYPE[m.genres.type][1]}.</p>
           <ShareList items={m.genres.top} />
@@ -54,7 +55,7 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
         </Card>
       )}
       {m.languages && (
-        <Card eyebrow="Languages">
+        <Card title="Languages">
           <div className="wr-big sm">{n(m.languages.count)}</div>
           <p>{m.languages.count === 1 ? "language" : "languages"} in your most played albums{m.languages.instrumental_share >= 0.05 ? `, and ${pc(m.languages.instrumental_share)} with no words at all` : ""}.</p>
           <ShareList items={m.languages.top} />
@@ -62,7 +63,7 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
         </Card>
       )}
       {m.places && (
-        <Card eyebrow="Where your music is from" tone="ink">
+        <Card title="Where your music is from" tone="ink">
           <h2 className="wr-name">{m.places.top[0]?.name}</h2>
           <p>{pc(m.places.top[0]?.share ?? 0)} of your artists' plays came from there, out of {n(m.places.count)} places in all.</p>
           <ShareList items={m.places.top.slice(1)} />
@@ -70,7 +71,7 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
         </Card>
       )}
       {d && (
-        <Card eyebrow="Discoveries">
+        <Card title="Discoveries">
           {d.pending ? <p className="muted">Reading your earlier years from ListenBrainz to see who was new ({d.years_left} to go)…</p> : (
             <>
               <div className="wr-big sm">{n(d.new_artists)}</div>
@@ -81,7 +82,7 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
         </Card>
       )}
       {m.sessions && (
-        <Card eyebrow="Listening sessions">
+        <Card title="Listening sessions">
           <div className="wr-big sm">{n(m.sessions.longest_minutes)}</div>
           <p>minutes without a break on {day(m.sessions.longest_date)} ({n(m.sessions.longest_plays)} plays): your longest session.</p>
           <dl className="kv wr-kv">
@@ -91,7 +92,7 @@ function More({ m, year }: { m: WrappedMore; year: number }) {
         </Card>
       )}
       {m.soulmate && (
-        <Card eyebrow="A song from your soulmate" tone="signal">
+        <Card title="A song from your soulmate" tone="signal">
           <h2 className="wr-name">{m.soulmate.title}</h2>
           <p className="ink2">{m.soulmate.artist}</p>
           <p><a href={`https://listenbrainz.org/user/${encodeURIComponent(m.soulmate.user_name)}/`} target="_blank" rel="noreferrer">{m.soulmate.user_name}</a>, your closest listener on ListenBrainz, played it {m.soulmate.plays ? `${n(m.soulmate.plays)} times` : "a lot"}. You didn't play it once.</p>
@@ -110,8 +111,8 @@ function TopPlaylist({ year }: { year: number }) {
   const on = usePlayerOn();
   const m = useMusic();
   const q = useQuery({ queryKey: ["wrapped-top", year], queryFn: () => get<WrappedTop>(`/api/wrapped/${year}/top-tracks?n=${TOP_N}`) });
-  if (q.isLoading) return <Card eyebrow={`Your top ${TOP_N}`} wide><Skeleton rows={2} /></Card>;
-  if (q.isError) return <Card eyebrow={`Your top ${TOP_N}`} wide><ErrorState error={q.error} retry={() => q.refetch()} /></Card>;
+  if (q.isLoading) return <Card title={`Your top ${TOP_N}`} wide><Skeleton rows={2} /></Card>;
+  if (q.isError) return <Card title={`Your top ${TOP_N}`} wide><ErrorState error={q.error} retry={() => q.refetch()} /></Card>;
   const d = q.data!;
   if (d.state !== "ready" || !d.tracks.length) return null;
   const playable = d.tracks.filter((t) => t.play).map((t): PlayTrack => ({ ...t.play!, cover_url: t.play!.cover_url || t.cover_url || undefined }));
@@ -119,21 +120,21 @@ function TopPlaylist({ year }: { year: number }) {
   const total = d.tracks.length;
   const playing = m.current?.path;
   return (
-    <Card eyebrow={`Your top ${total}`} wide>
-      <p>{d.found === total ? <>All {total} of your most played {year} tracks are in your library.</>
-        : <><b>{n(d.found)}</b> of your {total} most played {year} tracks are in your library.</>}</p>
-      {d.found > 0 && (on ? <PlayButtons label={`your top ${total} of ${year}`} load={async () => playable} />
+    <Card title={`Your top ${total}`} wide>
+      <p>{d.found === total ? <>All {total} of your most played {year} songs are in your library.</>
+        : <><b>{n(d.found)}</b> of your {total} most played {year} songs are in your library.</>}</p>
+      {d.found > 0 && (on ? <div className="row tight" style={{ marginTop: 12 }}><PlayButtons label={`your top ${total} of ${year}`} load={async () => playable} /></div>
         : <p className="wr-note">Playing them here needs a Navidrome server: add your login in <Link to="/account">Account</Link>.</p>)}
       {missing.length > 0 && (
         <>
-          <h3 style={{ margin: "14px 0 2px" }}>Not in your library ({missing.length})</h3>
-          <p className="wr-note">Deleted, never grabbed, or only ever streamed. Find them to queue them again.</p>
-          <ol className="list wr-list" aria-label="Missing from your library">
+          <h3 style={{ marginTop: 18 }}>Not in your library ({missing.length})</h3>
+          <p className="wr-note">Find them to download them.</p>
+          <ol className="list" aria-label="Missing from your library">
             {missing.map((t) => (
-              <li key={t.rank} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+              <li key={t.rank} className="song ranked">
                 <span className="ord">{t.rank}</span>
                 <Cover src={t.cover_url} name={t.title} />
-                <div className="wrap"><div className="t">{t.title}</div><div className="s">{t.artist} · {n(t.plays)}×</div></div>
+                <div className="wrap"><div className="t clamp2">{t.title}</div><div className="s"><span>{t.artist}</span><span>{plural(t.plays, "play")}</span></div></div>
                 <Link className="btn sm" to={findIt(t)} aria-label={`Find ${t.title}`}>Find it</Link>
               </li>))}
           </ol>
@@ -142,15 +143,15 @@ function TopPlaylist({ year }: { year: number }) {
       {d.found > 0 && (
         <details style={{ marginTop: 12 }}>
           <summary>All {total}</summary>
-          <ol className="list wr-list">
+          <ol className="list">
             {d.tracks.map((t) => {
               const at = t.play ? playable.findIndex((p) => p.path === t.play!.path) : -1;
-              const label = <div className="wrap"><div className="t" style={playing && playing === t.play?.path ? { color: "var(--signal)" } : undefined}>{t.title}</div><div className="s">{t.artist}</div></div>;
+              const label = <div className="wrap"><div className="t" style={playing && playing === t.play?.path ? { color: "var(--have)" } : undefined}>{t.title}</div><div className="s">{t.artist}</div></div>;
               return (
-                <li key={t.rank} className="item" style={{ gridTemplateColumns: "28px 1fr auto" }}>
+                <li key={t.rank} className="song">
                   <span className="ord">{t.rank}</span>
-                  {on && at >= 0 ? <button className="qjump" aria-label={`Play ${t.title}`} onClick={() => m.play(playable, at)}>{label}</button> : label}
-                  {t.play ? <span className="mono muted">{n(t.plays)}×</span> : <Pill kind="mute" title="Not in your library">missing</Pill>}
+                  {on && at >= 0 ? <button className="playt" aria-label={`Play ${t.title}`} onClick={() => m.play(playable, at)}>{label}</button> : label}
+                  {t.play ? <span className="muted small num">{plural(t.plays, "play")}</span> : <Pill kind="mute" title="Not in your library">Missing</Pill>}
                 </li>);
             })}
           </ol>
@@ -168,7 +169,7 @@ function Social({ w }: { w: W }) {
   return (
     <>
       {s.fan && (
-        <Card eyebrow="Biggest fan" tone="signal">
+        <Card title="Biggest fan" tone="signal">
           <div className="wr-big sm">{s.fan.rank ? `#${s.fan.rank}` : `${Math.round((s.fan.share ?? 0) * 100)}%`}</div>
           <p>{s.fan.rank
             ? <>You were <b>{s.fan.name}</b>'s number {s.fan.rank} listener on ListenBrainz {when(s.fan.range, w.year)}, out of {n(s.fan.listeners)}.</>
@@ -176,7 +177,7 @@ function Social({ w }: { w: W }) {
         </Card>
       )}
       {(s.household.length > 0 || s.similar_users.length > 0) && (
-        <Card eyebrow="Taste twins">
+        <Card title="Taste twins">
           {s.household.map((m) => (
             <p key={m.account}><b>{m.account}</b>: {Math.round(m.similarity * 100)}% alike{m.shared.length ? `, you both played ${m.shared.join(", ")}` : ""}.</p>))}
           {s.similar_users.length > 0 && <p className="muted">On ListenBrainz: {s.similar_users.map((u, i) => (
@@ -193,16 +194,16 @@ function Story({ w }: { w: W }) {
   const late = w.first_day && !w.first_day.endsWith("-01-01") && w.first_day > `${w.year}-01-07`;
   return (
     <div className="wr-cards">
-      <Card eyebrow={`${w.year} in minutes`} tone="ink" wide>
+      <Card title={`${w.year} in minutes`} tone="ink" wide>
         <div className="wr-big">{n(w.minutes)}</div>
-        <p>minutes of music{w.minutes_estimated ? " (about: some plays had no length)" : ""}, {n(w.total_listens)} plays of {n(w.tracks)} tracks by {n(w.artists)} artists, on {n(w.days_listened)} days.</p>
+        <p>minutes of music{w.minutes_estimated ? " (about: some plays had no length)" : ""}, {n(w.total_listens)} plays of {n(w.tracks)} songs by {n(w.artists)} artists, on {n(w.days_listened)} days.</p>
         {late && <p className="wr-note">Counting from {day(w.first_day)}, the first play ListenBrainz has for {w.year}.</p>}
       </Card>
 
       {lead && (
-        <Card eyebrow="Your artist of the year" tone="signal">
+        <Card title="Your artist of the year" tone="signal">
           <div className="wr-spot">
-            <Cover src={lead.image_url} name={lead.name} size="lg" round />
+            <Cover src={lead.image_url} name={lead.name} round size="lg" />
             <div>
               <h2 className="wr-name">{lead.dz_id ? <Link to={`/artist/${lead.dz_id}`}>{lead.name}</Link> : lead.name}</h2>
               <p>{n(lead.plays)} plays, {n(lead.minutes)} minutes.</p>
@@ -214,7 +215,7 @@ function Story({ w }: { w: W }) {
       <Social w={w} />
 
       {w.on_repeat && (
-        <Card eyebrow="On repeat">
+        <Card title="On repeat">
           <h2 className="wr-name">{w.on_repeat.title}</h2>
           <p className="ink2">{w.on_repeat.artist}</p>
           <p>{n(w.on_repeat.plays)} times on {day(w.on_repeat.date)}.</p>
@@ -222,58 +223,58 @@ function Story({ w }: { w: W }) {
       )}
 
       {!!w.top_artists?.length && (
-        <Card eyebrow="Top artists" wide>
-          <ol className="list wr-list">
+        <Card title="Top artists" wide>
+          <ol className="list">
             {w.top_artists.map((a, i) => (
-              <li key={a.name} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+              <li key={a.name} className="song ranked">
                 <span className="ord">{i + 1}</span><Cover src={a.image_url} name={a.name} round />
                 <div className="t wrap">{a.dz_id ? <Link to={`/artist/${a.dz_id}`}>{a.name}</Link> : a.name}</div>
-                <span className="mono muted">{n(a.plays)}×</span>
+                <span className="muted small num">{plural(a.plays, "play")}</span>
               </li>))}
           </ol>
         </Card>
       )}
 
-      {!!w.top_tracks?.length && <Card eyebrow="Top tracks" wide><TrackList items={w.top_tracks} /></Card>}
+      {!!w.top_tracks?.length && <Card title="Top songs" wide><TrackList items={w.top_tracks} /></Card>}
 
       {!!w.top_tracks?.length && <TopPlaylist year={w.year} />}
 
       {!!w.top_albums?.length && (
-        <Card eyebrow="Top albums" wide>
+        <Card title="Top albums" wide>
           <div className="grid">{w.top_albums.map((a) => (
-            <div key={`${a.title}-${a.artist}`} className="tile"><Cover src={a.cover_url} name={a.title} size="xl" /><div><div className="tn">{a.title}</div><div className="ts">{a.artist} · {n(a.plays)} plays</div></div></div>))}
+            <div key={`${a.title}-${a.artist}`} className="tile"><Cover src={a.cover_url} name={a.title} size="xl" /><div style={{ marginTop: 9 }}><div className="tn clamp2">{a.title}</div><div className="ts">{a.artist}</div><div className="ts">{plural(a.plays, "play")}</div></div></div>))}
           </div>
         </Card>
       )}
 
       {w.months && (
-        <Card eyebrow="Month by month" wide>
+        <Card title="Month by month" wide>
           <Bars values={w.months} labels={MONTHS} mark={peakMonth} />
           {peakMonth >= 0 && <p>Your biggest month was <b>{new Date(2000, peakMonth, 1).toLocaleDateString("en-GB", { month: "long" })}</b>.</p>}
         </Card>
       )}
 
       {w.hours && (
-        <Card eyebrow="When you listen">
+        <Card title="When you listen">
           <Bars values={w.hours} labels={w.hours.map((_, h) => (h % 6 === 0 ? String(h) : ""))} mark={w.peak_hour} />
           <p>You are {DAYPART[w.daypart ?? ""] ?? "a listener"}: most plays around {hour(w.peak_hour)}, and on {w.peak_weekday}s.</p>
         </Card>
       )}
 
-      <Card eyebrow="Small records">
+      <Card title="Small records">
         <dl className="kv wr-kv">
           {w.streak && <><dt>Longest streak</dt><dd>{n(w.streak.days)} days in a row{w.streak.days > 1 ? ` (${day(w.streak.start)} to ${day(w.streak.end)})` : ""}</dd></>}
           {w.busiest_day && <><dt>Busiest day</dt><dd>{day(w.busiest_day.date)}, {n(w.busiest_day.plays)} plays</dd></>}
-          {w.first_listen && <><dt>First play</dt><dd>{w.first_listen.title} <span className="muted">· {w.first_listen.artist}</span></dd></>}
+          {w.first_listen && <><dt>First play</dt><dd>{w.first_listen.title} by {w.first_listen.artist}</dd></>}
           <dt>Albums</dt><dd>{n(w.albums)} different ones</dd>
         </dl>
       </Card>
 
       {w.more && <More m={w.more} year={w.year} />}
 
-      <Card eyebrow="Music Grabber's part" tone="ink">
+      <Card title="Music Grabber's part" tone="ink">
         <div className="wr-big sm">{n(w.grabber.filed)}</div>
-        <p>tracks filed in {w.year}. You played tracks it grabbed {n(w.grabber.plays)} times ({n(w.grabber.tracks)} different ones){w.grabber.top_tracks ? `, and ${w.grabber.top_tracks} of your top ${w.top_tracks?.length ?? 10} came through it` : ""}.</p>
+        <p>songs downloaded in {w.year}. You played songs it downloaded {n(w.grabber.plays)} times ({n(w.grabber.tracks)} different ones){w.grabber.top_tracks ? `, and ${w.grabber.top_tracks} of your top ${w.top_tracks?.length ?? 10} came through it` : ""}.</p>
       </Card>
     </div>
   );
@@ -307,18 +308,18 @@ function YearView({ year }: { year: number }) {
   const d = q.data!;
   if (d.state === "error") return <Banner kind="err" action={<button className="btn sm" onClick={() => refresh.mutate()}>Try again</button>}>ListenBrainz: {d.error}</Banner>;
   if (d.state === "fetching")
-    return <div className="wr-fetch" aria-busy="true"><h2>Reading {year} from ListenBrainz…</h2><p className="muted mono">{n(d.fetched)} plays so far. ListenBrainz hands them out a thousand a second, so a busy year takes a minute.</p><Skeleton rows={3} /></div>;
+    return <div className="wr-fetch" aria-busy="true"><h2>Reading {year} from ListenBrainz…</h2><p className="muted num">{n(d.fetched)} plays so far. ListenBrainz hands them out a thousand a second, so a busy year takes a minute.</p><Skeleton rows={3} /></div>;
   const w = d.wrapped!;
   return (
     <>
-      <div className="row" style={{ justifyContent: "space-between", margin: "4px 0 16px" }}>
-        <span className="muted mono">{d.refreshing ? "Updating from ListenBrainz…" : d.updated_at ? `Read from ListenBrainz ${ago(d.updated_at)}` : ""}{d.error ? ` · last update failed: ${d.error}` : ""}</span>
+      <div className="row between" style={{ marginBottom: 16 }}>
+        <span className="muted num">{d.refreshing ? "Updating from ListenBrainz…" : d.updated_at ? `Read from ListenBrainz ${ago(d.updated_at)}` : ""}{d.error ? `. The last update failed: ${d.error}` : ""}</span>
         <button className="btn sm" onClick={() => refresh.mutate()} disabled={refresh.isPending || d.refreshing}>Refresh</button>
       </div>
       {w.total_listens === 0
         ? <Empty title={`No plays in ${year}`}>ListenBrainz has nothing for <b>{d.listenbrainz_user}</b> that year. Plays from BPM Tagger or Navidrome show up once they are sent to ListenBrainz.</Empty>
         : <>
-          <button className="btn primary wr-play" onClick={() => nav(`/wrapped/${year}/story`)}>▶ Play your {year}</button>
+          <button className="btn have wr-play" onClick={() => nav(`/wrapped/${year}/story`)}><Play />Play your {year}</button>
           <Story w={w} />
           {story && <WrappedStory w={w} onClose={() => nav(`/wrapped/${year}`, { replace: true })} />}
         </>}
@@ -336,20 +337,17 @@ export default function Wrapped() {
   if (param && y && !y.years.includes(Number(param)) && y.listenbrainz_user) return <Navigate to="/wrapped" replace />;
   return (
     <>
-      <section className="hero">
-        <div className="eyebrow">Wrapped</div>
-        <h1>{year ? `Your ${year},` : "Your year,"}<br />played back.</h1>
-        <p>What you listened to, read from your <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a> history. This year's opens on 1 December; earlier years are always here.</p>
-        <p><Link to="/me">‹ Your page</Link></p>
-      </section>
+      <BackLink />
+      <PageHead title={year ? `Your ${year}` : "Wrapped"}>
+        What you listened to, read from your <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a> history.</PageHead>
       {via === "token" && <Banner kind="warn">You are signed in with the shared API token, which has no ListenBrainz name. Sign in with an account.</Banner>}
       {years.isLoading && <Skeleton rows={3} />}
       {years.isError && (years.error instanceof ApiError && years.error.code === "listenbrainz_user_unknown"
-        ? <div style={{ maxWidth: 560 }}><Banner kind="err">ListenBrainz has no user called <b>{me.data?.user.prefs.listenbrainz_user}</b>. Check the spelling.</Banner>
+        ? <div className="form"><Banner kind="err">ListenBrainz has no user called <b>{me.data?.user.prefs.listenbrainz_user}</b>. Check the spelling.</Banner>
           <ListenBrainzName key={me.data?.user.prefs.listenbrainz_user} current={me.data?.user.prefs.listenbrainz_user} /></div>
         : <ErrorState error={years.error} retry={() => years.refetch()} />)}
       {y && !y.listenbrainz_user && via !== "token" && (
-        <div style={{ maxWidth: 560 }}>
+        <div className="form">
           <p>Tell Music Grabber whose listens to read. ListenBrainz listens are public, so the user name is enough: no password or token.</p>
           <ListenBrainzName />
         </div>
@@ -357,13 +355,13 @@ export default function Wrapped() {
       {y?.listenbrainz_user && (
         <>
           {y.years.length > 1 && (
-            <nav className="seg wr-years" aria-label="Year">
-              {y.years.map((v) => <Link key={v} to={`/wrapped/${v}`} className={v === year ? "on" : ""} aria-current={v === year ? "page" : undefined}>{v}</Link>)}
+            <nav className="chips wr-years" aria-label="Year">
+              {y.years.map((v) => <Link key={v} to={`/wrapped/${v}`} className="chip text" aria-current={v === year ? "page" : undefined}>{v}</Link>)}
             </nav>
           )}
           {!y.current_open && <p className="muted">Your {y.current_year} Wrapped opens on {day(y.current_opens)}.</p>}
           {year ? <YearView key={year} year={year} /> : <Empty title="Nothing to wrap yet">ListenBrainz has no plays for <b>{y.listenbrainz_user}</b> in an earlier year.</Empty>}
-          <p className="muted" style={{ margin: "30px 0 70px" }}>Reading <b>{y.listenbrainz_user}</b> on ListenBrainz. <Link to="/account">Change it in Account</Link>.</p>
+          <p className="muted" style={{ marginTop: 30 }}>Reading <b>{y.listenbrainz_user}</b> on ListenBrainz. <Link to="/account">Change it in Account</Link>.</p>
         </>
       )}
     </>

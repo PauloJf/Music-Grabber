@@ -416,7 +416,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, [queue, index]);
   const resumeElsewhere = useCallback(async () => {
     const r = await get<ServerQueue>("/api/player/queue");
-    if (!r.tracks.length || r.index < 0) { toast.push({ kind: "info", text: "Your music server has no queue to carry on with" }); return; }
+    if (!r.tracks.length || r.index < 0) { toast.push({ kind: "info", text: "Your music server has no play queue to carry on with" }); return; }
     adopt(r);
     setPlayId((n) => n + 1);                                             // plays from where it was (resumeAt)
     toast.push({ kind: "ok", text: `Carrying on from ${r.changed_by || "your music server"}${r.missing ? ` (${r.missing} not in your library left out)` : ""}` });
@@ -493,7 +493,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     setQueue((q) => [...q, ...tracks]);
     setOriginal((o) => (o ? [...o, ...tracks] : o));
     if (state.current.index < 0) go(state.current.queue.length);              // nothing was playing: start here
-    toast.push({ kind: "ok", text: tracks.length === 1 ? `Added “${tracks[0].title}” to the queue` : `Added ${tracks.length} tracks to the queue` });
+    toast.push({ kind: "ok", text: tracks.length === 1 ? `Added “${tracks[0].title}” to the play queue` : `Added ${tracks.length} songs to the play queue` });
   }, [go, toast]);
 
   const toggle = useCallback(() => {
@@ -518,7 +518,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     if (i < 0) { play(tracks); return; }
     setQueue((q) => [...q.slice(0, i + 1), ...tracks, ...q.slice(i + 1)]);
     setOriginal((o) => (o ? [...o, ...tracks] : o));
-    toast.push({ kind: "ok", text: tracks.length === 1 ? `“${tracks[0].title}” plays next` : `${tracks.length} tracks play next` });
+    toast.push({ kind: "ok", text: tracks.length === 1 ? `“${tracks[0].title}” plays next` : `${tracks.length} songs play next` });
   }, [play, toast]);
 
   const setShuffle = useCallback((on: boolean) => {
@@ -537,7 +537,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   const shuffleAll = useCallback(async () => {
     const { tracks } = await get<{ tracks: PlayTrack[] }>(`/api/player/random?n=${BATCH}`);
-    if (!tracks.length) { toast.push({ kind: "info", text: "The library index is empty" }); return; }
+    if (!tracks.length) { toast.push({ kind: "info", text: "Your library is empty" }); return; }
     play(tracks);
     setOriginal(null);
     setRefill(true);

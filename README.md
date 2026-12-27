@@ -5,7 +5,7 @@
 Music Grabber looks at what you already own, finds what's missing, downloads it (Deezer through
 your own account, then YouTube), converts everything to one format, tags it and files it in your
 music folder. It is a standalone companion to a [Navidrome](https://www.navidrome.org/) library,
-with a web UI (search, queue songs, an inbox for ambiguous matches, live progress), a CLI and
+with a web UI (find songs, download them, complete albums, play your library), a CLI and
 a JSON API, plus accounts with a login page.
 
 ## Where it comes from
@@ -66,7 +66,7 @@ Details: [`docs/provenance.md`](docs/provenance.md) (exactly what moved and how)
 3. **Download.** Missing tracks are queued. Providers run in `PROVIDER_ORDER`: Deezer via
    [streamrip](https://github.com/nathom/streamrip) with your ARL, then yt-dlp. A candidate scoring
    above `AUTO_ACCEPT_THRESHOLD` (or matching the ISRC) downloads at once; anything ambiguous waits
-   in the **inbox** and pings you on ntfy.
+   in the **inbox** (*To review* in the web UI) and pings you on ntfy.
 4. **Finish.** ffmpeg transcodes to one `OUTPUT_FORMAT`, tags and cover art are written, and the
    file is filed by `PATH_TEMPLATE` atomically (written under a `.part` name, then renamed) and
    recorded in the ledger. Optional post-import hooks then tell Mediarium or Navidrome.
@@ -171,24 +171,25 @@ item in the web UI.
 ### Web UI
 
 With `API_TOKEN` set, the same process serves the app at `http://host:8099/`. It is built for a phone
-first (tab bar, thumb-sized targets, safe areas) and works as well on a desktop.
+first and works as well on a desktop, for two things: finding music you don't have, and playing what you have.
 
-- **Discover**: search for songs, artists and albums (search as you type, recent searches,
-  `/` to focus). Open an **artist** (popular tracks, albums vs singles and EPs with how much of each you already have, related artists) or an
-  **album** (track list, select some or queue what's missing). Every song shows its state live:
-  *Queue*, *Queued*, a progress ring while it downloads, *In library*, *Needs you*, or *Failed* with a
-  retry. Preview 30 seconds before you decide.
-- **Instant feedback**: pressing *Queue* flips the row at once, a toast confirms (with **Undo**), a
-  floating activity button shows what's running, and you get a toast when a download finishes or fails.
-- **Queue**: Now / Up next / Failed / Finished, retry, cancel, move to front, per-item event log.
-- **Inbox**: ambiguous matches with scored candidates: hear 30 seconds of each (and of the original), then download one, search again, or skip.
-- **Library**: watched Spotify playlists with coverage, sync, queue missing, tracks by status.
-  Album covers are the pictures embedded in your files (cached thumbnails; a Deezer cover or a letter when a file has none).
-  Switch between **Playlists / Artists / Albums / Tracks**: browse what you own by artist and album (read-only pages with the
-  tracks you have, linking across to Deezer to see and queue the rest), or the flat *Tracks* list, where **Related** on a row
-  jumps to its local artist and album and to its Deezer artist, album and "fans also like".
+- **Home**: play again what you played lately, get the songs missing from albums you started, new releases, and
+  artists and songs to try.
+- **Search**: songs, artists and albums as you type (`/` from anywhere). What you already have comes first, ready to
+  play; the rest you can hear for 30 seconds and download. Each song shows where it is: *Download*, *Waiting*, a ring
+  while it downloads, a check when it is yours, *To review*, or a way to try again.
+- **Albums and artists**: an album page has the whole album, the songs you have to play and the ones you don't to
+  download, with one button for all that is missing. An artist page shows what is yours and everything they released.
+- **Library**: your albums, artists and songs, with *Shuffle all*. With a music server connected, also its playlists,
+  favourites, genres, radio and shared links. Covers are the pictures embedded in your files (cached thumbnails; the
+  catalogue's cover or a letter when a file has none).
+- **Downloads**: what is downloading, waiting, failed and finished: cancel, try again, download first, details.
+  *To review* holds the uncertain matches with their scores: hear 30 seconds of each (and of the original), then
+  download one, search again, or skip. *Spotify playlists* shows how much of each you have and downloads the rest.
 - **Settings**: Spotify, Deezer ARL (with a test button), ntfy, formats, thresholds, path template
   with a live example; changes apply without a restart.
+
+The rules it is built by are in [docs/ui.md](docs/ui.md).
 
 Cover art and previews come from the catalogue's servers (Deezer's; Cover Art Archive and iTunes when the open
 catalogue is used), the only external hosts the page may contact; strict CSP otherwise. It signs in with a username and password (the session is kept on that device until Sign out or 14 days unused; an API-token sign-in lasts for the tab only). The Docker image
@@ -260,7 +261,7 @@ curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json"   -d '{
   can read any request, since `already_queued` hands out ids another caller filed.
 - `GET /api/v1/requests?ids=1,2,3`: the same for up to 200 requests at once (unknown ids are left out).
 - `GET /api/v1/library/has?isrc=...` (or `title` + `artist`): `{"have": true|false}`.
-- `GET /api/v1/search?q=&type=track|artist|album`, `/artist/<id>`, `/album/<id>`: the Discover data.
+- `GET /api/v1/search?q=&type=track|artist|album`, `/artist/<id>`, `/album/<id>`: the Search data.
 - `GET /api/v1/stats` (scope `stats`): flat JSON for a dashboard such as Glance's `custom-api` widget, see
   [Stats for dashboards](#stats-for-dashboards).
 - `GET /api/v1/suggestions` (`songs`, `artists` and `gaps`, each empty when its switch is off) and
@@ -330,14 +331,14 @@ user, never cached. Calendar windows use Europe/Lisbon (weeks start on Monday); 
 Off by default. With `RELEASES_ENABLED=true` a background job (first pass about a minute after start,
 then every `RELEASES_REFRESH_HOURS`) looks at **your artists**: library artists with at least 3 tracks,
 artists with at least 2 tracks on a watched playlist, and the artists you **follow**. It finds each one on
-Deezer, reads their albums, singles and EPs, and the **New releases** page (link on Discover) lists what came
-out in the last 90 days, newest first. Queue a whole album from its page as usual.
+Deezer, reads their albums, singles and EPs, and the **New releases** page (from Home or Search) lists what came
+out in the last 90 days, newest first. Download a whole album from its page as usual.
 
 - **Matching is careful.** A track's ISRC names its Deezer artist exactly; failing that, a name search is
   accepted only when the name is equal (with the most fans winning among namesakes). Anything less sure is
   left out and re-tried after 30 days, never guessed. A big library is worked through a few dozen artists
   per pass; the page says how many are matched.
-- **Hide and follow are per account.** *Hide artist* and *Not interested* (one release) take things off your
+- **Hide and follow are per account.** *Hide* an artist and *Not interested* (one release), in the menu of each, take things off your
   page only; a *Hidden* list brings them back. *Follow new releases* on an artist's page adds an artist you
   do not own. The shared API token acts as one extra user.
 - **Photos and covers for the whole library.** The same pass matches the artists that are too small for New releases (fewer
@@ -349,16 +350,16 @@ out in the last 90 days, newest first. Queue a whole album from its page as usua
 - `python -m music_grabber releases [list|refresh]` and `GET /api/releases` do the same from a script;
   `POST /api/releases/refresh` (administrators) checks now.
 
-**For you** (the same background pass, its own page) adds three lists, each with its own switch:
+**Home** (the same background pass) adds three lists, each with its own switch:
 
 - **Songs to try** (up to 60, picked once a day for each account): with a ListenBrainz name, its *Weekly Exploration*
   playlist or recommendations of songs you have not played, matched on Deezer by exact artist and title or left out;
   mixed with Deezer's radio of the artists you play and like most. At most two per artist, nothing you own.
 
-- **Albums you're missing**: albums by artists you own (3+ tracks) that nothing in your library matches, or
+- **Finish these albums**, and **albums you're missing**: albums by artists you own (3+ tracks) that nothing in your library matches, or
   that you own at most half of when Deezer gives the album's length ("you have 2 of 10"). A deluxe edition
   counts as the album; singles and EPs are not suggested. Up to 5 per artist; the artists you play and like most come first.
-- **Artists you may like**: Deezer's "fans also like" lists for your top 30 artists. Artists you own, play often, follow, hid
+- **Artists to try**: Deezer's "fans also like" lists for your top 30 artists. Artists you own, play often, follow, hid
   or dismissed never appear; each tile says who it is "because" of, and whether you play, like, have or follow them.
   Artists you play a lot but have nothing of are listed on their own.
 
@@ -385,7 +386,7 @@ iTunes; Spotify for artist photos); nothing else leaves the server.
   The first time it is switched on, everything already known is marked as announced without a ping; a release
   older than 30 days when found is never announced. It is one shared topic, so per-account hides do not apply
   to it, and it is best effort (a failed ping is logged, not retried).
-- Per account, like the releases: *Not interested* on a tile, *Hide artist*, and *Hide from suggestions* on an
+- Per account, like the releases: *Not interested* and *No suggestions* in a tile's menu, and *Hide from suggestions* on an
   artist's page; a *Hidden suggestions* list undoes them. Nothing here ever downloads on its own.
 
 ## Listening to your library
@@ -393,8 +394,8 @@ iTunes; Spotify for artist photos); nothing else leaves the server.
 The web UI can play your own library through your Subsonic server, Navidrome:
 
 - **Play** an album or an artist (their own albums newest first, then what they appear on), **Shuffle** either,
-  **Add to queue**, tap a track to play from there, or **Shuffle all** (next to the Library tabs) for the whole
-  library in random order, fetched 100 at a time as it plays. A player bar sits above the tabs with the queue
+  **Add to play queue**, tap a song to play from there, or **Shuffle all** (on the Library pages) for the whole
+  library in random order, fetched 100 at a time as it plays. A player bar stays at the bottom with the play queue
   (jump, remove, clear), and the lock screen and headphone buttons work on a phone.
 - **Full screen**: tap the track in the player bar for a large cover, the credited artists, album and year (links into
   the library), and the lyrics (synced ones follow the song; tap a line to jump there) or what plays next. Lyrics come
@@ -482,7 +483,7 @@ nothing is ever written to ListenBrainz. Plays from BPM Tagger (its own ListenBr
 - **Your top 50:** the year's 50 most played tracks, matched to your library the same way the grabber checks what you
   have (ISRC, then a fuzzy score on artist, title, album and length). Play, shuffle or queue the ones you have with the
   library player; the ones that aren't there (deleted, never grabbed, or only ever streamed) are listed with a link to
-  find them in Discover and queue them again.
+  find them in Search and download them again.
 - **How:** the first visit to a year reads that year's listens into the database (`lb_listens`), 1000 per request and at
   most one request a second, as ListenBrainz asks. The numbers are computed from that copy on each visit. The current
   year is topped up at most every 30 minutes and re-read in full once a day (so a backfill of older plays shows up and
@@ -581,7 +582,7 @@ two-factor; prefer `intake` with the watcher.
 account, and a file Music Grabber drops in has no owner there. In **Settings → Connections → BPM Tagger**
 (or with `BPM_TAGGER_URL` and `BPM_TAGGER_API_KEY`), give the BPM Tagger address and an API key with the
 `ingest` scope, made in its Settings → Integrations → API keys (BPM Tagger 2.24.0 or later); *Test* checks
-them before you save. From then on, what a person queues (Browse, Discover, new releases) also joins
+them before you save. From then on, what a person downloads (Search, albums, new releases) also joins
 their library on BPM Tagger, including songs the library already had. Which BPM Tagger account is theirs:
 
 - the one an administrator picks for them on **Settings → People** (*BPM Tagger account*), else
@@ -704,8 +705,8 @@ Decided, not forgotten (the questions are in [`docs/plans/extraction.md`](docs/p
 - **A "scan just these files" trigger in BPM Tagger.** `ANALYSIS=api` can only start a full-library
   scan (and not with admin two-factor). The supported setup is BPM Tagger in watch mode with
   `ANALYSIS=intake`; Music Grabber then reads back the BPM and loudness BPM Tagger wrote.
-- **BPM Tagger's old Suggestions page**, as such. Since 1.1 the *For you* page (albums you're missing, artists you may
-  like) and *New releases* replace it; see [New releases and suggestions](#new-releases-and-suggestions).
+- **BPM Tagger's old Suggestions page**, as such. Since 1.1 *Home* (albums you're missing, artists to
+  try) and *New releases* replace it; see [New releases and suggestions](#new-releases-and-suggestions).
 - **A verified Mediarium contract.** The scan hook treats any 2xx answer from `POST /api/music/import/scan`
   as success and does not read the body, and it uses the API key you give it as is.
 
@@ -717,13 +718,13 @@ Decided, not forgotten (the questions are in [`docs/plans/extraction.md`](docs/p
   failure and keeps the old cache, so a briefly unmounted share does not re-queue everything. If the
   index holds **no files at all** on an install that has grabbed or imported before, sync still
   matches but queues nothing by itself (`status` says so, and the log warns once): a wrong mount
-  must not turn a whole playlist into downloads. Fix the mount, or use *Queue missing* on the
+  must not turn a whole playlist into downloads. Fix the mount, or use *Download missing* on the
   playlist (`playlist queue-missing ID`) if the library really is empty.
 - **"Spotify is not connected".** Run `spotify-login`, or *Connect Spotify* in the UI. If Spotify
   complains about the redirect URI, it must match the dashboard entry exactly (see Spotify setup).
 - **"Deezer's catalogue isn't answering".** See [When Deezer closes its catalogue](#when-deezer-closes-its-catalogue).
 - **Deezer login failed ping.** The ARL expired. Set a fresh one; downloads use yt-dlp meanwhile.
-- **A track sits in the inbox.** The best match scored under `AUTO_ACCEPT_THRESHOLD`. Pick a
+- **A song waits in *To review* (the inbox).** The best match scored under `AUTO_ACCEPT_THRESHOLD`. Pick a
   candidate, search for something else, or skip it. Raising the threshold makes more go to the
   inbox; lowering it risks wrong files.
 - **BPM Tagger never tags the new files.** Check it is running in `watch` mode and that both

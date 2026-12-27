@@ -28,7 +28,8 @@ describe("new releases", () => {
     await screen.findByText("New Album");
     expect(screen.getByText(/2 of 3 artists matched/)).toBeTruthy();
     expect(screen.getByText(/530 of 685 artists matched, 400 with a photo/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Hide artist" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for New Album" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Hide Dua Lipa" }));
     await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ hide_releases: true, name: "Dua Lipa" }));
     fireEvent.click(screen.getByRole("button", { name: "Hidden artists and releases" }));
     await screen.findByText("Prince");

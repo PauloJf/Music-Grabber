@@ -1,76 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
-import { Cover, Empty, Eq, ErrorState, Pill, Skeleton, Tile } from "../components/ui";
-import { Pause, Play, Plus, X } from "../components/icons";
-import { ShareButton } from "../components/ServerActions";
+import { useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { AlbumTile } from "../components/albums";
+import { LibraryHead } from "../components/heads";
+import { Pause, Play } from "../components/icons";
+import Menu, { MenuItem } from "../components/Menu";
+import { OwnList, SongRow } from "../components/rows";
+import { PlayButtons } from "../components/ServerActions";
+import { PlayOnArt, Tile } from "../components/tiles";
+import { BackLink, Empty, EntityHead, ErrorState, PageHead, SectionHead, Skeleton, TileSkeleton } from "../components/ui";
 import { del, errorText, get, patch } from "../lib/api";
-import { ago, fmtDuration, showActiveTab, usePlayerOn } from "../lib/hooks";
-import { usePlayer } from "../lib/player";
+import { ago, fmtLong, plural, usePlayerEdit, usePlayerOn, useTitle } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
+import { artistPath } from "../lib/paths";
+import { usePlayer } from "../lib/player";
 import { useToast } from "../lib/toast";
 import type { Genre, NowPlayingEntry, ServerAlbum, ServerInfo, ServerPlaylist, ServerShare, ServerTrack, Starred, Station } from "../lib/types";
-import { BackLink } from "./Artist";
-import { PlayButtons, albumPath, artistPath } from "./LibraryBrowse";
-import { LibraryTabs } from "./Owned";
 
-// The Library's Listening pages: what your music server knows about your listening (recently added, played, most
-// played, top rated), your favourites, its genres and its playlists. The tracks play from your library as usual.
+// The Library's pages that come from your music server: what you played, added and rated, your favourites, its genres,
+// playlists, radio stations and shared links. The songs play from your library as usual.
 
 const enc = encodeURIComponent;
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const serverAlbumPath = (a: ServerAlbum) => (a.local ? albumPath(a.artist, a.title) : `/library/server/albums/${enc(a.id)}`);
-
-function ServerNav() {
-  const cls = ({ isActive }: { isActive: boolean }) => (isActive ? "on" : "");
-  return (
-    <nav className="seg tabs" ref={showActiveTab} aria-label="Listening" style={{ margin: "12px 0 4px" }}>
-      <NavLink to="/library/server" end className={cls}>Shelves</NavLink>
-      <NavLink to="/library/server/starred" className={cls}>Favourites</NavLink>
-      <NavLink to="/library/server/genres" className={cls}>Genres</NavLink>
-      <NavLink to="/library/server/playlists" className={cls}>Playlists</NavLink>
-      <NavLink to="/library/server/radio" className={cls}>Radio</NavLink>
-      <NavLink to="/library/server/shares" className={cls}>Shares</NavLink>
-    </nav>
-  );
-}
-
-function Head({ title, children }: { title: string; children: string }) {
-  return (
-    <>
-      <section className="hero" style={{ paddingBottom: 0 }}>
-        <div className="eyebrow">Library · your music server</div><h1>{title}</h1>
-        <p>{children}</p>
-      </section>
-      <LibraryTabs />
-      <ServerNav />
-    </>
-  );
-}
+const strip = (ts: ServerTrack[]): PlayTrack[] => ts.map(({ pos: _pos, ...t }) => t);
 
 /** The pages need the player (a Subsonic login): say how to turn it on instead of failing on every list. */
-function NeedsPlayer({ children }: { children: React.ReactNode }) {
+function Head({ children }: { children: ReactNode }) {
   const on = usePlayerOn();
-  if (!on) return <Empty title="Connect your music server">Add your Navidrome login in Account (or set NAVIDROME_URL, NAVIDROME_USER and NAVIDROME_PASS) to see your listening here.</Empty>;
-  return <>{children}</>;
+  return <><LibraryHead />{on ? children : <Empty title="Connect your music server">Add your Navidrome login in <Link to="/account">Account</Link> (or set NAVIDROME_URL, NAVIDROME_USER and NAVIDROME_PASS) to see this.</Empty>}</>;
 }
 
-const albumSub = (a: ServerAlbum) => [a.artist, a.year ? String(a.year) : "", a.play_count ? plural(a.play_count, "play") : ""].filter(Boolean).join(" · ");
-const AlbumTile = ({ a }: { a: ServerAlbum }) => (
-  <Tile to={serverAlbumPath(a)} cover={a.cover_url} title={a.title} sub={albumSub(a)} note={a.local ? undefined : <Pill kind="mute">not in the index</Pill>} />
-);
-
-const SHELVES: [string, string][] = [["recent", "Played lately"], ["newest", "Recently added"], ["frequent", "Most played"], ["highest", "Top rated"], ["random", "Something random"]];
+const SHELVES: [string, string][] = [["recent", "Played lately"], ["newest", "Added lately"], ["frequent", "Most played"], ["highest", "Top rated"], ["random", "Something random"]];
 
 function Shelf({ type, title }: { type: string; title: string }) {
   const res = useQuery({ queryKey: ["player-shelf", type], queryFn: () => get<{ albums: ServerAlbum[] }>(`/api/player/shelf?type=${type}&size=12`) });
   if (res.isSuccess && !res.data.albums.length) return null;
   return (
     <section>
-      <div className="sectionhead"><h2>{title}</h2></div>
-      {res.isLoading && <Skeleton rows={2} />}
+      <SectionHead title={title} />
+      {res.isLoading && <TileSkeleton />}
       {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
-      {res.isSuccess && <div className="grid">{res.data.albums.map((a) => <AlbumTile key={a.id} a={a} />)}</div>}
+      {res.isSuccess && <div className="shelf">{res.data.albums.map((a) => <AlbumTile key={a.id} server={a} />)}</div>}
     </section>
   );
 }
@@ -82,9 +51,9 @@ function ScanLine() {
   const sc = q.data?.scan;
   if (!sc) return null;
   return (
-    <p className="muted" style={{ margin: "10px 0 0", fontSize: 13 }} aria-live="polite">
+    <p className="muted small" style={{ marginTop: 34 }} aria-live="polite">
       {sc.scanning ? `Your music server is scanning the library${sc.count != null ? `: ${sc.count} files so far` : "…"}`
-        : sc.last_scan ? `Library last scanned ${ago(sc.last_scan)}${sc.count != null ? ` · ${sc.count} files` : ""}` : null}
+        : sc.last_scan ? `Your music server last scanned the library ${ago(sc.last_scan)}${sc.count != null ? ` and found ${sc.count} files` : ""}.` : null}
     </p>
   );
 }
@@ -97,19 +66,12 @@ function NowListening() {
   if (!list.length) return null;
   return (
     <section>
-      <div className="sectionhead"><h2>Listening now</h2></div>
-      <ul className="list nowlist">
+      <SectionHead title="Listening now" />
+      <ul className="list">
         {list.map((e, i) => (
-          <li key={`${e.user}:${i}`} className="item">
-            <Cover src={e.cover_url} name={e.album || e.title} />
-            <div style={{ minWidth: 0 }}>
-              <div className="t wrap">{e.title}</div>
-              <div className="s wrap">{[e.artist, e.album].filter(Boolean).join(" · ")}</div>
-              <div className="muted" style={{ fontSize: 12 }}>{e.user}{e.player ? ` on ${e.player}` : ""}{e.minutes_ago ? `, ${e.minutes_ago} min ago` : ", now"}</div>
-            </div>
-            {e.path ? <button className="btn quiet icon sm" aria-label={`Play ${e.title}`}
-              onClick={() => m.play([{ path: e.path!, title: e.title, artist: e.artist, album: e.album, duration_ms: null, cover_url: e.cover_url }])}><Play width={16} height={16} /></button> : <span />}
-          </li>
+          <SongRow key={`${e.user}:${i}`} title={e.title} cover={e.cover_url ?? ""} coverName={e.album || e.title} sub={[e.artist, e.album]}
+            note={`${e.user}${e.player ? ` on ${e.player}` : ""}, ${e.minutes_ago ? `${e.minutes_ago} min ago` : "now"}`}
+            hear={e.path ? { label: `Play ${e.title}`, run: () => m.play([{ path: e.path!, title: e.title, artist: e.artist, album: e.album, duration_ms: null, cover_url: e.cover_url }]) } : undefined} />
         ))}
       </ul>
     </section>
@@ -117,69 +79,34 @@ function NowListening() {
 }
 
 export function ServerShelves() {
-  return (
-    <>
-      <Head title="Listening">Your albums as your music server sees them: what you played lately, added, play most and rate highest.</Head>
-      <NeedsPlayer>
-        <ScanLine />
-        <NowListening />
-        {SHELVES.map(([type, title]) => <Shelf key={type} type={type} title={title} />)}
-      </NeedsPlayer>
-    </>
-  );
+  return <Head><NowListening />{SHELVES.map(([type, title]) => <Shelf key={type} type={type} title={title} />)}<ScanLine /></Head>;
 }
 
-/** A list of library tracks from the server: each plays the list from there, or joins the queue. */
+/** Songs of yours the server lists. The ones the library index doesn't know can't be played from here: say how many. */
 function Tracks({ tracks, missing, onRemove }: { tracks: ServerTrack[]; missing: number; onRemove?: (t: ServerTrack) => void }) {
-  const m = useMusic();
-  const playing = m.current?.path;
-  const plain: PlayTrack[] = tracks.map(({ pos: _pos, ...t }) => t);
   return (
     <>
-      {missing > 0 && <p className="muted" style={{ margin: "4px 0 10px" }}>{plural(missing, "track")} here {missing === 1 ? "isn't" : "aren't"} in your library index, so {missing === 1 ? "it's" : "they're"} left out.</p>}
-      <ul className="list">
-        {tracks.map((t, i) => (
-          <li key={`${t.pos}:${t.path}`} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>
-            <span className="ord">{playing === t.path ? <Eq playing={m.playing} /> : i + 1}</span>
-            <button className="qjump" aria-label={`Play ${t.title}`} aria-current={playing === t.path ? "true" : undefined} onClick={() => m.play(plain, i)}>
-              <span className="t wrap" style={playing === t.path ? { color: "var(--signal)" } : undefined}>{t.title}</span>
-              <span className="s wrap">{[t.artist, t.album].filter(Boolean).join(" · ")}</span>
-            </button>
-            <div className="row tight">
-              <span className="muted mono">{fmtDuration(t.duration_ms)}</span>
-              <button className="btn quiet icon sm" aria-label={`Add ${t.title} to the queue`} onClick={() => m.add([plain[i]])}><Plus width={16} height={16} /></button>
-              {onRemove && <button className="btn quiet icon sm" aria-label={`Remove ${t.title} from the playlist`} onClick={() => onRemove(t)}><X width={16} height={16} /></button>}
-            </div>
-          </li>
-        ))}
-      </ul>
+      {missing > 0 && <p className="muted">{plural(missing, "song")} here {missing === 1 ? "isn't" : "aren't"} in your library index, so {missing === 1 ? "it's" : "they're"} left out.</p>}
+      <OwnList tracks={strip(tracks)} extra={onRemove && ((_t, i, close) => <MenuItem danger onClick={() => { close(); onRemove(tracks[i]); }}>Remove from this playlist</MenuItem>)} />
     </>
   );
 }
-
-const strip = (ts: ServerTrack[]): PlayTrack[] => ts.map(({ pos: _pos, ...t }) => t);
 
 export function ServerAlbumPage() {
   const { id = "" } = useParams();
   const res = useQuery({ queryKey: ["player-server-album", id], queryFn: () => get<{ album: ServerAlbum; tracks: ServerTrack[]; missing: number }>(`/api/player/server-album?id=${enc(id)}`) });
+  useTitle(res.data?.album.title);
   if (res.isLoading) return <><BackLink /><Skeleton /></>;
   if (res.isError) return <><BackLink /><ErrorState error={res.error} retry={() => res.refetch()} /></>;
   const { album: a, tracks, missing } = res.data!;
   return (
     <>
       <BackLink />
-      <header className="row" style={{ flexWrap: "nowrap", gap: 16, margin: "6px 0 8px", alignItems: "flex-end" }}>
-        <Cover src={a.cover_url} name={a.title} size="lg" />
-        <div style={{ minWidth: 0 }}>
-          <div className="eyebrow">Album on your music server</div>
-          <h1>{a.title}</h1>
-          <div><Link to={artistPath(a.artist)}>{a.artist}</Link></div>
-          <div className="muted mono">{[a.year, a.songs != null ? plural(a.songs, "track") : ""].filter(Boolean).join(" · ")}</div>
-        </div>
-      </header>
-      {tracks.length > 0 && <PlayButtons label={`album ${a.title}`} load={async () => strip(tracks)} />}
+      <EntityHead cover={a.cover_url} title={a.title} by={<Link to={artistPath(a.artist)}>{a.artist}</Link>} meta={[a.year, a.songs != null ? plural(a.songs, "song") : ""]}>
+        {tracks.length > 0 && <PlayButtons label={`album ${a.title}`} load={async () => strip(tracks)} />}
+      </EntityHead>
       {tracks.length ? <Tracks tracks={tracks} missing={missing} />
-        : <Empty title="None of these tracks is in your library index">Refresh the library index once the files are in the music folder.</Empty>}
+        : <Empty title="None of these songs is in your library index">Refresh the library once the files are in the music folder.</Empty>}
     </>
   );
 }
@@ -189,32 +116,31 @@ export function ServerStarred() {
   const d = res.data;
   return (
     <>
-      <Head title="Favourites">The songs, albums and artists you starred on your music server.</Head>
-      <NeedsPlayer>
+      <Head>
         {res.isLoading && <Skeleton rows={6} />}
         {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
         {d && !d.tracks.length && !d.albums.length && !d.artists.length && !d.missing &&
           <Empty title="No favourites yet">Press the heart in the full-screen player, or on an album or artist page.</Empty>}
         {d && d.artists.length > 0 && (
           <section>
-            <div className="sectionhead"><h2>Artists</h2></div>
+            <SectionHead title="Artists" />
             <div className="grid">{d.artists.map((a) => <Tile key={a.id} to={artistPath(a.name)} cover={a.cover_url} title={a.name} sub={a.albums != null ? plural(a.albums, "album") : undefined} round />)}</div>
           </section>
         )}
         {d && d.albums.length > 0 && (
           <section>
-            <div className="sectionhead"><h2>Albums</h2></div>
-            <div className="grid">{d.albums.map((a) => <AlbumTile key={a.id} a={a} />)}</div>
+            <SectionHead title="Albums" />
+            <div className="grid">{d.albums.map((a) => <AlbumTile key={a.id} server={a} />)}</div>
           </section>
         )}
         {d && (d.tracks.length > 0 || d.missing > 0) && (
           <section>
-            <div className="sectionhead"><h2>Songs</h2></div>
-            {d.tracks.length > 0 && <PlayButtons label="your favourite songs" load={async () => strip(d.tracks)} />}
+            <SectionHead title="Songs" />
+            {d.tracks.length > 0 && <div className="row tight" style={{ marginBottom: 10 }}><PlayButtons label="your favourite songs" load={async () => strip(d.tracks)} /></div>}
             <Tracks tracks={d.tracks} missing={d.missing} />
           </section>
         )}
-      </NeedsPlayer>
+      </Head>
     </>
   );
 }
@@ -223,22 +149,15 @@ export function ServerGenres() {
   const res = useQuery({ queryKey: ["player-genres"], queryFn: () => get<{ genres: Genre[] }>("/api/player/genres") });
   return (
     <>
-      <Head title="Genres">Every genre your music server found in your tags, biggest first.</Head>
-      <NeedsPlayer>
+      <Head>
         {res.isLoading && <Skeleton rows={6} />}
         {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
         {res.isSuccess && !res.data.genres.length && <Empty title="No genres">Your files have no genre tags yet.</Empty>}
         {res.isSuccess && res.data.genres.length > 0 && (
-          <ul className="list" style={{ marginTop: 10 }}>
-            {res.data.genres.map((g) => (
-              <li key={g.name} className="item" style={{ gridTemplateColumns: "1fr auto" }}>
-                <Link className="t" to={`/library/server/genres/${enc(g.name)}`}>{g.name}</Link>
-                <span className="muted mono">{plural(g.songs, "song")} · {plural(g.albums, "album")}</span>
-              </li>
-            ))}
-          </ul>
+          <ul className="list cols">{res.data.genres.map((g) => (
+            <li key={g.name}><Link className="rowlink" to={`/library/server/genres/${enc(g.name)}`}><span className="wrap">{g.name}</span><span className="muted small num">{plural(g.songs, "song")}</span></Link></li>))}</ul>
         )}
-      </NeedsPlayer>
+      </Head>
     </>
   );
 }
@@ -250,19 +169,18 @@ export function ServerGenre() {
   return (
     <>
       <BackLink />
-      <section className="hero" style={{ paddingBottom: 0 }}><div className="eyebrow">Genre</div><h1>{name}</h1></section>
+      <PageHead title={name} actions={res.isSuccess && res.data.tracks.length > 0 && <PlayButtons label={name} load={async () => strip(res.data.tracks)} />} />
       {res.isLoading && <Skeleton rows={6} />}
       {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
-      {res.isSuccess && res.data.tracks.length > 0 && <PlayButtons label={`genre ${name}`} load={async () => strip(res.data.tracks)} />}
       {albums.isSuccess && albums.data.albums.length > 0 && (
         <section>
-          <div className="sectionhead"><h2>Albums</h2></div>
-          <div className="grid">{albums.data.albums.map((a) => <AlbumTile key={a.id} a={a} />)}</div>
+          <SectionHead title="Albums" />
+          <div className="grid">{albums.data.albums.map((a) => <AlbumTile key={a.id} server={a} />)}</div>
         </section>
       )}
       {res.isSuccess && (
         <section>
-          <div className="sectionhead"><h2>Songs</h2></div>
+          <SectionHead title="Songs" />
           <Tracks tracks={res.data.tracks} missing={res.data.missing} />
         </section>
       )}
@@ -270,26 +188,25 @@ export function ServerGenre() {
   );
 }
 
-const playlistSub = (p: ServerPlaylist) => [plural(p.songs, "track"), p.duration_s ? fmtDuration(p.duration_s * 1000) : "", p.mine ? "" : `by ${p.owner}`].filter(Boolean).join(" · ");
 
 export function ServerPlaylists() {
   const res = useQuery({ queryKey: ["player-playlists"], queryFn: () => get<{ playlists: ServerPlaylist[] }>("/api/player/playlists") });
   return (
     <>
-      <Head title="Your server's playlists">The playlists on your music server: yours, the ones others share, and the ones mirrored from Spotify.</Head>
-      <NeedsPlayer>
+      <Head>
         {res.isLoading && <Skeleton rows={6} />}
         {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
         {res.isSuccess && !res.data.playlists.length && <Empty title="No playlists yet">Use “Add to playlist” on an album, or in the full-screen player, to start one.</Empty>}
         {res.isSuccess && res.data.playlists.length > 0 && (
-          <div className="grid" style={{ marginTop: 10 }}>
+          <div className="grid">
             {res.data.playlists.map((p) => (
-              <Tile key={p.id} to={`/library/server/playlists/${enc(p.id)}`} cover={p.cover_url} title={p.name} sub={playlistSub(p)}
-                note={p.managed ? <Pill kind="mute">from Spotify</Pill> : undefined} />
+              <Tile key={p.id} to={`/library/server/playlists/${enc(p.id)}`} cover={p.cover_url} title={p.name} sub={plural(p.songs, "song")}
+                note={p.managed || !p.mine ? <span className="small muted">{p.managed ? "From Spotify" : `By ${p.owner}`}</span> : undefined}
+                onArt={<PlayOnArt label={p.name} load={() => get<{ tracks: ServerTrack[] }>(`/api/player/playlists/${enc(p.id)}`).then((r) => strip(r.tracks))} />} />
             ))}
           </div>
         )}
-      </NeedsPlayer>
+      </Head>
     </>
   );
 }
@@ -299,6 +216,7 @@ export function ServerPlaylistPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const nav = useNavigate();
+  const canEdit = usePlayerEdit();
   const [renaming, setRenaming] = useState<string | null>(null);
   const key = ["player-playlist", id];
   const res = useQuery({ queryKey: key, queryFn: () => get<{ playlist: ServerPlaylist; tracks: ServerTrack[]; missing: number }>(`/api/player/playlists/${enc(id)}`) });
@@ -311,42 +229,31 @@ export function ServerPlaylistPage() {
   if (res.isLoading) return <><BackLink /><Skeleton /></>;
   if (res.isError) return <><BackLink /><ErrorState error={res.error} retry={() => res.refetch()} /></>;
   const { playlist: p, tracks, missing } = res.data!;
-  const editable = p.mine && !p.managed;
+  const edit = canEdit && p.mine && !p.managed;
+  const items = (close: () => void) => <>
+    <MenuItem onClick={() => { close(); setRenaming(p.name); }}>Rename</MenuItem>
+    <MenuItem danger disabled={drop.isPending} onClick={() => { close(); if (confirm(`Delete the playlist “${p.name}” from your music server? The songs stay in your library.`)) drop.mutate(); }}>Delete playlist</MenuItem></>;
   return (
     <>
       <BackLink />
-      <header className="row" style={{ flexWrap: "nowrap", gap: 16, margin: "6px 0 8px", alignItems: "flex-end" }}>
-        <Cover src={p.cover_url} name={p.name} size="lg" />
-        <div style={{ minWidth: 0 }}>
-          <div className="eyebrow">Playlist on your music server</div>
-          {renaming == null ? <h1>{p.name}</h1> : (
-            <form className="row tight" onSubmit={(e) => { e.preventDefault(); if (renaming.trim()) rename.mutate(renaming.trim()); }}>
-              <input aria-label="Playlist name" value={renaming} onChange={(e) => setRenaming(e.target.value)} autoFocus />
-              <button className="btn sm primary" disabled={rename.isPending || !renaming.trim()}>Save</button>
-              <button type="button" className="btn sm quiet" onClick={() => setRenaming(null)}>Cancel</button>
-            </form>
-          )}
-          <div className="muted mono">{playlistSub(p)}</div>
-          {p.comment && <p className="muted">{p.comment}</p>}
-          {p.managed && <p className="muted">Mirrored from a Spotify playlist you watch: change it on Spotify.</p>}
-        </div>
-      </header>
-      {tracks.length > 0 && <PlayButtons label={`playlist ${p.name}`} load={async () => strip(tracks)} />}
-      <div className="row tight" style={{ margin: "0 0 12px" }}>
-        <ShareButton body={{ kind: "playlist", playlist_id: p.id }} label={`playlist ${p.name}`} />
-      </div>
-      {editable && (
-        <div className="row tight" style={{ margin: "0 0 12px" }}>
-          {renaming == null && <button className="btn sm" onClick={() => setRenaming(p.name)}>Rename</button>}
-          <button className="btn sm quiet danger" disabled={drop.isPending} onClick={() => { if (confirm(`Delete the playlist “${p.name}” from your music server? The songs stay in your library.`)) drop.mutate(); }}>Delete playlist</button>
-        </div>
+      <EntityHead cover={p.cover_url} title={p.name} meta={[plural(p.songs, "song"), fmtLong((p.duration_s ?? 0) * 1000), p.managed ? "From Spotify" : p.mine ? "" : `By ${p.owner}`]}>
+        {tracks.length > 0 ? <PlayButtons label={`playlist ${p.name}`} load={async () => strip(tracks)} share={{ kind: "playlist", playlist_id: p.id }} extra={edit ? items : undefined} />
+          : edit && <Menu label={`More for ${p.name}`} small={false}>{({ close }) => items(close)}</Menu>}
+      </EntityHead>
+      {renaming != null && (
+        <form className="row form" onSubmit={(e) => { e.preventDefault(); if (renaming.trim()) rename.mutate(renaming.trim()); }}>
+          <div className="grow"><input aria-label="Playlist name" value={renaming} onChange={(e) => setRenaming(e.target.value)} autoFocus /></div>
+          <button className="btn have" disabled={rename.isPending || !renaming.trim()}>Save</button>
+          <button type="button" className="btn quiet" onClick={() => setRenaming(null)}>Cancel</button>
+        </form>
       )}
-      {tracks.length || missing ? <Tracks tracks={tracks} missing={missing} onRemove={editable && !remove.isPending ? (t) => remove.mutate(t) : undefined} />
-        : <Empty title="This playlist is empty">Use “Add to playlist” on an album, or in the full-screen player.</Empty>}
+      {p.comment && <p className="ink2 prose">{p.comment}</p>}
+      {p.managed && <p className="muted">This is a copy of a Spotify playlist you watch: change it on Spotify.</p>}
+      {tracks.length || missing ? <Tracks tracks={tracks} missing={missing} onRemove={edit && !remove.isPending ? (t) => remove.mutate(t) : undefined} />
+        : <Empty title="This playlist is empty">Choose “Add to playlist” in the menu of a song or an album.</Empty>}
     </>
   );
 }
-
 
 /** The internet radio stations set up on the music server. They play straight from the station (a page served over
  *  https can't play an http stream: the browser blocks it). */
@@ -355,31 +262,27 @@ export function ServerStations() {
   const p = usePlayer();
   return (
     <>
-      <Head title="Radio">The internet radio stations on your music server.</Head>
-      <NeedsPlayer>
+      <Head>
         {res.isLoading && <Skeleton rows={4} />}
         {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
         {res.isSuccess && !res.data.stations.length && <Empty title="No stations">Add internet radio stations in your music server (in Navidrome, as an admin) and they show up here.</Empty>}
         {res.isSuccess && res.data.stations.length > 0 && (
-          <ul className="list" style={{ marginTop: 10 }}>
+          <ul className="list">
             {res.data.stations.map((r) => {
               const on = p.playing === `radio:${r.id}`;
               const blocked = window.location.protocol === "https:" && r.stream_url.startsWith("http:");
               return (
-                <li key={r.id} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>
-                  <button className={`btn icon ${on ? "signal" : ""}`} aria-label={on ? `Stop ${r.name}` : `Play ${r.name}`} disabled={blocked}
+                <li key={r.id} className="song">
+                  <button className={`btn icon ${on ? "have" : ""}`} aria-label={on ? `Stop ${r.name}` : `Play ${r.name}`} disabled={blocked}
                     onClick={() => p.toggle(`radio:${r.id}`, r.stream_url)}>{on ? <Pause /> : <Play />}</button>
-                  <div style={{ minWidth: 0 }}>
-                    <div className="t wrap">{r.name}</div>
-                    {blocked && <div className="muted" style={{ fontSize: 12 }}>Its stream isn't https, so this page can't play it.</div>}
-                  </div>
-                  {r.homepage ? <a className="btn quiet sm" href={r.homepage} target="_blank" rel="noreferrer">Website</a> : <span />}
+                  <div className="wrap"><div className="t">{r.name}</div>{blocked && <div className="s">Its stream isn't https, so this page can't play it.</div>}</div>
+                  <div className="end">{r.homepage && <a className="btn quiet sm" href={r.homepage} target="_blank" rel="noreferrer">Website</a>}</div>
                 </li>
               );
             })}
           </ul>
         )}
-      </NeedsPlayer>
+      </Head>
     </>
   );
 }
@@ -395,31 +298,28 @@ export function ServerShares() {
   const copy = (url: string) => navigator.clipboard?.writeText(url).then(() => toast.push({ kind: "ok", text: "Link copied" }), () => undefined);
   return (
     <>
-      <Head title="Shares">Public links to your music, made with Share on a track, an album or a playlist. Anyone with a link can listen until it expires.</Head>
-      <NeedsPlayer>
+      <Head>
         {res.isLoading && <Skeleton rows={4} />}
         {res.isError && <ErrorState error={res.error} retry={() => res.refetch()} />}
-        {res.isSuccess && !res.data.shares.length && <Empty title="No shared links">Use Share in the full-screen player, or on an album or playlist page. Your music server must allow sharing.</Empty>}
+        {res.isSuccess && !res.data.shares.length && <Empty title="No shared links">Choose “Share a link” in the menu of a song, an album or a playlist. Your music server must allow sharing.</Empty>}
         {res.isSuccess && res.data.shares.length > 0 && (
-          <ul className="list" style={{ marginTop: 10 }}>
+          <ul className="list">
             {res.data.shares.map((sh) => (
-              <li key={sh.id} className="item" style={{ gridTemplateColumns: "1fr auto" }}>
-                <div style={{ minWidth: 0 }}>
-                  <div className="t wrap">{sh.description || sh.title || sh.url}</div>
-                  <div className="s wrap"><a href={sh.url} target="_blank" rel="noreferrer">{sh.url}</a></div>
-                  <div className="muted" style={{ fontSize: 12 }}>
-                    {[plural(sh.items, "track"), plural(sh.visits, "visit"), sh.expires ? `expires ${new Date(sh.expires).toLocaleDateString()}` : "never expires"].join(" · ")}
-                  </div>
+              <li key={sh.id} className="song nolead">
+                <div className="wrap">
+                  <div className="t">{sh.description || sh.title || sh.url}</div>
+                  <div className="s"><a href={sh.url} target="_blank" rel="noreferrer">{sh.url}</a></div>
+                  <div className="s"><span>{plural(sh.items, "song")}</span><span>{plural(sh.visits, "visit")}</span><span>{sh.expires ? `Expires ${new Date(sh.expires).toLocaleDateString()}` : "Never expires"}</span></div>
                 </div>
-                <div className="row tight">
-                  <button className="btn quiet sm" onClick={() => copy(sh.url)}>Copy</button>
-                  <button className="btn quiet sm danger" disabled={drop.isPending} onClick={() => { if (confirm("Take this link down? Anyone who has it can no longer listen.")) drop.mutate(sh.id); }}>Take down</button>
+                <div className="end">
+                  <button className="btn sm" onClick={() => copy(sh.url)}>Copy</button>
+                  {sh.mine !== false && <button className="btn quiet sm danger" disabled={drop.isPending} onClick={() => { if (confirm("Take this link down? Anyone who has it can no longer listen.")) drop.mutate(sh.id); }}>Take down</button>}
                 </div>
               </li>
             ))}
           </ul>
         )}
-      </NeedsPlayer>
+      </Head>
     </>
   );
 }

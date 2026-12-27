@@ -1,17 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Banner, ErrorState, Skeleton } from "../components/ui";
+import { BackLink, Banner, ErrorState, PageHead, Section, Skeleton } from "../components/ui";
 import { del, errorText, get, patch, post, put } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { NavidromeLogin, User } from "../lib/types";
 import { ListenBrainzName } from "../components/insights";
-
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
-  return <section style={{ margin: "30px 0", maxWidth: 560 }}><h2>{title}</h2>{hint && <p className="muted" style={{ margin: "2px 0 12px" }}>{hint}</p>}<div className="stack" style={{ marginTop: 12 }}>{children}</div></section>;
-}
 
 function Preferences({ user }: { user: User }) {
   const qc = useQueryClient();
@@ -28,7 +24,7 @@ function Preferences({ user }: { user: User }) {
         <select value={user.prefs.theme ?? "system"} onChange={(e) => save.mutate({ theme: e.target.value })}>
           <option value="system">Match my device</option><option value="light">Light</option><option value="dark">Dark</option>
         </select></label>
-      <label className="field"><span>Preview volume · {vol}%</span>
+      <label className="field"><span>Preview volume, {vol}%</span>
         <input type="range" min={0} max={100} step={5} defaultValue={vol} onMouseUp={(e) => save.mutate({ preview_volume: Number(e.currentTarget.value) / 100 })}
           onKeyUp={(e) => save.mutate({ preview_volume: Number(e.currentTarget.value) / 100 })} onTouchEnd={(e) => save.mutate({ preview_volume: Number(e.currentTarget.value) / 100 })} /></label>
     </Section>
@@ -69,12 +65,12 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
           placeholder={login.default_url || "https://navidrome.example"} required={!login.default_url} />
         {login.default_url && <small className="muted">Leave it empty to use this installation's server, {login.default_url}.</small>}</label>
       <label className="field"><span>Navidrome user name</span>
-        <input autoComplete="username" autoCapitalize="off" spellCheck={false} maxLength={128} value={username} onChange={(e) => setUsername(e.target.value)} required /></label>
+        <input name="navidrome-user" autoComplete="off" data-bwignore autoCapitalize="off" spellCheck={false} maxLength={128} value={username} onChange={(e) => setUsername(e.target.value)} required /></label>
       <label className="field"><span>Navidrome password</span>
-        <input type="password" autoComplete="current-password" maxLength={500} value={password} onChange={(e) => setPassword(e.target.value)}
+        <input type="password" name="navidrome-password" autoComplete="off" data-bwignore maxLength={500} value={password} onChange={(e) => setPassword(e.target.value)}
           placeholder={login.password_set ? "saved: type to change it" : ""} required={!login.password_set} /></label>
       <div className="row">
-        <button className="btn primary" disabled={save.isPending}>{save.isPending ? "Checking…" : "Save"}</button>
+        <button className="btn have" disabled={save.isPending}>{save.isPending ? "Checking…" : "Save"}</button>
         <button type="button" className="btn" disabled={test.isPending || !username.trim() || (!password && !login.password_set)}
           onClick={() => { setError(""); setTested(""); test.mutate(); }}>{test.isPending ? "Testing…" : "Test"}</button>
         {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove your Navidrome login? The player goes back to this installation's login.")) remove.mutate(); }}>Remove</button>}
@@ -94,7 +90,7 @@ function Navidrome() {
   );
 }
 
-function ChangePassword() {
+function ChangePassword({ username }: { username: string }) {
   const toast = useToast();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -114,9 +110,11 @@ function ChangePassword() {
     <Section title="Password">
       <form className="stack" onSubmit={submit}>
         {error && <div className="banner err" role="alert">{error}</div>}
-        <label className="field"><span>Current password</span><input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></label>
-        <label className="field"><span>New password</span><input type="password" autoComplete="new-password" minLength={10} value={next} onChange={(e) => setNext(e.target.value)} required /><small className="muted">At least 10 characters.</small></label>
-        <label className="field"><span>Repeat new password</span><input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required /></label>
+        {/* So a password manager updates the entry of this account, not a new one without a name. */}
+        <input className="sr" type="text" name="username" autoComplete="username" value={username} readOnly tabIndex={-1} aria-hidden />
+        <label className="field"><span>Current password</span><input type="password" name="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required /></label>
+        <label className="field"><span>New password</span><input type="password" name="new-password" autoComplete="new-password" minLength={10} value={next} onChange={(e) => setNext(e.target.value)} required /><small className="muted">At least 10 characters.</small></label>
+        <label className="field"><span>Repeat new password</span><input type="password" name="new-password-again" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} required /></label>
         <div><button className="btn" disabled={change.isPending}>{change.isPending ? "Changing…" : "Change password"}</button></div>
       </form>
     </Section>
@@ -131,24 +129,19 @@ export default function Account() {
   const { user, via } = me.data;
   return (
     <>
-      <section className="hero" style={{ paddingBottom: 0 }}>
-        <div className="eyebrow">Account</div><h1>{via === "token" ? "API token session" : user.username}</h1>
-        <p>{user.role === "admin" ? "Administrator" : "User"}{user.last_login ? ` · last sign-in ${ago(user.last_login)}` : ""}</p>
-      </section>
+      <BackLink />
+      <PageHead title={via === "token" ? "API token session" : user.username} actions={<button className="btn" onClick={logout}>Sign out</button>}>
+        {user.role === "admin" ? "Administrator" : "User"}{user.last_login ? `, last sign-in ${ago(user.last_login)}` : ""}</PageHead>
       {via === "token"
-        ? <div style={{ maxWidth: 560, marginTop: 16 }}><Banner kind="warn">You signed in with the shared API token, which has no personal profile. Sign out and sign in with an account to set preferences or a password.</Banner></div>
+        ? <div className="form"><Banner kind="warn">You signed in with the shared API token, which has no personal profile. Sign out and sign in with an account to set preferences or a password.</Banner></div>
         : <><Preferences user={user} />
           <Section title="ListenBrainz" hint="Your plays there make your suggestions and your Wrapped. Plays from BPM Tagger or Navidrome get there once they send them.">
             <ListenBrainzName key={user.prefs.listenbrainz_user ?? ""} current={user.prefs.listenbrainz_user} />
-            <div><Link to="/wrapped">Open your Wrapped</Link></div>
+            <div><Link className="btn sm" to="/wrapped">Open your Wrapped</Link></div>
           </Section>
           <Navidrome />
-          <ChangePassword /></>}
-      {user.role === "admin" && <div style={{ maxWidth: 560 }}><Banner kind="ok">People and API keys moved to <Link to="/settings#people">Settings</Link>, with the rest of the administration.</Banner></div>}
-      <div className="row" style={{ margin: "10px 0 70px" }}>
-        {user.role === "admin" && <Link className="btn" to="/settings">Settings</Link>}
-        <button className="btn" onClick={logout}>Sign out</button>
-      </div>
+          <ChangePassword username={user.username} /></>}
+      {user.role === "admin" && <Section title="Administration" hint="People, connections, downloads and API keys."><div><Link className="btn" to="/settings">Open Settings</Link></div></Section>}
     </>
   );
 }

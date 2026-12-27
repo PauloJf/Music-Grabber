@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ChangeEvent } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bars, Card, DAYPART, ListenBrainzName, day, hour, n } from "../components/insights";
-import { Banner, Cover, Empty, ErrorState, Skeleton } from "../components/ui";
+import { Banner, Cover, Empty, ErrorState, SectionHead, Skeleton } from "../components/ui";
 import { ApiError, errorText, get, post, put } from "../lib/api";
-import { ago, useMe, usePlayerOn } from "../lib/hooks";
+import { ago, plural, useMe, usePlayerOn } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
+import { PlayButtons } from "../components/ServerActions";
+import { Back, Forward } from "../components/icons";
 import { useToast } from "../lib/toast";
 import type { User, Week, WeekList, WrappedTopTrack, WrappedYears } from "../lib/types";
-import { PlayButtons } from "./LibraryBrowse";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const SHOWN = 8;                 // previous weeks listed before "Show more"
@@ -26,7 +27,7 @@ function Change({ w }: { w: Week }) {
   const than = w.in_progress ? "by this point last week" : "the week before";
   if (!was) return <p>You played nothing {than}.</p>;
   const pct = Math.round(((now - was) / was) * 100);
-  return <p>{pct === 0 ? <>About the same as {than}</> : <><b>{pct > 0 ? "▲" : "▼"} {n(Math.abs(pct))}% {pct > 0 ? "more" : "less"}</b> than {than}</>} ({n(was)} minutes).</p>;
+  return <p>{pct === 0 ? <>About the same as {than}</> : <><b>{n(Math.abs(pct))}% {pct > 0 ? "more" : "less"}</b> than {than}</>} ({n(was)} minutes).</p>;
 }
 
 function Tracks({ items, label }: { items: WrappedTopTrack[]; label: string }) {
@@ -34,21 +35,21 @@ function Tracks({ items, label }: { items: WrappedTopTrack[]; label: string }) {
   const m = useMusic();
   const playable = items.filter((t) => t.play).map((t): PlayTrack => ({ ...t.play!, cover_url: t.play!.cover_url || t.cover_url || undefined }));
   return (
-    <Card eyebrow="Top tracks" wide>
-      <ol className="list wr-list">
+    <Card title="Top songs" wide>
+      <ol className="list">
         {items.map((t) => {
-          const text = <div className="wrap"><div className="t">{t.title}</div><div className="s">{t.artist} · {n(t.plays)}×</div></div>;
+          const text = <div className="wrap"><div className="t clamp2">{t.title}</div><div className="s"><span>{t.artist}</span><span>{plural(t.plays, "play")}</span></div></div>;
           const at = t.play ? playable.findIndex((p) => p.path === t.play!.path) : -1;
           return (
-            <li key={t.rank} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+            <li key={t.rank} className="song ranked">
               <span className="ord">{t.rank}</span>
               <Cover src={t.play?.cover_url || t.cover_url} name={t.title} />
-              {on && at >= 0 ? <button className="qjump" aria-label={`Play ${t.title}`} onClick={() => m.play(playable, at)}>{text}</button> : text}
+              {on && at >= 0 ? <button className="playt" aria-label={`Play ${t.title}`} onClick={() => m.play(playable, at)}>{text}</button> : text}
               {t.play ? <span /> : <Link className="btn sm" to={`/discover?q=${encodeURIComponent(`${t.artist} ${t.title}`)}`} aria-label={`Find ${t.title}`}>Find it</Link>}
             </li>);
         })}
       </ol>
-      {playable.length > 0 && <PlayButtons label={label} load={async () => playable} />}
+      {playable.length > 0 && <div className="row tight" style={{ marginTop: 12 }}><PlayButtons label={label} load={async () => playable} /></div>}
     </Card>
   );
 }
@@ -62,16 +63,16 @@ function Story({ w }: { w: Week }) {
   const best = s.weekdays ? s.weekdays.indexOf(Math.max(...s.weekdays)) : -1;
   return (
     <div className="wr-cards">
-      <Card eyebrow={w.in_progress ? "This week so far" : "Minutes"} tone="ink" wide>
+      <Card title={w.in_progress ? "This week so far" : "Minutes"} tone="ink" wide>
         <div className="wr-big">{n(s.minutes)}</div>
-        <p>minutes of music{s.minutes_estimated ? " (about: some plays had no length)" : ""}, {n(s.total_listens)} plays of {n(s.tracks)} tracks by {n(s.artists)} artists.</p>
+        <p>minutes of music{s.minutes_estimated ? " (about: some plays had no length)" : ""}, {n(s.total_listens)} plays of {n(s.tracks)} songs by {n(s.artists)} artists.</p>
         <Change w={w} />
       </Card>
 
       {lead && (
-        <Card eyebrow="Your artist of the week" tone="signal">
+        <Card title="Your artist of the week" tone="signal">
           <div className="wr-spot">
-            <Cover src={lead.image_url} name={lead.name} size="lg" round />
+            <Cover src={lead.image_url} name={lead.name} round size="lg" />
             <div><h2 className="wr-name">{lead.dz_id ? <Link to={`/artist/${lead.dz_id}`}>{lead.name}</Link> : lead.name}</h2>
               <p>{n(lead.plays)} plays, {n(lead.minutes)} minutes.</p></div>
           </div>
@@ -79,42 +80,42 @@ function Story({ w }: { w: Week }) {
       )}
 
       {s.weekdays && (
-        <Card eyebrow="Plays per day">
+        <Card title="Plays per day">
           <Bars values={s.weekdays} labels={DAYS} mark={best} />
           <p>Most on <b>{s.peak_weekday}</b> ({n(s.weekdays[best])}), mostly around {hour(s.peak_hour)}: {DAYPART[s.daypart ?? ""] ?? "a listener"}.</p>
         </Card>
       )}
 
-      {!!w.tracks?.length && <Tracks items={w.tracks} label={`the top tracks of ${name}`} />}
+      {!!w.tracks?.length && <Tracks items={w.tracks} label={`the top songs of ${name}`} />}
 
       {(s.top_artists?.length ?? 0) > 1 && (
-        <Card eyebrow="Top artists">
-          <ol className="list wr-list">
+        <Card title="Top artists">
+          <ol className="list">
             {s.top_artists!.map((a, i) => (
-              <li key={a.name} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+              <li key={a.name} className="song ranked">
                 <span className="ord">{i + 1}</span><Cover src={a.image_url} name={a.name} round />
                 <div className="t wrap">{a.dz_id ? <Link to={`/artist/${a.dz_id}`}>{a.name}</Link> : a.name}</div>
-                <span className="mono muted">{n(a.plays)}×</span>
+                <span className="muted small num">{plural(a.plays, "play")}</span>
               </li>))}
           </ol>
         </Card>
       )}
 
       {!!s.top_albums?.length && (
-        <Card eyebrow="Top albums">
-          <ol className="list wr-list">
+        <Card title="Top albums">
+          <ol className="list">
             {s.top_albums.map((a, i) => (
-              <li key={`${a.title}-${a.artist}`} className="item" style={{ gridTemplateColumns: "28px 44px 1fr auto" }}>
+              <li key={`${a.title}-${a.artist}`} className="song ranked">
                 <span className="ord">{i + 1}</span><Cover src={a.cover_url} name={a.title} />
-                <div className="wrap"><div className="t">{a.title}</div><div className="s">{a.artist}</div></div>
-                <span className="mono muted">{n(a.plays)}×</span>
+                <div className="wrap"><div className="t clamp2">{a.title}</div><div className="s">{a.artist}</div></div>
+                <span className="muted small num">{plural(a.plays, "play")}</span>
               </li>))}
           </ol>
         </Card>
       )}
 
       {w.new && w.new.count > 0 && (
-        <Card eyebrow="New to you" wide>
+        <Card title="New to you" wide>
           <div className="wr-big sm">{n(w.new.count)}</div>
           <p>{w.new.count === 1 ? "artist" : "artists"} you hadn't played before, going back to {day(w.new.since)} {w.new.since.slice(0, 4)}: {w.new.top.map((a) => a.name).join(", ")}{w.new.count > w.new.top.length ? " and more" : ""}.</p>
         </Card>
@@ -131,14 +132,14 @@ function Previous({ list, open }: { list: WeekList; open: string }) {
   // The open week stays in the list even when it is further back than the first few.
   const shown = all || weeks.findIndex((x) => x.start === open) >= SHOWN ? weeks : weeks.slice(0, SHOWN);
   return (
-    <section aria-label="Previous weeks" style={{ marginTop: 28 }}>
-      <h2>Previous weeks</h2>
-      <ol className="list wk-list">
+    <section aria-label="Previous weeks">
+      <SectionHead title="Previous weeks" />
+      <ol className="list">
         {shown.map((x) => (
           <li key={x.start}>
             <Link to={`/me/${x.start}`} className={x.start === open ? "wk on" : "wk"} aria-current={x.start === open ? "page" : undefined}>
               <span className="wrap"><span className="t">{weekName(x.start, x.end)}</span><span className="s">{x.top_artist && `Mostly ${x.top_artist}`}</span></span>
-              <span className="mono">{n(x.minutes)} min</span>
+              <span className="num">{n(x.minutes)} min</span>
               <i aria-hidden style={{ width: `${Math.max(1, (x.minutes / top) * 100)}%` }} />
             </Link>
           </li>))}
@@ -162,9 +163,9 @@ function WeekView({ list, start }: { list: WeekList; start: string }) {
   return (
     <>
       <div className="wk-head">
-        {older ? <Link className="btn sm" to={to(older)} aria-label="Earlier week">‹</Link> : <span />}
+        {older ? <Link className="btn quiet icon" to={to(older)} aria-label="Earlier week"><Back /></Link> : <span />}
         <h2>{w ? weekName(w.start, w.end) : "…"}</h2>
-        {newer ? <Link className="btn sm" to={to(newer)} aria-label="Later week">›</Link> : <span />}
+        {newer ? <Link className="btn quiet icon" to={to(newer)} aria-label="Later week"><Forward /></Link> : <span />}
       </div>
       {q.isLoading ? <Skeleton rows={4} />
         : q.isError ? (q.error instanceof ApiError && q.error.code === "invalid_week"
@@ -199,14 +200,16 @@ function Profile({ user, token }: { user: User; token: boolean }) {
   const pick = (e: ChangeEvent<HTMLInputElement>) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) save.mutate(f); };
   return (
     <section className="me-head">
-      <Cover src={user.avatar} name={user.username} size="lg" round />
+      <Cover src={user.avatar} name={user.username} round size="lg" />
       <div className="wrap">
         <h1>{user.username}</h1>
         <div className="row tight">
           {!token && <label className="btn sm">{save.isPending ? "Saving…" : user.avatar ? "Change photo" : "Add a photo"}
             <input type="file" accept="image/*" className="sr" disabled={save.isPending} onChange={pick} /></label>}
           {!token && user.avatar && <button className="btn quiet sm" disabled={save.isPending} onClick={() => save.mutate(null)}>Remove photo</button>}
-          <Link className="btn sm" to="/account">Account settings</Link>
+          <Link className="btn sm" to="/account">Account</Link>
+          {user.role === "admin" && <Link className="btn sm phone-only" to="/settings">Settings</Link>}
+          <Link className="btn sm phone-only" to="/help">Help</Link>
         </div>
       </div>
     </section>
@@ -220,9 +223,8 @@ function WrappedCard() {
   const year = y.years[0], now = y.current_open && year === y.current_year;
   return (
     <Link to={`/wrapped/${year}`} className="wr-card signal me-wrapped">
-      <span className="eyebrow">Wrapped</span>
-      <b className="wr-name">{now ? `Your ${year} is ready` : `Look back at your ${year}`}</b>
-      <span>{now ? "Your year in minutes, artists and songs, played back." : `Your ${y.current_year} opens on ${day(y.current_opens)}.`}</span>
+      <b className="wr-name">{now ? `Your ${year} Wrapped is ready` : `Your ${year} Wrapped`}</b>
+      <span>{now ? "Your year in minutes, artists and songs." : `Your ${y.current_year} opens on ${day(y.current_opens)}.`}</span>
     </Link>
   );
 }
@@ -251,7 +253,7 @@ export default function MePage() {
       {q.isLoading && <Skeleton rows={4} />}
       {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
       {d && !d.listenbrainz_user && !token && (
-        <div style={{ maxWidth: 560 }}>
+        <div className="form">
           <p>Your weeks are read from your <a href="https://listenbrainz.org" target="_blank" rel="noreferrer">ListenBrainz</a> history. Listens there are public, so the user name is enough: no password or token.</p>
           <ListenBrainzName />
         </div>
@@ -259,12 +261,12 @@ export default function MePage() {
       {d?.listenbrainz_user && (d.state === "error"
         ? <Banner kind="err" action={<button className="btn sm" disabled={refresh.isPending} onClick={() => refresh.mutate()}>Try again</button>}>ListenBrainz: {d.error}</Banner>
         : d.state === "fetching"
-          ? <div className="wr-fetch" aria-busy="true"><h2>Reading your plays from ListenBrainz…</h2><p className="muted mono">{n(d.fetched)} plays so far. The first time takes a minute or so.</p><Skeleton rows={3} /></div>
+          ? <div className="wr-fetch" aria-busy="true"><h2>Reading your plays from ListenBrainz…</h2><p className="muted num">{n(d.fetched)} plays so far. The first time takes a minute or so.</p><Skeleton rows={3} /></div>
           : <>
             <WeekView key={start ?? d.current} list={d} start={start ?? d.current} />
             <Previous list={d} open={start ?? d.current} />
-            <div className="row" style={{ justifyContent: "space-between", margin: "24px 0 70px" }}>
-              <span className="muted">{d.reading ? "Updating from ListenBrainz…" : `Read from ListenBrainz ${ago(d.updated_at)}`}{d.error ? ` · last update failed: ${d.error}` : ""}</span>
+            <div className="row between" style={{ marginTop: 24 }}>
+              <span className="muted">{d.reading ? "Updating from ListenBrainz…" : `Read from ListenBrainz ${ago(d.updated_at)}`}{d.error ? `. The last update failed: ${d.error}` : ""}</span>
               <button className="btn sm" disabled={refresh.isPending || d.reading} onClick={() => refresh.mutate()}>Refresh</button>
             </div>
           </>)}

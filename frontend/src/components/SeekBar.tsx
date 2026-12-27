@@ -10,8 +10,9 @@ export default function SeekBar({ times }: { times?: boolean }) {
   return (
     <>
       <input className="pseek" type="range" min={0} max={Math.max(1, total)} step={1} value={Math.min(time, total || time)}
+        style={{ ["--fill" as string]: `${total ? Math.min(100, (time / total) * 100) : 0}%` }}
         aria-label="Seek" aria-valuetext={`${clock(time)} of ${clock(total)}`} onChange={(e) => m.seek(Number(e.target.value))} />
-      {times && <div className="np-times num"><span>{clock(time)}</span><span>{m.loading ? "loading…" : clock(total)}</span></div>}
+      {times && <div className="np-times num"><span>{clock(time)}</span><span>{m.loading ? "Loading…" : clock(total)}</span></div>}
     </>
   );
 }

@@ -95,7 +95,7 @@ describe("account", () => {
     mockApi({ ...base, "GET /api/me": user("admin") });
     renderApp(<App />, { route: "/account" });
     await screen.findByRole("heading", { name: "paulo" });
-    expect(screen.getByText(/moved to/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Settings" }).getAttribute("href")).toBe("/settings");
     expect(screen.queryByRole("heading", { name: "People" })).toBeNull();
   });
 

@@ -40,7 +40,7 @@ describe("Wrapped", () => {
     await screen.findByText("2,950");
     expect(screen.getByRole("heading", { name: "Dua Lipa" })).toBeTruthy();
     expect(screen.getByText(/Counting from 15 August/)).toBeTruthy();
-    expect(screen.getByText("grabbed")).toBeTruthy();
+    expect(screen.getByText(/songs downloaded in 2026/)).toBeTruthy();
     expect(screen.getByText(/an evening listener/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "2025" }).getAttribute("href")).toBe("/wrapped/2025");
   });
@@ -141,7 +141,7 @@ describe("Wrapped", () => {
       "GET /api/wrapped/2026": { year: 2026, listenbrainz_user: "paulo_lb", state: "ready", error: "", refreshing: false, updated_at: new Date().toISOString(), final: false, wrapped },
       "POST /api/player/stream": { url: "/api/player/stream/id-1?exp=1&sig=s" }, "POST /api/player/scrobble": { ok: true } });
     renderApp(<App />, { route: "/wrapped" });
-    await screen.findByText(/of your 2 most played 2026 tracks are in your library/);
+    await screen.findByText(/of your 2 most played 2026 songs are in your library/);
     const missing = within(screen.getByRole("list", { name: "Missing from your library" }));
     expect(missing.getByText("Purple Rain")).toBeTruthy();
     expect(missing.getByRole("link", { name: "Find Purple Rain" }).getAttribute("href")).toBe("/discover?q=Prince%20Purple%20Rain");
@@ -157,7 +157,7 @@ describe("Wrapped", () => {
       "GET /api/wrapped/2026/top-tracks": { state: "ready", year: 2026, found: 1, missing: 0, tracks: [
         { rank: 1, title: "Houdini", artist: "Dua Lipa", plays: 30, cover_url: "", play: { path: "x.flac", title: "Houdini", artist: "Dua Lipa", album: "", duration_ms: 1 } }] } });
     renderApp(<App />, { route: "/wrapped" });
-    await screen.findByText(/All 1 of your most played 2026 tracks/);
+    await screen.findByText(/All 1 of your most played 2026 songs/);
     expect(screen.getByText(/needs a Navidrome server/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Play your top/ })).toBeNull();
   });

@@ -1,3 +1,4 @@
+import { X } from "../components/icons";
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface Toast { id: number; kind: "info" | "ok" | "err"; text: string; action?: { label: string; run: () => void } }
@@ -22,7 +23,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           <div key={t.id} className={`toast ${t.kind === "info" ? "" : t.kind}`}>
             <span className="grow">{t.text}</span>
             {t.action && <button onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>}
-            <button className="tx" aria-label="Dismiss" onClick={() => dismiss(t.id)}>×</button>
+            <button className="tx" aria-label="Dismiss" onClick={() => dismiss(t.id)}><X width={18} height={18} /></button>
           </div>
         ))}
       </div>

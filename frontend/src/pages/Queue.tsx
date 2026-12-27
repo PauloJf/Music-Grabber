@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Retry, X } from "../components/icons";
-import { Empty, ErrorState, Pill, Skeleton } from "../components/ui";
+import { DownloadsHead } from "../components/heads";
+import { Down, Retry, X } from "../components/icons";
+import Menu, { MenuItem } from "../components/Menu";
+import { Empty, ErrorState, Pill, SectionHead, Skeleton } from "../components/ui";
 import { JOB_WORD, TERMINAL, del, errorText, get, post } from "../lib/api";
-import { ago, useRefreshJobs } from "../lib/hooks";
+import { ago, plural, useRefreshJobs } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { Candidate, QueueEvent, QueueItem } from "../lib/types";
 
@@ -14,20 +16,23 @@ function Details({ id }: { id: number }) {
   if (q.isError) return <ErrorState error={q.error} />;
   const { item, events } = q.data!;
   return (
-    <div style={{ padding: "4px 0 12px 64px" }}>
-      {item.error && <div className="banner err">{item.error}</div>}
-      {item.final_path && <p className="mono muted" style={{ margin: "4px 0", wordBreak: "break-all" }}>{item.final_path}</p>}
-      <ul className="mono muted" style={{ margin: 0, paddingLeft: 18, fontSize: 12 }}>
-        {events.map((e) => <li key={e.id}>{e.created_at ? new Date(e.created_at).toLocaleTimeString() : ""} {e.event}{e.detail ? ` · ${e.detail}` : ""}</li>)}
-      </ul>
+    <div className="stack">
+      {item.error && <div className="banner err" style={{ margin: 0 }}>{item.error}</div>}
+      {item.final_path && <div><span className="muted small">Saved as</span><div className="code wrap">{item.final_path}</div></div>}
+      <dl className="kv small">{events.map((e) => <div key={e.id} style={{ display: "contents" }}><dt>{e.created_at ? new Date(e.created_at).toLocaleTimeString() : ""}</dt><dd className="wrap">{e.event}{e.detail ? `: ${e.detail}` : ""}</dd></div>)}</dl>
     </div>
   );
 }
 
+const SOURCE: Record<string, string> = { deezer: "Deezer", ytdlp: "YouTube" };
+const RUNNING = ["searching", "downloading", "transcoding", "tagging", "placing"];
+
+/** What is being downloaded, what waits, what went wrong and what came in. */
 export default function Queue() {
   const qc = useQueryClient();
   const toast = useToast();
   const refresh = useRefreshJobs();
+  const navigate = useNavigate();
   const [open, setOpen] = useState<number | null>(null);
   const all = useQuery({ queryKey: ["queue", "unfinished"], queryFn: () => get<{ items: QueueItem[] }>("/api/queue?status=unfinished"), refetchInterval: 2000 });
   const hist = useQuery({ queryKey: ["queue", "history"], queryFn: () => get<{ items: QueueItem[] }>("/api/queue/history"), refetchInterval: 6000 });
@@ -37,72 +42,64 @@ export default function Queue() {
     onSuccess: (_d, v) => { if (v.ok) toast.push({ kind: "ok", text: v.ok }); refresh(); qc.invalidateQueries({ queryKey: ["queue"] }); },
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }),
   });
-  const navigate = useNavigate();
   const fail = (e: unknown) => toast.push({ kind: "err", text: errorText(e) });
+  const run = (method: "post" | "del", path: string, ok?: string, body?: unknown) => act.mutate({ method, path, ok, body });
   // Not started yet: cancelling can be taken back (it gets its old place again).
   const cancel = (it: QueueItem) => { post(`/api/queue/${it.id}/cancel`).then(() => { refresh(); toast.push({ kind: "ok", text: `Cancelled ${it.title}`,
-    action: { label: "Undo", run: () => run("post", `/api/queue/${it.id}/retry`, "Back in the queue") } }); }).catch(fail); };
+    action: { label: "Undo", run: () => run("post", `/api/queue/${it.id}/retry`, `${it.title} is waiting again`) } }); }).catch(fail); };
   const rematch = (it: QueueItem) => { post(`/api/queue/${it.id}/rematch`).then(() => { refresh(); navigate(`/inbox/${it.id}`); }).catch(fail); };
   const cancelAll = (n: number) => { if (window.confirm(`Cancel all ${n} waiting downloads?`)) post<{ cancelled: number }>("/api/queue/cancel-waiting")
-    .then((r) => { refresh(); toast.push({ kind: "ok", text: `Cancelled ${r.cancelled} waiting` }); }).catch(fail); };
-  const run = (method: "post" | "del", path: string, ok?: string, body?: unknown) => act.mutate({ method, path, ok, body });
+    .then((r) => { refresh(); toast.push({ kind: "ok", text: `Cancelled ${plural(r.cancelled, "download")}` }); }).catch(fail); };
 
-  if (all.isError) return <ErrorState error={all.error} retry={() => all.refetch()} />;
   const items = all.data?.items ?? [];
-  const now = items.filter((i) => ["searching", "downloading", "transcoding", "tagging", "placing"].includes(i.status));
+  const now = items.filter((i) => RUNNING.includes(i.status));
   const next = items.filter((i) => i.status === "pending").sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || a.id - b.id);   // the order they will run in
   const review = items.filter((i) => i.status === "awaiting_user");
   const failed = items.filter((i) => i.status === "failed");
   const done = (hist.data?.items ?? []).filter((i) => i.status !== "failed" || !failed.some((f) => f.id === i.id)).slice(0, 25);
 
-  const row = (it: QueueItem, actions: ReactNode, meta?: ReactNode) => (
-    <Fragment key={it.id}>
-      <li className="item" style={{ gridTemplateColumns: "1fr auto" }}>
-        <div style={{ minWidth: 0 }}>
-          <button className="btn quiet qtitle" aria-expanded={open === it.id} onClick={() => setOpen(open === it.id ? null : it.id)}>{it.title}</button>
-          <div className="s clamp">{it.artist}{it.album ? ` · ${it.album}` : ""}{it.requested_by ? ` · requested by ${it.requested_by}${it.requested_for ? ` for ${it.requested_for}` : ""}` : ""}</div>
-          {meta}
-          {it.note && <div className="s">{it.note}</div>}
-        </div>
-        <div className="row tight">{actions}</div>
-      </li>
-      {open === it.id && <li><Details id={it.id} /></li>}
-    </Fragment>
+  const row = (it: QueueItem, actions: ReactNode, below?: ReactNode, menu?: (close: () => void) => ReactNode) => (
+    <li key={it.id} className="song nolead">
+      <div style={{ minWidth: 0 }}>
+        <div className="t clamp2">{it.title}</div>
+        <div className="s">{it.artist && <span>{it.artist}</span>}{it.album && <span>{it.album}</span>}{it.requested_by && <span>Asked for by {it.requested_by}{it.requested_for ? ` for ${it.requested_for}` : ""}</span>}</div>
+        {below}
+        {it.note && <div className="s"><span>{it.note}</span></div>}
+      </div>
+      <div className="end">{actions}
+        <Menu label={`More for ${it.title}`}>{({ close }) => <>
+          {menu?.(close)}
+          <MenuItem onClick={() => { close(); setOpen(open === it.id ? null : it.id); }}>{open === it.id ? "Close details" : "Details"}</MenuItem>
+          {TERMINAL.includes(it.status) && <MenuItem onClick={() => { close(); run("del", `/api/queue/${it.id}`); }}>Remove from this list</MenuItem>}</>}</Menu>
+      </div>
+      {open === it.id && <div className="open"><Details id={it.id} /></div>}
+    </li>
   );
-  const section = (title: string, n: number, body: ReactNode, extra?: ReactNode) => n === 0 ? null : (
-    <section><div className="sectionhead"><h2>{title} <span className="muted mono" style={{ fontSize: 14 }}>{n}</span></h2>{extra}</div><ul className="list">{body}</ul></section>
+  const section = (title: string, list: QueueItem[], body: (it: QueueItem) => ReactNode, extra?: ReactNode) => list.length === 0 ? null : (
+    <section><SectionHead title={<>{title} <span className="muted num" style={{ fontWeight: 500 }}>{list.length}</span></>}>{extra}</SectionHead><ul className="list">{list.map(body)}</ul></section>
   );
 
   return (
     <>
-      <section className="hero" style={{ paddingBottom: 0 }}><div className="eyebrow">Queue</div><h1>What's happening</h1></section>
+      <DownloadsHead review={review.length} />
+      {all.isError && <ErrorState error={all.error} retry={() => all.refetch()} />}
       {all.isLoading && <Skeleton rows={4} />}
       {all.isSuccess && items.length === 0 && (hist.data?.items.length ?? 0) === 0 && (
-        <Empty title="The queue is empty"><Link className="btn signal" to="/discover" style={{ marginTop: 10 }}>Find something to queue</Link></Empty>
+        <Empty title="No downloads yet"><p>What you download shows up here while it is on its way.</p><Link className="btn have" to="/discover">Search for music</Link></Empty>
       )}
-      {review.length > 0 && (
-        <div className="banner warn row" role="status"><span className="grow"><b>{review.length}</b> track{review.length > 1 ? "s" : ""} need{review.length > 1 ? "" : "s"} your choice.</span><Link className="btn sm" to="/inbox">Open inbox</Link></div>
-      )}
-      {section("Now", now.length, now.map((it) => row(it,
-        <button className="btn sm danger" onClick={() => run("post", `/api/queue/${it.id}/cancel`, "Cancelled")}>Cancel</button>,
-        <div style={{ marginTop: 6, maxWidth: 360 }}><div className="row tight mono" style={{ fontSize: 12, justifyContent: "space-between" }}><span>{JOB_WORD[it.status] ?? it.status}{it.provider ? ` · ${it.provider}` : ""}</span><span>{Math.round((it.progress ?? 0) * 100)}%</span></div><div className="bar"><i style={{ width: `${Math.round((it.progress ?? 0) * 100)}%` }} /></div></div>)))}
-      {section("Up next", next.length, next.map((it) => row(it, <>
-        <button className="btn sm" title="Move to the front" aria-label={`Move ${it.title} to the front`} onClick={() => run("post", `/api/queue/${it.id}/priority`, "Moved to the front", { priority: "front" })}>↑ First</button>
-        <button className="btn sm quiet" aria-label={`Cancel ${it.title}`} onClick={() => cancel(it)}><X width={16} height={16} /></button></>)),
-        next.length > 1 && <button className="btn sm" onClick={() => cancelAll(next.length)}>Cancel all</button>)}
-      {section("Failed", failed.length, failed.map((it) => row(it, <>
-        <button className="btn sm" onClick={() => run("post", `/api/queue/${it.id}/retry`, "Trying again")}><Retry width={15} height={15} />Retry</button>
-        <button className="btn sm" aria-label={`Choose another version of ${it.title}`} onClick={() => rematch(it)}>Other version</button>
-        <button className="btn sm quiet" aria-label={`Remove ${it.title}`} onClick={() => run("del", `/api/queue/${it.id}`)}><X width={16} height={16} /></button></>,
-        <div className="s" style={{ color: "var(--err)" }}>{it.error || "Failed"}</div>)),
-        <button className="btn sm" onClick={() => run("post", "/api/queue/retry-failed", "Retrying all failed")}>Retry all</button>)}
-      {section("Finished", done.length, done.map((it) => row(it,
-        <>
-          {it.status === "done" && <button className="btn sm" aria-label={`Choose another version of ${it.title}`} title="Wrong song? Pick a different match" onClick={() => rematch(it)}>Wrong song?</button>}
-          {it.status === "skipped" && <button className="btn sm" aria-label={`Queue ${it.title} again`} onClick={() => run("post", `/api/queue/${it.id}/retry`, "Back in the queue")}>Queue again</button>}
-          {TERMINAL.includes(it.status) && <button className="btn sm quiet" aria-label={`Remove ${it.title}`} onClick={() => run("del", `/api/queue/${it.id}`)}><X width={16} height={16} /></button>}</>,
-        <div className="row tight" style={{ marginTop: 4 }}><Pill kind={it.status === "done" ? "ok" : "mute"}>{JOB_WORD[it.status] ?? it.status}</Pill><span className="muted" style={{ fontSize: 12 }}>{ago(it.updated_at)}</span></div>)),
-        <button className="btn sm" onClick={() => run("post", "/api/queue/clear-completed", "Cleared")}>Clear completed</button>)}
+      {section("Downloading", now, (it) => row(it, <button className="btn sm" aria-label={`Cancel ${it.title}`} onClick={() => run("post", `/api/queue/${it.id}/cancel`, `Cancelled ${it.title}`)}>Cancel</button>,
+        <div style={{ marginTop: 7, maxWidth: 420 }}><div className="row between small muted num"><span>{JOB_WORD[it.status] ?? it.status}{it.provider ? ` from ${SOURCE[it.provider] ?? it.provider}` : ""}</span><span>{Math.round((it.progress ?? 0) * 100)}%</span></div><div className="bar" style={{ marginTop: 4 }}><i style={{ width: `${Math.round((it.progress ?? 0) * 100)}%` }} /></div></div>))}
+      {section("Waiting", next, (it) => row(it, <button className="btn quiet icon sm" aria-label={`Cancel ${it.title}`} title="Cancel" onClick={() => cancel(it)}><X /></button>, undefined,
+        (close) => <MenuItem onClick={() => { close(); run("post", `/api/queue/${it.id}/priority`, `${it.title} is next`, { priority: "front" }); }}>Download first</MenuItem>),
+        next.length > 1 && <button className="btn quiet sm" onClick={() => cancelAll(next.length)}>Cancel all</button>)}
+      {section("Failed", failed, (it) => row(it, <button className="btn sm" aria-label={`Try ${it.title} again`} onClick={() => run("post", `/api/queue/${it.id}/retry`, `Trying ${it.title} again`)}><Retry />Try again</button>,
+        <div className="s" style={{ color: "var(--err)" }}><span>{it.error || "Failed"}</span></div>, (close) => <MenuItem onClick={() => { close(); rematch(it); }}>Choose another version</MenuItem>),
+        failed.length > 1 && <button className="btn quiet sm" onClick={() => run("post", "/api/queue/retry-failed", "Trying them all again")}>Try all again</button>)}
+      {section("Finished", done, (it) => row(it,
+        <>{it.status === "skipped" && <button className="btn sm" aria-label={`Download ${it.title}`} onClick={() => run("post", `/api/queue/${it.id}/retry`, `Downloading ${it.title}`)}><Down />Download</button>}
+          {it.status !== "done" && <Pill kind={it.status === "failed" ? "err" : "mute"}>{JOB_WORD[it.status] ?? it.status}</Pill>}<span className="small">{ago(it.updated_at)}</span></>, undefined,
+        (close) => it.status === "done" && <MenuItem onClick={() => { close(); rematch(it); }}>Wrong song? Choose another version</MenuItem>),
+        <button className="btn quiet sm" onClick={() => run("post", "/api/queue/clear-completed", "List cleared")}>Clear list</button>)}
     </>
   );
 }

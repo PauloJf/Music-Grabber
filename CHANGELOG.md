@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+- **A new web interface, built around two things: finding music you don't have, and playing what you have.** Four places
+  on every screen, **Home**, **Search**, **Library** and **Downloads**, instead of five tabs with others inside them.
+  Petrol marks what is yours, marigold what you can get. The rules are in `docs/ui.md`.
+- **An album page has the whole album.** The songs you have, to play, and the ones you don't, to hear and download, in
+  one list with one button for what is missing. Before, your copy and the catalogue's were two separate pages. A strip
+  shows at a glance how much of it is yours.
+- **Search shows what you already have first**, ready to play; songs you own were dimmed rows that did nothing.
+- **"Queue" meant two things.** Getting music is now always *Download*, what needs a decision is *To review* (it was the
+  Inbox), and the *play queue* is what plays next. The tick boxes on an album page are gone: each song has its own
+  *Download*, beside the button for all that is missing. Old addresses still work.
+- **The same song row everywhere**, with its less used actions behind a dots menu, so titles are no longer cut to a few
+  letters on a phone and nothing floats over the list.
+- **Password managers.** Sign-in is a plain form with the names Bitwarden and the others look for, and what they fill in
+  is sent even if they don't tell the page. The Navidrome login and other services' keys are marked so Bitwarden leaves
+  them alone, and changing your password updates the right entry.
+- **Keyboard:** menus take arrows and Escape, and a focused row no longer hides behind the player bar.
+
 ## 1.22.0 (2026-12-23)
 
 - **Ready for Deezer closing its public catalogue (January 2027).** Searching, artist and album pages, New releases,

@@ -76,12 +76,13 @@ describe("library player", () => {
     const calls = await openAlbum();
     fireEvent.click(await screen.findByRole("button", { name: "Play Don't Start Now" }));
     await waitFor(() => expect(audio()?.src).toContain("id-1"));
-    fireEvent.click(screen.getByRole("button", { name: "Add Future Nostalgia to the queue" }));         // the track's own button
-    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for Future Nostalgia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to play queue" }));
+    fireEvent.click(bar().getByRole("button", { name: "Play queue" }));
     const sheet = within(screen.getByRole("dialog", { name: "Play queue" }));
     expect(sheet.getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       expect.stringContaining("Future Nostalgia"), expect.stringContaining("Don't Start Now"), expect.stringContaining("Cool"), expect.stringContaining("Future Nostalgia")]);
-    fireEvent.click(sheet.getAllByRole("button", { name: "Remove Future Nostalgia from the queue" })[0]);
+    fireEvent.click(sheet.getAllByRole("button", { name: "Remove Future Nostalgia from the play queue" })[0]);
     expect(sheet.getAllByRole("listitem")).toHaveLength(3);
     expect(posted(calls, "/api/player/stream")).toHaveLength(1);                   // still the same track, not restarted
     fireEvent.click(sheet.getByRole("button", { name: "Play Cool" }));
@@ -138,7 +139,7 @@ describe("full-screen player", () => {
     expect(calls.some((c) => c.path === `/api/player/track?path=${encodeURIComponent(PATHS[0])}`)).toBe(true);
     expect(np.getByRole("heading", { name: "Future Nostalgia" })).toBeTruthy();
     expect((await np.findByRole("link", { name: "Guest Star" })).getAttribute("href")).toBe("/library/artists/Guest%20Star");
-    expect(np.getByText("2020")).toBeTruthy();
+    expect(np.getByText(/2020/)).toBeTruthy();
     await np.findByRole("button", { name: "second line" });
     act(() => { audio().currentTime = 6; });
     audio().fire("timeupdate");
@@ -149,7 +150,7 @@ describe("full-screen player", () => {
 
   it("says when there are no lyrics, lists what plays next, and closes with Escape", async () => {
     const { np } = await openFull({ ...DETAILS, lyrics: null });
-    expect(await np.findByText("No lyrics for this track.")).toBeTruthy();
+    expect(await np.findByText("No lyrics for this song.")).toBeTruthy();
     fireEvent.click(np.getByRole("tab", { name: "Up next (2)" }));
     fireEvent.click(np.getByRole("button", { name: "Play Cool" }));
     await waitFor(() => expect(audio().src).toContain("id-2"));
@@ -191,8 +192,8 @@ describe("full-screen player", () => {
     await openAlbum();
     fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
     await waitFor(() => expect(audio()?.paused).toBe(false));
-    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
-    const now = screen.getByRole("dialog", { name: "Play queue" }).querySelector(".qitem.now .eq")!;
+    fireEvent.click(bar().getByRole("button", { name: "Play queue" }));
+    const now = screen.getByRole("dialog", { name: "Play queue" }).querySelector(".song.now .eq")!;
     expect(now.classList.contains("on")).toBe(true);
     act(() => { audio().pause(); });
     expect(now.classList.contains("on")).toBe(false);
@@ -237,7 +238,7 @@ describe("sound", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
     await waitFor(() => expect(audio().src).toContain("id-2"));
     expect(dialog.querySelectorAll(".np-art")).toHaveLength(1);
-    expect(dialog.querySelectorAll(".np-meta")).toHaveLength(1);
+    expect(within(dialog).getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
   it("sets the volume and mutes, kept for next time; without Web Audio on the element itself", async () => {
@@ -265,8 +266,8 @@ describe("sound", () => {
     expect((np.getByRole("button", { name: "Next" }) as HTMLButtonElement).disabled).toBe(false);
     audio().fire("ended");                                                          // Repeat all: back to the first
     await waitFor(() => expect(audio().src).toContain("id-0"));
-    fireEvent.click(np.getByRole("button", { name: "Repeat: the queue" }));
-    expect(np.getByRole("button", { name: "Repeat: this track" })).toBeTruthy();
+    fireEvent.click(np.getByRole("button", { name: "Repeat: the play queue" }));
+    expect(np.getByRole("button", { name: "Repeat: this song" })).toBeTruthy();
     audio().currentTime = 199;
     audio().play.mockClear();
     audio().fire("ended");                                                          // Repeat one: the same again
@@ -382,8 +383,8 @@ describe("sound", () => {
     fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
     const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
     fireEvent.click(np.getByRole("tab", { name: "Similar" }));
-    expect((await np.findByRole("link", { name: "Dojja" })).getAttribute("href")).toBe("/library/artists/Dojja");
-    expect(np.getByRole("link", { name: "Third" }).getAttribute("href")).toBe("/artist/21");
+    expect((await np.findByRole("link", { name: /Dojja/ })).getAttribute("href")).toBe("/library/artists/Dojja");
+    expect(np.getByRole("link", { name: /Third/ }).getAttribute("href")).toBe("/artist/21");
     expect(calls.some((c) => c.path === `/api/player/similar?path=${encodeURIComponent(PATHS[0])}`)).toBe(true);
     fireEvent.click(np.getByRole("button", { name: /Play similar next/ }));
     fireEvent.click(np.getByRole("tab", { name: /Up next/ }));
@@ -425,7 +426,7 @@ describe("levelling, the queue, stars", () => {
     const calls = await openAlbum();
     fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
     await waitFor(() => expect(audio()?.paused).toBe(false));
-    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
+    fireEvent.click(bar().getByRole("button", { name: "Play queue" }));
     const sheet = within(screen.getByRole("dialog", { name: "Play queue" }));
     const order = () => sheet.getAllByRole("button", { name: /^Play / }).map((b) => b.getAttribute("aria-label"));
     fireEvent.keyDown(sheet.getByRole("button", { name: "Move Future Nostalgia" }), { key: "ArrowDown" });
@@ -439,7 +440,7 @@ describe("levelling, the queue, stars", () => {
     expect(posted(calls, "/api/player/stream")).toHaveLength(1);
     audio().fire("ended");                                                          // the queue's order now: nothing after it
     expect(posted(calls, "/api/player/stream")).toHaveLength(1);
-    fireEvent.click(sheet.getByRole("button", { name: "Remove Cool from the queue" }));
+    fireEvent.click(sheet.getByRole("button", { name: "Remove Cool from the play queue" }));
     expect(order()).toEqual(["Play Don't Start Now", "Play Future Nostalgia"]);
   });
 
@@ -461,7 +462,7 @@ describe("levelling, the queue, stars", () => {
     expect(posted(calls, "/api/player/stream")).toEqual([{ path: PATHS[1] }]);
     audio().fire("loadedmetadata");
     expect(audio().currentTime).toBe(42);
-    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
+    fireEvent.click(bar().getByRole("button", { name: "Play queue" }));
     expect(within(screen.getByRole("dialog", { name: "Play queue" })).getAllByRole("listitem")).toHaveLength(3);
   });
 
@@ -489,8 +490,8 @@ describe("levelling, the queue, stars", () => {
     await waitFor(() => expect(audio()?.paused).toBe(false));
     fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
     const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
-    fireEvent.click(await np.findByRole("button", { name: "Star" }));
-    expect((await np.findByRole("button", { name: "Unstar" })).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(await np.findByRole("button", { name: "Add to favourites" }));
+    expect((await np.findByRole("button", { name: "Remove from favourites" })).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(np.getByRole("radio", { name: "4 stars" }));
     await waitFor(() => expect(np.getByRole("radio", { name: "4 stars" }).getAttribute("aria-checked")).toBe("true"));
     fireEvent.click(np.getByRole("radio", { name: "4 stars" }));                   // again: cleared
@@ -505,7 +506,7 @@ describe("levelling, the queue, stars", () => {
     fireEvent.click(bar().getByRole("button", { name: "Open the full-screen player" }));
     const np = within(await screen.findByRole("dialog", { name: "Now playing" }));
     await np.findByText("first line");
-    expect(np.queryByRole("button", { name: "Star" })).toBeNull();
+    expect(np.queryByRole("button", { name: "Add to favourites" })).toBeNull();
   });
 });
 

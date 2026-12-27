@@ -8,6 +8,7 @@ import { MusicProvider } from "./lib/music";
 import { PlayerProvider } from "./lib/player";
 import { QueueingProvider } from "./lib/queueing";
 import { ToastProvider } from "./lib/toast";
+import "@fontsource-variable/archivo/wdth.css";
 import "./styles/design-system.css";
 import "./index.css";
 
