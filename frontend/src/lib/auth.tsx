@@ -4,8 +4,8 @@ import { api, onUnauthorized, tokenStore } from "./api";
 
 interface Auth {
   authed: boolean;
-  /** Username + password. */
-  login: (username: string, password: string) => Promise<void>;
+  /** Username + password, and the code when the account asks for one (it answers `code_needed` without it). */
+  login: (username: string, password: string, code?: string) => Promise<void>;
   /** The shared API token instead of an account. */
   loginWithToken: (token: string) => Promise<void>;
   /** First run: create the first admin (needs the API token), then sign in as it. */
@@ -35,8 +35,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => onUnauthorized(drop), [drop]);
 
   const enter = useCallback((token: string, remember = true) => { tokenStore.set(token, remember); setAuthed(true); }, []);
-  const login = useCallback(async (username: string, password: string) => {
-    const r = await api<{ token: string }>("POST", "/api/auth/login", { username: username.trim(), password }, "");
+  const login = useCallback(async (username: string, password: string, code?: string) => {
+    const r = await api<{ token: string }>("POST", "/api/auth/login", { username: username.trim(), password, ...(code ? { code } : {}) }, "");
     enter(r.token);
   }, [enter]);
   const loginWithToken = useCallback(async (token: string) => {

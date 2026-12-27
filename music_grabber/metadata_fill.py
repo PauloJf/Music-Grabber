@@ -121,6 +121,9 @@ class DeezerFill:
             for key, value in (("title", t.get("title")), ("artist", (t.get("artist") or {}).get("name"))):
                 if value and value != item.get(key):
                     changes[key] = value
+        else:                      # found by its id: what the request left out (it may be the id alone)
+            put("title", t.get("title"))
+            put("artist", (t.get("artist") or {}).get("name"))
         put("isrc", (t.get("isrc") or "").upper())
         put("duration_ms", int(t.get("duration") or 0) * 1000 or None)
         if how == "id" or not item.get("album") or same_album(item.get("album"), al.get("title")):
@@ -132,6 +135,9 @@ class DeezerFill:
                     changes["album_artist"] = album["artist"]
             elif "artist" in changes and item.get("album_artist") == item.get("artist"):
                 changes["album_artist"] = album.get("artist") or changes["artist"]
+            elif how == "id" and album.get("artist") and item.get("album_artist") == item.get("artist") \
+                    and album["artist"] != item.get("artist") and same_album(item.get("album"), al.get("title")):
+                changes["album_artist"] = album["artist"]     # a copy of the track's: a guest's song stays in the album
             put("album_artist", album.get("artist"))
             put("track_no", t.get("track_position"))
             put("disc_no", t.get("disk_number"))

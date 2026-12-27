@@ -5,6 +5,7 @@
 are ``OpsError`` with a stable ``code`` (the API maps it to an HTTP status).
 """
 
+import hmac
 import logging
 import os
 import random
@@ -12,14 +13,14 @@ import re
 import secrets
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from html import unescape
 from typing import Optional
 from urllib.parse import urlsplit
 
-from . import accounts, library_browse, library_covers, lrclib, suggest, tagger_link
+from . import accounts, library_browse, library_covers, lrclib, suggest, tagger_link, totp
 from .catalog import MODES as CATALOG_MODES, Catalog, CatalogError, is_deezer, valid_id
 from .config import SECRET_KEYS, __version__, masked, save_settings, settings_file_path
 from .db import GRAB_TERMINAL
@@ -28,14 +29,15 @@ from .library_covers import CoverCache
 from .listenbrainz import ListenBrainzError, clean_user
 from .notify import Notifier
 from .enqueue import enqueue_track
-from .matching import library_match
+from .matching import library_match, other_song, two_places
 from .preview_clips import ClipCache, ClipError
 from .providers.ytdlp import YtDlpProvider
 from .path_template import render
-from .text import normalize_artist, normalize_title
+from .text import normalize_artist, normalize_title, title_key
 from .spotify import SpotifyAuthError, SpotifyError, parse_playlist_id
 from .subsonic import SubsonicError, call as subsonic_call
 from .transcode import PROFILES
+from .urls import server_key
 from .wiring import build_player, default_subsonic_url
 
 log = logging.getLogger(__name__)
@@ -71,7 +73,7 @@ def _not_found(what="item") -> OpsError:
 
 def _plain(html_text) -> str:
     """A biography or album notes as plain text: links (Last.fm's "Read more") and tags dropped, entities decoded."""
-    text = re.sub(r"<a\b[^>]*>.*?</a>", "", str(html_text or ""), flags=re.S | re.I)
+    text = re.sub(r"<a\b[^>]*>.*?</a>", "", str(html_text or "")[:10_000], flags=re.S | re.I)
     text = unescape(re.sub(r"<[^>]+>", "", text))
     return re.sub(r"[ \t]+", " ", text).strip()
 
@@ -163,7 +165,7 @@ def _coerce(key: str, value, kind: str, arg):
 
 
 # A search compares its results with the whole queue: the same titles, over and over.
-_norm_title = lru_cache(maxsize=8192)(normalize_title)
+_norm_title = lru_cache(maxsize=8192)(title_key)
 _norm_artist = lru_cache(maxsize=8192)(normalize_artist)
 
 
@@ -343,13 +345,15 @@ class Ops:
         try:
             if pid is not None:
                 self._playlist(pid)
-                self.svc.sync.sync_playlist(int(pid))
+                started = self.svc.sync.sync_playlist(int(pid), wait=False) is not None
             else:
-                self.svc.sync.sync_all()
+                started = self.svc.sync.sync_all(wait=False)
         except SpotifyAuthError as exc:
             raise OpsError("spotify_auth", str(exc), 401) from None
         except SpotifyError as exc:
             raise OpsError("spotify_error", str(exc), 502) from None
+        if not started:
+            raise OpsError("already_syncing", "a sync is already running; wait for it to finish", 409)
         return {"ok": True, "error": "" if pid is not None else self.svc.sync.last_error,
                 **self.playlists_list(), "queue": self.db.get_queue_counts()}
 
@@ -377,8 +381,8 @@ class Ops:
 
     def queue_add(self, meta: dict) -> dict:
         """Manually enqueue a track (from a Spotify search, or by hand)."""
-        if not (meta.get("title") or meta.get("spotify_track_id")):
-            raise OpsError("invalid_track", "title or spotify_track_id is required")
+        if not (meta.get("title") or meta.get("spotify_track_id") or meta.get("isrc")):
+            raise OpsError("invalid_track", "a title, a Spotify track id or an ISRC is required")
         keys = ("spotify_track_id", "title", "artist", "album", "album_artist", "duration_ms",
                 "isrc", "track_no", "disc_no", "year", "cover_url")
         item_id = self.db.enqueue_grab({k: meta.get(k) for k in keys})
@@ -564,11 +568,10 @@ class Ops:
             info = art.get(normalize_artist(a["artist"]))
             a.update(cover_url="", dz_album_id=None, dz_artist_id=info["dz_id"] if info else None)
             if info:
-                nt = normalize_title(a["title"])
-                for norm, cover, aid in by_dz.get(info["dz_id"], []):
-                    if suggest.same_album(norm, nt):
-                        a["cover_url"], a["dz_album_id"] = cover, aid
-                        break
+                nt = title_key(a["title"])
+                same = [x for x in by_dz.get(info["dz_id"], []) if suggest.same_album(x[0], nt)]
+                if same:                                     # the album itself before another edition of it
+                    _, a["cover_url"], a["dz_album_id"] = min(same, key=lambda x: x[0] != nt)
         return albums
 
     def library_artists(self, query: str = "") -> dict:
@@ -605,6 +608,23 @@ class Ops:
             raise _not_found("album")
         self._with_art([page])
         return page
+
+    def library_album_catalogue(self, artist: str, album: str) -> dict:
+        """The catalogue's page for an album you have, to see and get what is missing: ``dz_album_id`` is None when it
+        can't be told for certain. First what New releases cached, then the ISRC of one of its songs, then a search;
+        every one of them must name the same album (an ISRC alone often leads to a compilation)."""
+        page = self.library_album(artist, album)
+        if page["dz_album_id"] or page["title"] == library_browse.NO_ALBUM:
+            return {"dz_album_id": page["dz_album_id"]}
+        title, owner = title_key(page["title"]), normalize_artist(page["artist"])
+        isrc = next((r["isrc"] for r in (self.db.library_track(t["path"]) or {} for t in page["tracks_list"][:3]) if r.get("isrc")), "")
+        found = (self.cat.track_detail_by_isrc(isrc) or {}).get("album") or {} if isrc else {}
+        if found.get("id") and suggest.same_album(title_key(found.get("title")), title):
+            return {"dz_album_id": str(found["id"])}
+        hits = [h for h in self._catalog(self.cat.search, "album", f"{page['artist']} {page['title']}", 10)
+                if normalize_artist(h.get("artist")) == owner and suggest.same_album(title_key(h.get("title")), title)]
+        best = next((h for h in hits if title_key(h.get("title")) == title), hits[0] if hits else None)
+        return {"dz_album_id": best["dz_id"] if best else None}
 
     def library_cover(self, paths: list, fallback: str = "") -> dict:
         """Where an album's cover is: the picture embedded in one of its tracks (a cached thumbnail), else the Deezer cover
@@ -684,7 +704,7 @@ class Ops:
         return {k: user.get(k) for k in ("id", "username", "role", "prefs", "created_at", "last_login")}
 
     def _validated(self, username: str, password: str) -> str:
-        username = (username or "").strip()
+        username = username.strip() if isinstance(username, str) else ""
         problem = accounts.check_username(username) or accounts.check_password(password, username)
         if problem:
             raise OpsError("invalid_account", problem)
@@ -705,12 +725,17 @@ class Ops:
                 raise OpsError("already_set_up", "an account already exists; sign in instead", 409)
             return self._make_user(username, password, "admin")
 
-    def login(self, username: str, password: str) -> dict:
-        row = self.db.get_user_credentials((username or "").strip())
+    def login(self, username: str, password: str, code: str = "") -> dict:
+        username = username.strip() if isinstance(username, str) else ""
+        row = self.db.get_user_credentials(username) if accounts.check_username(username) is None else None
         ok = accounts.verify_password(password if isinstance(password, str) else "",
                                       row["password_hash"] if row else accounts.DUMMY_HASH)
         if not row or not ok:
             raise OpsError("bad_credentials", "wrong username or password", 401)
+        if self.two_factor_state(row["id"])["on"]:
+            if not code:
+                raise OpsError("code_needed", "enter the code from your authenticator app", 401)
+            self._check_second_step(row["id"], code, 401)
         token = secrets.token_urlsafe(32)
         self.db.create_session(row["id"], token, SESSION_DAYS)
         self.db.touch_login(row["id"])
@@ -723,6 +748,69 @@ class Ops:
     def session_user(self, token: str) -> Optional[dict]:
         u = self.db.session_user(token, SESSION_DAYS)
         return self._public_user(u) if u else None
+
+    # two-step sign-in (totp.py): the secret leaves the server once, while it is being set up
+    def two_factor_state(self, user_id: int) -> dict:
+        row = self.db.get_totp(user_id)
+        on = bool(row and row["confirmed"])
+        return {"on": on, "recovery_left": len(row["recovery"]) if on else 0}
+
+    def _check_second_step(self, user_id: int, code, status: int = 403) -> None:
+        """A code from the app or a recovery code; either is used up by this."""
+        row = self.db.get_totp(user_id)
+        step = totp.matching_step(row["secret"], code, row["last_step"]) if row else None
+        if step is not None and self.db.use_totp_step(user_id, row["secret"], step):
+            return
+        spare = totp.recovery_hash(code)
+        if spare and self.db.use_recovery_code(user_id, spare):
+            return
+        raise OpsError("bad_code", "that code isn't right, or was used already; wait for the next one. If none works, check "
+                                   "that the clocks of your device and the server are right", status)
+
+    def _check_password(self, user_id: int, password) -> dict:
+        user = self.db.get_user(user_id)
+        if not user:
+            raise _not_found("user")
+        if not accounts.verify_password(password if isinstance(password, str) else "", self.db.password_hash_of(user_id)):
+            raise OpsError("bad_credentials", "the password is wrong", 403)
+        return user
+
+    def two_factor_start(self, user_id: int, password: str) -> dict:
+        user = self._check_password(user_id, password)
+        secret = totp.new_secret()
+        if not self.db.start_totp(user_id, secret):
+            raise OpsError("already_on", "two-step sign-in is already on; turn it off first to set up another device", 409)
+        return {"secret": secret, "uri": totp.uri(secret, user["username"])}
+
+    def two_factor_confirm(self, user_id: int, code: str, keep_token: Optional[str] = None) -> dict:
+        row = self.db.get_totp(user_id)
+        if not row or row["confirmed"]:
+            raise OpsError("not_started", "start again: ask for a new QR code first", 409)
+        step = totp.matching_step(row["secret"], code)
+        if step is None:
+            raise OpsError("bad_code", "that code isn't right. Check that the clocks of your device and the server are right", 403)
+        codes = totp.new_recovery_codes()
+        if not self.db.confirm_totp(user_id, row["secret"], step, [totp.recovery_hash(c) for c in codes]):
+            raise OpsError("not_started", "start again: ask for a new QR code first", 409)
+        self.db.delete_user_sessions(user_id, keep_token)          # the others came in with the password alone
+        return {"recovery_codes": codes}
+
+    def _both_steps(self, user_id: int, password: str, code: str) -> None:
+        self._check_password(user_id, password)
+        if not self.two_factor_state(user_id)["on"]:
+            raise OpsError("not_on", "two-step sign-in is not on", 409)
+        self._check_second_step(user_id, code)
+
+    def two_factor_recovery(self, user_id: int, password: str, code: str) -> dict:
+        self._both_steps(user_id, password, code)
+        codes = totp.new_recovery_codes()
+        self.db.set_recovery_codes(user_id, [totp.recovery_hash(c) for c in codes])
+        return {"recovery_codes": codes}
+
+    def two_factor_off(self, user_id: int, password: str, code: str) -> dict:
+        self._both_steps(user_id, password, code)
+        self.db.delete_totp(user_id)
+        return {"ok": True}
 
     def change_password(self, user_id: int, current: str, new: str, keep_token: Optional[str] = None) -> dict:
         row = self.db.get_user(user_id)
@@ -785,10 +873,10 @@ class Ops:
         return {"ok": True, "prefs": prefs}
 
     def users_list(self) -> dict:
-        out = []
+        out, two = [], self.db.totp_users()
         for u in self.db.list_users():
             account, source = tagger_link.owner_for(self.db, self.config, u["id"])
-            out.append({**self._public_user(u), "tagger_account": account, "tagger_source": source})
+            out.append({**self._public_user(u), "two_factor": {"on": u["id"] in two}, "tagger_account": account, "tagger_source": source})
         return {"users": out}
 
     # ── the BPM Tagger account link (tagger_link.py) ──────────────────────────
@@ -830,6 +918,10 @@ class Ops:
             if changes["role"] != "admin":
                 self._other_admin_needed(user)
             self.db.set_user_role(user_id, changes["role"])
+        if "two_factor" in changes:
+            if changes["two_factor"] is not False:
+                raise OpsError("invalid_account", "only the person can turn two-step sign-in on; here it can be turned off (false)")
+            self.db.delete_totp(user_id)
         if "tagger_account" in changes:
             name = changes["tagger_account"]
             if name is not None and not isinstance(name, str):
@@ -850,7 +942,7 @@ class Ops:
             self.db.set_user_password(user_id, accounts.hash_password(changes["password"]))
             self.db.delete_user_sessions(user_id)
         account, source = tagger_link.owner_for(self.db, self.config, user_id)
-        return {"user": {**self._public_user(self.db.get_user(user_id)), "tagger_account": account,
+        return {"user": {**self._public_user(self.db.get_user(user_id)), "two_factor": {"on": self.two_factor_state(user_id)["on"]}, "tagger_account": account,
                          "tagger_source": source}}
 
     def users_delete(self, user_id: int) -> dict:
@@ -943,9 +1035,12 @@ class Ops:
     def test_tagger(self, url: Optional[str] = None, key: Optional[str] = None) -> dict:
         """Check the BPM Tagger link (the saved one, or the URL and key typed in Settings) by listing its accounts."""
         cfg = dict(self.config)
+        typed = bool(key and key != MASK)
         if url:
             cfg["bpm_tagger_url"] = _coerce("bpm_tagger_url", url, "str", None)
-        if key and key != MASK:
+            if not typed and cfg.get("bpm_tagger_api_key") and not tagger_link.same_server(url, self.config.get("bpm_tagger_url") or ""):
+                raise OpsError("key_needed", "this is another address than the saved one: type its API key too", 400)
+        if typed:
             cfg["bpm_tagger_api_key"] = str(key).strip()
         if not tagger_link.configured(cfg):
             raise OpsError("tagger_not_configured", "set the BPM Tagger address and API key first", 409)
@@ -1035,26 +1130,62 @@ class Ops:
     def _states(self, tracks: list) -> list:
         """Annotate catalogue tracks with what this app already knows: in the library, queued
         (with live progress), waiting in the inbox, or failed. Matching is by normalised title +
-        artist (catalogue results carry no ISRC), against the library index and the queue."""
+        artist (catalogue results carry no ISRC), against the library index and the queue. Songs of
+        one album that share a title ("Interlude") are told apart: each file counts for one of them."""
+        def key_of(x): return _norm_title(x.get("title")), _norm_artist(x.get("artist"))
         queue: dict = {}
-        for it in self.db.get_queue_states():    # newest first; keep the first (most recent) per key
-            queue.setdefault((_norm_title(it["title"]), _norm_artist(it["artist"])), it)
+        for it in self.db.get_queue_states():                             # newest first
+            queue.setdefault(key_of(it), []).append(it)
+        shared = Counter((key_of(t), t.get("album_id")) for t in tracks if t.get("album_id"))
+        twins = {id(t) for t in tracks if shared.get((key_of(t), t.get("album_id")), 0) > 1}
+        paths = {id(t): p for t, p in zip(tracks, self._library_paths(tracks, twins))}
         for t in tracks:
-            key = (_norm_title(t.get("title")), _norm_artist(t.get("artist")))
-            it, state = queue.get(key), {"kind": "none"}
+            mine = [i for i in queue.get(key_of(t), [])
+                    if i["dz_track_id"] == str(t.get("dz_id")) or not (two_places(i, t) or (id(t) in twins and i["dz_track_id"]))]
+            it = (next((i for i in mine if i["status"] not in GRAB_TERMINAL), None)
+                  or next((i for i in mine if i["dz_track_id"] == str(t.get("dz_id"))), None) or (mine[0] if mine else None))
+            path, state = paths[id(t)], {"kind": "none"}
+            # Below: a finished download counts until the library lists it, but not once its file is gone.
             if it and it["status"] not in GRAB_TERMINAL:
                 state = {"kind": "review" if it["status"] == "awaiting_user" else
                          ("queued" if it["status"] == "pending" else "active"),
                          "item_id": it["id"], "status": it["status"], "progress": it.get("progress") or 0}
-            elif library_match({"title": t.get("title"), "artist": t.get("artist"), "album": t.get("album"),
-                                "duration_ms": t.get("duration_ms"), "isrc": ""}, self.svc.index, 0.88) \
-                    or (it and it["status"] == "done"):
+            elif path or (it and it["status"] == "done" and it["final_path"] and os.path.exists(it["final_path"])):
                 state = {"kind": "library"}
+                row = path and self.db.library_view().by_path.get(path)
+                if row:
+                    state["play"] = self._play_view(row)      # so the web player can play it where it was found
             elif it and it["status"] in ("failed", "skipped"):
                 state = {"kind": "failed" if it["status"] == "failed" else "none", "item_id": it["id"],
                          "error": it.get("error") or ""}
             t["state"] = state
         return tracks
+
+    def _library_paths(self, tracks: list, twins: set) -> list:
+        """The library file for each catalogue track, or None. ``twins`` are the ids of the tracks that share their
+        title with another one of the same album: a file goes to the one at its own place first, then to any left over."""
+        def look(t, accept):
+            return library_match({"title": t.get("title"), "artist": t.get("artist"), "album": t.get("album"),
+                                  "duration_ms": t.get("duration_ms"), "isrc": ""}, self.svc.index, 0.88, accept)
+        def place(x): return x.get("disc_no") or 1, x.get("track_no")
+        used: set = set()
+        first = {}
+        for t in tracks:
+            if id(t) in twins and t.get("track_no"):
+                p = look(t, lambda c, t=t: c["file_path"] not in used and place(c) == place(t))
+                if p:
+                    first[id(t)] = p
+                    used.add(p)
+        out = []
+        for t in tracks:
+            p = first.get(id(t))
+            if not p and id(t) in twins:
+                p = look(t, lambda c: c["file_path"] not in used)
+                used.add(p)
+            elif not p:
+                p = look(t, lambda c, t=t: not other_song(c, t))
+            out.append(p)
+        return out
 
     def browse_search(self, query: str, kind: str = "track") -> dict:
         query = (query or "").strip()
@@ -1081,7 +1212,7 @@ class Ops:
         per_album, titles = library_browse.owned_index(self.db.library_view(), artist)
         lookups = 0
         for a in albums:
-            nt = normalize_title(a["title"])
+            nt = title_key(a["title"])
             owned = sum(n for key, n in per_album.items() if key and suggest.same_album(nt, key))
             total = a.get("track_count") or self._totals.get(a["dz_id"])
             if owned == 0 and a.get("kind") == "single" and nt in titles:
@@ -1090,8 +1221,7 @@ class Ops:
             if owned and not total and lookups < self.MAX_TOTAL_LOOKUPS and is_deezer(a["dz_id"]) and self.cat.usable(a["dz_id"]):
                 lookups += 1
                 try:
-                    detail = self.cat.album_page(a["dz_id"])
-                    total = detail["album"].get("track_count") or len(detail["tracks"]) or None
+                    total = self.cat.album_length(a["dz_id"])
                 except CatalogError:
                     total = None
                 if total:
@@ -1121,6 +1251,11 @@ class Ops:
             raise OpsError("no_tracks", "nothing to queue")
         if len(tracks) > self.MAX_QUEUE_BATCH:
             raise OpsError("too_many", f"queue at most {self.MAX_QUEUE_BATCH} tracks at once")
+        if not all(isinstance(t, dict) for t in tracks):
+            raise OpsError("invalid_track", "each track must be an object")
+        return self._queue_tracks(tracks, force, requested_by)
+
+    def _queue_tracks(self, tracks: list, force: bool, requested_by: Optional[str]) -> dict:
         if not force:
             self._states(tracks)
         owner = tagger_link.owner_for_username(self.db, self.config, requested_by)
@@ -1139,7 +1274,9 @@ class Ops:
             meta = {"title": t["title"], "artist": t.get("artist") or "", "album": t.get("album") or "",
                     "album_artist": t.get("album_artist") or t.get("artist") or "",
                     "duration_ms": t.get("duration_ms"), "cover_url": t.get("cover_url") or "",
-                    "track_no": t.get("track_no"), "disc_no": t.get("disc_no"), "year": t.get("year"),
+                    # Without its disc a number may only be a place in the list: the tag fill knows both.
+                    "track_no": t.get("track_no") if t.get("disc_no") or not self.config.get("fill_metadata") else None,
+                    "disc_no": t.get("disc_no"), "year": t.get("year"),
                     "isrc": str(t.get("isrc") or "").upper() if ISRC.fullmatch(str(t.get("isrc") or "").upper()) else "",
                     "requested_by": requested_by or None, "requested_for": owner}
             item_id = enqueue_track(self.db, self.svc, meta, dz_track_id=str(t["dz_id"]))
@@ -1156,7 +1293,9 @@ class Ops:
 
     def browse_queue_album(self, dz_id: str, force: bool = False, requested_by: Optional[str] = None) -> dict:
         page = self._catalog(self.cat.album_page, str(dz_id))
-        return {**self.browse_queue(page["tracks"], force, requested_by), "album": page["album"]["title"]}
+        if not page["tracks"]:
+            raise OpsError("no_tracks", "nothing to queue")
+        return {**self._queue_tracks(page["tracks"], force, requested_by), "album": page["album"]["title"]}
 
     def undo_queue(self, item_ids: list) -> dict:
         """Cancel items that were just queued and are still pending (the toast's Undo)."""
@@ -1553,7 +1692,38 @@ class Ops:
 
     def player_info(self, user_id: int = 0) -> dict:
         p = self.player(user_id)
-        return {"enabled": p is not None, "server": p.label if p else None}
+        return {"enabled": p is not None, "server": p.label if p else None, "can_edit": p is not None and self._own_player(user_id)}
+
+    def _own_player(self, user_id: int) -> bool:
+        """Whether what this account changes on the music server is its own to change: it has its own login there, or it
+        is an administrator (or the API token), whose login the installation's is."""
+        if not user_id or self.db.get_user_subsonic(user_id):
+            return True
+        return (self.db.get_user(user_id) or {}).get("role") == "admin"
+
+    def _need_own_player(self, user_id: int = 0):
+        """The player, for what leaves something behind on the server (stars, ratings, playlists, shares, the queue).
+        An account without its own login listens through the installation's, but that one's things are not its own."""
+        p = self._need_player(user_id)
+        if not self._own_player(user_id):
+            raise OpsError("own_login_needed", "add your own Navidrome login in Account to do this", 403)
+        return p
+
+    def _on_song(self, path: str, user_id: int, fn):
+        """(song id, ``fn(player, song id)``) for a library file. A song the server no longer knows under the id
+        kept for it is looked up once more."""
+        path = str(path or "")
+        for last in (False, True):
+            sid, p = self.player_song(path, user_id)["id"], self._need_player(user_id)
+            try:
+                return sid, fn(p, sid)
+            except SubsonicError as exc:
+                if last or not (exc.code == 70 or exc.status == 404) or not p.forget(path):
+                    raise
+
+    def link_secret(self, base: bytes, user_id: int) -> bytes:
+        """What an account's stream, cover and download links are signed with: a new password makes the old ones void."""
+        return hmac.new(base, self.db.password_hash_of(user_id).encode(), "sha256").digest() if user_id else base
 
     # ── an account's own Navidrome login (the player and the stars use it) ────
     def _need_account(self, user_id: int) -> None:
@@ -1574,8 +1744,9 @@ class Ops:
         url = str(url or "").strip().rstrip("/")
         username = str(username or "").strip()
         password = password if isinstance(password, str) else ""
-        if url and (urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).netloc):
-            raise OpsError("invalid_login", "the server address must start with http:// or https://")
+        password_kept = not password
+        if url and (re.search(r"[\s\\?#@\x00-\x1f\x7f]", url) or not server_key(url)):
+            raise OpsError("invalid_login", "the server address must be like http://server:4533, with nothing after the path")
         if not username or len(username) > 128 or len(url) > 500 or len(password) > 500:
             raise OpsError("invalid_login", "enter your Navidrome user name and password")
         saved = self.db.get_user_subsonic(user_id)
@@ -1586,6 +1757,8 @@ class Ops:
         server = url or default_subsonic_url(self.config)
         if not server:
             raise OpsError("invalid_login", "enter the server address: this installation has no Navidrome set")
+        if password_kept and server_key(server) != server_key(saved["url"] or default_subsonic_url(self.config)):
+            raise OpsError("invalid_login", "the server address is another one now: enter your password again")
         try:
             reply = subsonic_call(server, "ping", timeout=10, user=username, password=password)
         except SubsonicError as exc:
@@ -1688,11 +1861,10 @@ class Ops:
     def player_song_state(self, path: str, user_id: int = 0) -> dict:
         """A track's song id, the account's star and rating (None when the server can't say) and its loudness:
         the server's ReplayGain, else the file's own ReplayGain tags (track gain and peak), else None."""
-        sid = self.player_song(path, user_id)["id"]
         try:
-            st = self._need_player(user_id).song_state(sid)
+            sid, st = self._on_song(path, user_id, lambda p, sid: p.song_state(sid))
         except SubsonicError:
-            st = {"starred": None, "rating": None, "replay_gain": None}
+            sid, st = self.player_song(path, user_id)["id"], {"starred": None, "rating": None, "replay_gain": None}
         if not st.get("replay_gain"):
             st["replay_gain"] = self._file_gain(str(path or ""))
         return {"id": sid, **st}
@@ -1710,9 +1882,9 @@ class Ops:
 
     def player_star(self, path: str, starred: bool, user_id: int = 0) -> dict:
         """Star or unstar a track on the account's own Subsonic login (stars shape its suggestions)."""
-        sid = self.player_song(path, user_id)["id"]
+        self._need_own_player(user_id)
         try:
-            self._need_player(user_id).star(sid, bool(starred))
+            self._on_song(path, user_id, lambda p, sid: p.star(sid, bool(starred)))
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
         return {"ok": True, "starred": bool(starred)}
@@ -1725,9 +1897,9 @@ class Ops:
             rating = -1
         if not 0 <= rating <= 5:
             raise OpsError("invalid_rating", "rating must be 0 to 5", 400)
-        sid = self.player_song(path, user_id)["id"]
+        self._need_own_player(user_id)
         try:
-            self._need_player(user_id).rate(sid, rating)
+            self._on_song(path, user_id, lambda p, sid: p.rate(sid, rating))
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
         return {"ok": True, "rating": rating}
@@ -1756,14 +1928,14 @@ class Ops:
 
     def _track_lyrics(self, row: dict, user_id: int = 0) -> Optional[dict]:
         path = row["path"]
-        if path in self._lyrics:
-            self._lyrics.move_to_end(path)
-            return self._lyrics[path]
+        key = (user_id if self.db.get_user_subsonic(user_id) else 0, path)      # an account's own server speaks to it alone
+        if key in self._lyrics:
+            self._lyrics.move_to_end(key)
+            return self._lyrics[key]
         found, reached = None, True
         if self.player(user_id) is not None:
             try:
-                sid = self.player_song(path, user_id)["id"]
-                found = self.player(user_id).lyrics(sid)
+                _, found = self._on_song(path, user_id, lambda p, sid: p.lyrics(sid))
                 if found:
                     found["source"] = "server"
             except (OpsError, SubsonicError):
@@ -1779,16 +1951,15 @@ class Ops:
                          {"synced": False, "lines": [{"t": None, "text": t.strip()} for t in got["plain"].splitlines()]})
                 found["source"] = "lrclib"
         if found or reached:
-            self._lyrics[path] = found
+            self._lyrics[key] = found
             while len(self._lyrics) > 200:
                 self._lyrics.popitem(last=False)
         return found
 
     def player_scrobble(self, path: str, submission: bool, user_id: int = 0) -> dict:
         """Records the play on the account's own Navidrome login when it has one, so it counts as theirs."""
-        sid = self.player_song(path, user_id)["id"]
         try:
-            self._need_player(user_id).scrobble(sid, bool(submission))
+            self._on_song(path, user_id, lambda p, sid: p.scrobble(sid, bool(submission)))
         except SubsonicError as exc:
             raise OpsError("subsonic_error", str(exc), 502) from None
         return {"ok": True}
@@ -1925,13 +2096,13 @@ class Ops:
 
     # The server's playlists. The ones the playlist mirror writes are its own (``managed``): edited here, the next
     # mirror would overwrite the change, so only the mirror edits them. Others' public playlists are read-only.
-    def _playlist_view(self, p, pl: dict, managed: set) -> dict:
+    def _playlist_view(self, p, pl: dict, managed: set, own: bool = True) -> dict:
         owner = str(pl.get("owner") or "")
         pid = str(pl.get("id") or "")
         return {"id": pid, "name": pl.get("name") or "", "songs": pl.get("songCount") or 0,
                 "duration_s": pl.get("duration") or 0, "owner": owner, "public": bool(pl.get("public")),
                 "comment": pl.get("comment") or "", "managed": pid in managed,
-                "mine": not p.user or not owner or owner == p.user, "cover_id": str(pl.get("coverArt") or ""),
+                "mine": own and (not p.user or not owner or owner == p.user), "cover_id": str(pl.get("coverArt") or ""),
                 "changed": pl.get("changed")}
 
     def _managed_playlists(self) -> set:
@@ -1940,7 +2111,8 @@ class Ops:
     def player_playlists(self, user_id: int = 0) -> dict:
         p = self._need_player(user_id)
         managed = self._managed_playlists()
-        lists = [self._playlist_view(p, pl, managed) for pl in self._server_call(p.playlists)]
+        own = self._own_player(user_id)
+        lists = [self._playlist_view(p, pl, managed, own) for pl in self._server_call(p.playlists)]
         lists.sort(key=lambda x: (not x["mine"], x["name"].casefold()))
         return {"playlists": lists}
 
@@ -1950,7 +2122,7 @@ class Ops:
         if not pl:
             raise _not_found("playlist")
         tracks, missing = self._server_tracks(p, pl.get("entry") or [])
-        return {"playlist": self._playlist_view(p, pl, self._managed_playlists()), "tracks": tracks, "missing": missing}
+        return {"playlist": self._playlist_view(p, pl, self._managed_playlists(), self._own_player(user_id)), "tracks": tracks, "missing": missing}
 
     def _song_ids(self, paths, user_id: int) -> tuple[list[str], int]:
         if not isinstance(paths, list) or len(paths) > 1000:
@@ -1980,14 +2152,14 @@ class Ops:
         name = str(name or "").strip()
         if not name or len(name) > 200:
             raise OpsError("invalid_name", "give the playlist a name (at most 200 characters)", 400)
-        p = self._need_player(user_id)
+        p = self._need_own_player(user_id)
         ids, missing = self._song_ids(paths if paths is not None else [], user_id)
         pl = self._server_call(p.playlist_create, name, ids)
         return {"ok": True, "id": str(pl.get("id") or ""), "added": len(ids), "missing": missing}
 
     def player_playlist_update(self, playlist_id: str, name=None, add=None, remove=None, user_id: int = 0) -> dict:
         """Rename, append library tracks to, or take positions (as the server lists them) out of one playlist."""
-        p = self._need_player(user_id)
+        p = self._need_own_player(user_id)
         pl = self._editable_playlist(p, playlist_id)
         if name is not None:
             name = str(name).strip()
@@ -2007,7 +2179,7 @@ class Ops:
         return {"ok": True, "added": len(ids), "removed": len(positions), "missing": missing}
 
     def player_playlist_delete(self, playlist_id: str, user_id: int = 0) -> dict:
-        p = self._need_player(user_id)
+        p = self._need_own_player(user_id)
         self._editable_playlist(p, playlist_id)
         self._server_call(p.playlist_delete, str(playlist_id))
         return {"ok": True}
@@ -2029,7 +2201,7 @@ class Ops:
         return {"id": str(found.get("id") or ""), "starred": bool(found.get("starred"))}
 
     def player_item_star(self, kind: str, artist: str, album: str, starred: bool, user_id: int = 0) -> dict:
-        p = self._need_player(user_id)
+        p = self._need_own_player(user_id)
         found = self._server_item(p, kind, str(artist or ""), str(album or ""))
         self._server_call(p.star_item, kind, str(found["id"]), bool(starred))
         return {"ok": True, "starred": bool(starred)}
@@ -2065,7 +2237,7 @@ class Ops:
         row = self.db.library_track(str(path or ""))
         if row and (row.get("duration_ms") or 0) >= self.BOOKMARK_MIN_MS:
             try:
-                bm = next((b for b in p.bookmarks() if str((b.get("entry") or {}).get("id") or "") == st["id"]), None)
+                bm = next((b for b in (p.bookmarks() if self._own_player(user_id) else []) if str((b.get("entry") or {}).get("id") or "") == st["id"]), None)
                 out["bookmark_ms"] = int(bm["position"]) if bm and bm.get("position") else None
             except (SubsonicError, TypeError, ValueError):
                 pass
@@ -2076,7 +2248,7 @@ class Ops:
         where it was and how far in. Songs that name none of our files are left out (and counted)."""
         p = self._need_player(user_id)
         try:
-            q = self._server_call(p.play_queue)
+            q = self._server_call(p.play_queue) if self._own_player(user_id) else {}      # not someone else's
         except OpsError as exc:
             if exc.code != "not_found":
                 raise
@@ -2100,7 +2272,7 @@ class Ops:
         except (TypeError, ValueError):
             raise OpsError("invalid_tracks", "index and position must be numbers", 400) from None
         paths = [str(x) for x in paths]
-        p = self._need_player(user_id)
+        p = self._need_own_player(user_id)
         tags = self.db.library_tags(paths)
         ids = self._server_call(p.song_ids, {x: tags[x] for x in paths if x in tags})
         song_ids = [ids[x] for x in paths if x in ids]
@@ -2163,29 +2335,31 @@ class Ops:
 
     def player_download_id(self, path: str, user_id: int = 0) -> dict:
         """The song id a download link is signed for, and the file name the browser saves it as."""
-        sid = self.player_song(str(path or ""), user_id)["id"]
+        sid = self.player_song_state(str(path or ""), user_id)["id"]     # asks the server: the id must still be good
         return {"id": sid, "filename": str(path).rsplit("/", 1)[-1]}
 
     def player_open_download(self, song_id: str, user_id: int = 0):
         return self._server_call(self._need_player(user_id).open_download, str(song_id))
 
     @staticmethod
-    def _share_view(s: dict) -> dict:
+    def _share_view(s: dict, mine: bool = True) -> dict:
         entries = s.get("entry") or []
         first = entries[0] if entries else {}
         return {"id": str(s.get("id") or ""), "url": s.get("url") or "", "description": s.get("description") or "",
                 "created": s.get("created"), "expires": s.get("expires"), "last_visited": s.get("lastVisited"),
-                "visits": s.get("visitCount") or 0, "items": len(entries),
+                "visits": s.get("visitCount") or 0, "items": len(entries), "mine": mine,
                 "title": first.get("album") if len(entries) > 1 and first.get("album") else first.get("title") or ""}
 
     def player_shares(self, user_id: int = 0) -> dict:
         p = self._need_player(user_id)
-        return {"shares": [self._share_view(s) for s in self._server_call(p.shares)]}
+        own = self._own_player(user_id)
+        return {"shares": [self._share_view(s, own and (not p.user or s.get("username") in (None, "", p.user)))
+                           for s in self._server_call(p.shares)]}
 
     def player_share_create(self, kind: str, path: str = "", artist: str = "", album: str = "", playlist_id: str = "",
                             description: str = "", days=None, user_id: int = 0) -> dict:
         """A public link on the server for a track, an album or a playlist (the server must allow sharing)."""
-        p = self._need_player(user_id)
+        p = self._need_own_player(user_id)
         if kind == "track":
             ids = [self.player_song(str(path or ""), user_id)["id"]]
         elif kind == "album":
@@ -2209,7 +2383,7 @@ class Ops:
         return {"ok": True, "share": self._share_view(share)}
 
     def player_share_delete(self, share_id: str, user_id: int = 0) -> dict:
-        self._server_call(self._need_player(user_id).share_delete, str(share_id))
+        self._server_call(self._need_own_player(user_id).share_delete, str(share_id))
         return {"ok": True}
 
     def player_bookmark(self, path: str, position_ms, user_id: int = 0) -> dict:
@@ -2218,8 +2392,8 @@ class Ops:
             position_ms = max(0, int(position_ms or 0))
         except (TypeError, ValueError):
             raise OpsError("invalid_position", "position must be a number of milliseconds", 400) from None
+        p = self._need_own_player(user_id)
         sid = self.player_song(str(path or ""), user_id)["id"]
-        p = self._need_player(user_id)
         if position_ms:
             self._server_call(p.bookmark_set, sid, position_ms)
         else:

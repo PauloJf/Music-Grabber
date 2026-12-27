@@ -132,6 +132,8 @@ export interface NavidromeLogin { url: string; username: string; password_set: b
 export interface User { id: number | null; username: string; role: "admin" | "user"; prefs: { theme?: "system" | "light" | "dark"; preview_volume?: number; listenbrainz_user?: string }; created_at?: string | null; last_login?: string | null;
   /** Their photo as a data: URL, "" without one (only on /api/me). */
   avatar?: string;
+  /** Two-step sign-in: on /api/me with what is left of the recovery codes, on the admin's list only whether it is on. */
+  two_factor?: { on: boolean; recovery_left?: number };
   /** The BPM Tagger account their music goes to (admin's People list only). */
   tagger_account?: string | null; tagger_source?: "manual" | "library_login" | null }
 export interface TaggerAccount { owner: string; username: string; role: string; enabled: boolean; whole_pool: boolean }

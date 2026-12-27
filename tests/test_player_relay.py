@@ -94,4 +94,4 @@ def test_a_stream_link_dies_with_its_account(evil):
     url = client.post("/api/player/stream", json={"path": PATHS[0]}, headers={"Authorization": f"Bearer {token}"}).json["url"]
     assert client.get(url).status_code == 200
     ops.users_delete(user)
-    assert client.get(url).status_code == 409                            # not the installation's own login instead
+    assert client.get(url).status_code == 404                            # not the installation's own login instead

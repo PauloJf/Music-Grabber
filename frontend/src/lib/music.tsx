@@ -152,8 +152,10 @@ export function MusicProvider({ children }: { children: ReactNode }) {
   }, []);
   // Long tracks keep their place on the server (a bookmark), saved as they play and forgotten once played through.
   const markedAt = useRef(-1e9);
+  const syncOff = useRef(false);                                         // the server keeps nothing for us
   const mark = useCallback((path: string, sec: number) => {
     markedAt.current = sec;
+    if (syncOff.current) return;
     post("/api/player/bookmark", { path, position_ms: Math.round(sec * 1000) }).catch(() => undefined);
   }, []);
   const syncRef = useRef<() => void>(() => undefined);
@@ -381,7 +383,6 @@ export function MusicProvider({ children }: { children: ReactNode }) {
 
   // The queue on the server: saved a little after it changes, on pause and now and then while playing, so another
   // device (or another Subsonic app) can carry on; and a fresh browser with no queue of its own starts from it.
-  const syncOff = useRef(false);
   const syncTimer = useRef(0);
   syncRef.current = () => {
     window.clearTimeout(syncTimer.current);
@@ -391,7 +392,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
     const a = audio.current, t = a && hasSrc.current ? pos(a) : resumeAt.current;
     syncedAt.current = t;
     put("/api/player/queue", { paths: q.slice(start, start + QUEUE_SYNC_MAX).map((x) => x.path), index: i - start, position_ms: Math.round(t * 1000) })
-      .catch((e) => { if (e instanceof ApiError && [404, 409].includes(e.status)) syncOff.current = true; });   // no player
+      .catch((e) => { if (e instanceof ApiError && [403, 404, 409].includes(e.status)) syncOff.current = true; });   // no player, or not our own login there
   };
   const adopt = useCallback((r: ServerQueue) => {
     token.current++; pauseAll(); dropPreload(); hasSrc.current = false;

@@ -52,7 +52,7 @@ export function Users({ meId }: { meId: number | null }) {
         {(q.data?.users ?? []).map((u) => (
           <li key={u.id} className="row between">
             <div><b>{u.username}</b> {u.id === meId && <span className="muted">(you)</span>}<br />
-              <span className="muted small">{u.last_login ? `last sign-in ${ago(u.last_login)}` : "never signed in"}</span>
+              <span className="muted small">{u.last_login ? `last sign-in ${ago(u.last_login)}` : "never signed in"}{u.two_factor?.on ? ", two-step sign-in on" : ""}</span>
               {link.data?.configured && <div style={{ marginTop: 6 }}>
                 <TaggerAccountPicker user={u} link={link.data} onChange={(name) => update.mutate({ id: u.id as number, changes: { tagger_account: name } })} />
               </div>}</div>
@@ -61,6 +61,7 @@ export function Users({ meId }: { meId: number | null }) {
               {u.id !== meId && <>
                 <button className="btn sm" onClick={() => update.mutate({ id: u.id as number, changes: { role: u.role === "admin" ? "user" : "admin" } })}>{u.role === "admin" ? "Make user" : "Make admin"}</button>
                 <button className="btn sm" onClick={() => reset(u)}>Reset password</button>
+                {u.two_factor?.on && <button className="btn sm" onClick={() => { if (window.confirm(`Turn off two-step sign-in for ${u.username}? Do this when they lost their authenticator: their password alone will sign them in, until they turn it on again.`)) update.mutate({ id: u.id as number, changes: { two_factor: false } }); }}>Turn off two-step sign-in</button>}
                 <button className="btn sm danger" onClick={() => { if (window.confirm(`Delete ${u.username}? Their sign-ins stop working.`)) remove.mutate(u.id as number); }}>Delete</button>
               </>}
             </div>

@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from ..text import normalize_title
+from ..text import title_key
 
 NUMERIC = "NOT GLOB '*[^0-9]*'"
 # Every place that keeps an artist by Deezer id for good (the caches are read again under the new id).
@@ -117,9 +117,9 @@ class CatalogIdsMixin:
             was: dict[str, list] = {}
             for table in ("release_cache", "album_cache"):
                 for r in conn.execute(f"SELECT dz_album_id AS id, title, kind FROM {table} WHERE dz_artist_id=?", (old,)):
-                    was.setdefault(normalize_title(r["title"]), []).append((r["id"], r["kind"]))
+                    was.setdefault(title_key(r["title"]), []).append((r["id"], r["kind"]))
             for a in albums:
-                same = was.get(normalize_title(a["title"]), [])
+                same = was.get(title_key(a["title"]), [])
                 exact = [i for i, kind in same if kind == a["kind"]]      # a single and its album often share a title
                 for i in set(exact or [i for i, _ in same]):
                     conn.execute("INSERT OR IGNORE INTO item_dismissals (user_id, kind, ref) SELECT user_id, kind, ? "

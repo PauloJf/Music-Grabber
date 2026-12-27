@@ -276,13 +276,22 @@ The first time you open the web UI it asks you to create the administrator accou
 password; it also asks for `API_TOKEN` once, to prove you own the installation). After that everyone
 signs in with a username and password. Administrators add people on **Settings → People**; a regular
 user can browse, queue and use the Inbox but cannot open Settings. Sessions last 14 days from last
-use and end on Sign out, a password change or a reset. API clients keep using `Authorization:
-Bearer <API_TOKEN>` (an admin) or a session token from `POST /api/auth/login`.
+use and end on Sign out, a password change or a reset.
+
+**Two-step sign-in (2FA)** is optional, per account: *Account > Two-step sign-in* shows a QR code for Bitwarden or any
+authenticator app (TOTP, 6 digits, 30 seconds). From then on signing in asks for the password and then the code. You get
+10 recovery codes, each good for one sign-in. Lost both? An administrator can turn it off on *Settings > People*, and
+`users 2fa-off NAME` does it on the server. The server's clock must be right. The `API_TOKEN` and API keys have no second
+step: keep them secret.
+
+API clients keep using `Authorization:
+Bearer <API_TOKEN>` (an admin) or a session token from `POST /api/auth/login` (`401 code_needed`: send `code` too).
 
 ```bash
 python -m music_grabber users list
 python -m music_grabber users add alice --role admin    # prompts for the password
 python -m music_grabber users passwd alice              # also the way back after a lost password
+python -m music_grabber users 2fa-off alice             # ... or a lost phone and recovery codes
 ```
 
 ### Settings
@@ -357,7 +366,7 @@ out in the last 90 days, newest first. Download a whole album from its page as u
   mixed with Deezer's radio of the artists you play and like most. At most two per artist, nothing you own.
 
 - **Finish these albums**, and **albums you're missing**: albums by artists you own (3+ tracks) that nothing in your library matches, or
-  that you own at most half of when Deezer gives the album's length ("you have 2 of 10"). A deluxe edition
+  that miss some of their songs ("you have 9 of 10"), these first. A deluxe edition
   counts as the album; singles and EPs are not suggested. Up to 5 per artist; the artists you play and like most come first.
 - **Artists to try**: Deezer's "fans also like" lists for your top 30 artists. Artists you own, play often, follow, hid
   or dismissed never appear; each tile says who it is "because" of, and whether you play, like, have or follow them.

@@ -7,6 +7,7 @@ import threading
 from contextlib import closing, contextmanager
 
 from ..config import __version__
+from ..text import title_key
 
 log = logging.getLogger(__name__)
 
@@ -241,6 +242,9 @@ class _DBBase:
             )
         """)
         conn.execute("CREATE TABLE IF NOT EXISTS user_avatars (user_id INTEGER PRIMARY KEY, data TEXT NOT NULL)")
+        # Two-step sign-in: `confirmed` 0 while it is being set up; `last_step` so a code works once; `recovery` hashes.
+        conn.execute("CREATE TABLE IF NOT EXISTS user_totp (user_id INTEGER PRIMARY KEY, secret TEXT NOT NULL, confirmed INTEGER NOT NULL "
+                     "DEFAULT 0, last_step INTEGER NOT NULL DEFAULT -1, recovery TEXT NOT NULL DEFAULT '[]')")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
                 token_hash TEXT PRIMARY KEY,
@@ -423,6 +427,8 @@ class _DBBase:
                 PRIMARY KEY (dz_artist_id, dz_album_id)
             )
         """)
+        for r in conn.execute("SELECT rowid, title FROM album_cache WHERE norm_title='' AND title<>''").fetchall():
+            conn.execute("UPDATE album_cache SET norm_title=? WHERE rowid=?", (title_key(r[1]), r[0]))   # before title_key
         conn.execute("""
             CREATE TABLE IF NOT EXISTS related_cache (
                 dz_artist_id TEXT NOT NULL,

@@ -13,6 +13,7 @@ watcher that picks it up sees a stable file.
 import logging
 import os
 import shutil
+import tempfile
 import threading
 import time
 from pathlib import PurePosixPath
@@ -160,12 +161,17 @@ class GrabPipeline:
             url=row.get("url") or "", cover_url=row.get("cover_url") or "")
 
     def _search_and_score(self, search_meta: TrackMeta, score_meta: TrackMeta,
-                          item_id=None) -> list:
+                          item_id=None, asked: set | None = None) -> list:
         """Search using `search_meta` (may be a user override), score every
-        candidate against `score_meta` (always the real track)."""
+        candidate against `score_meta` (always the real track). ``asked`` holds the names of
+        the providers that need no asking (again); the ones asked now are added to it."""
         found = []
         notes = []
+        asked = set() if asked is None else asked
         for provider in self.providers:
+            if provider.name in asked:
+                continue
+            asked.add(provider.name)
             try:
                 cands = provider.search(search_meta, limit=8)
             except ProviderAuthError as exc:
@@ -186,14 +192,19 @@ class GrabPipeline:
             # If a provider already yields an auto-accept, don't query the rest.
             if found and max(c.score for c in found) >= self.auto_accept:
                 break
-        found.sort(key=lambda c: c.score, reverse=True)
-        for i, c in enumerate(found):
-            c.rank = i
+        self._rank(found)
         if item_id is not None:
             note = "; ".join(notes)
             self.db.update_grab(item_id, note=note)  # also clears a stale note on a re-search
             if note:
                 self.db.add_grab_event(item_id, "note", note)
+        return found
+
+    @staticmethod
+    def _rank(found: list) -> list:
+        found.sort(key=lambda c: c.score, reverse=True)
+        for i, c in enumerate(found):
+            c.rank = i
         return found
 
     PROGRESS_EVERY = 1.0                      # seconds between progress writes: providers report every few kilobytes
@@ -272,16 +283,18 @@ class GrabPipeline:
             raise GrabCancelled
 
     def _process(self, item: dict) -> str:
-        item_id = item["id"]
-        self._backfill_isrc(item)
-        self._fill_metadata(item)
-        meta = _meta_from_item(item)
-        meta["norm_title"] = normalize_title(meta.get("title"))
-        meta["norm_artist"] = normalize_artist(meta.get("artist"))
-        score_meta = TrackMeta.from_row(item)
-        tmp_dir = os.path.join(self.grab_tmp, str(item_id))
-        os.makedirs(tmp_dir, exist_ok=True)
+        item_id, tmp_dir = item["id"], ""
         try:
+            self._backfill_isrc(item)
+            self._fill_metadata(item)
+            meta = _meta_from_item(item)
+            meta["norm_title"] = normalize_title(meta.get("title"))
+            meta["norm_artist"] = normalize_artist(meta.get("artist"))
+            score_meta = TrackMeta.from_row(item)
+            # A folder of its own per run: an item that was cancelled and queued again may still have a worker on it,
+            # whose clean-up must not take this run's files.
+            os.makedirs(self.grab_tmp, exist_ok=True)
+            tmp_dir = tempfile.mkdtemp(prefix=f"{item_id}-", dir=self.grab_tmp)
             # Inbox choice: skip search, download the user-picked candidate.
             chosen_id = item.get("chosen_candidate_id")
             if chosen_id:
@@ -296,7 +309,8 @@ class GrabPipeline:
             self._step(item_id, "searching")
             override = (item.get("search_override") or "").strip()
             search_meta = TrackMeta(title=override, artist="") if override else score_meta
-            candidates = self._search_and_score(search_meta, score_meta, item_id)
+            asked: set = set()
+            candidates = self._search_and_score(search_meta, score_meta, item_id, asked)
             self.db.add_grab_candidates(item_id, [self._cand_row(c) for c in candidates])
             if not candidates:
                 self._step(item_id, "awaiting_user", "no candidates found")
@@ -314,8 +328,16 @@ class GrabPipeline:
                 self._notify_ambiguous(item, best)
                 return "awaiting_user"
 
+            def more() -> list:
+                """The next provider's candidates, once nothing found so far could be downloaded."""
+                new = self._search_and_score(search_meta, score_meta, item_id, asked)
+                if new:
+                    candidates.extend(new)
+                    self.db.add_grab_candidates(item_id, [self._cand_row(c) for c in self._rank(candidates)])
+                return new
+
             self._step(item_id, "downloading")
-            return self._download_and_finish(item, meta, candidates, tmp_dir)
+            return self._download_and_finish(item, meta, candidates, tmp_dir, more)
         except GrabCancelled:
             raise
         except Exception as exc:
@@ -325,13 +347,35 @@ class GrabPipeline:
             self._step(item_id, "failed", str(exc)[:200])
             return "failed"
         finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            if tmp_dir:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    def _download_and_finish(self, item: dict, meta: dict, candidates: list, tmp_dir: str) -> str:
+    def _download_sure_ones(self, item_id: int, candidates: list, tmp_dir: str, more):
+        """``_download_with_fallback`` for candidates nobody looked at: only those that score high enough to take
+        without asking, then the same from each provider not searched yet."""
+        reason, new = "", candidates
+        while new:
+            sure = [c for c in new if c.score >= self.auto_accept]
+            chosen, downloaded, why = self._download_with_fallback(item_id, sure, tmp_dir)
+            if downloaded:
+                return chosen, downloaded, ""
+            reason, new = why or reason, more()
+        return None, None, reason
+
+    def _download_and_finish(self, item: dict, meta: dict, candidates: list, tmp_dir: str, more=None) -> str:
         """Download the best available candidate then transcode → tag → move →
-        BPM → done. Shared by the auto-accept path and inbox 'choose'."""
+        BPM → done. Shared by the auto-accept path (which passes ``more``) and inbox 'choose'."""
         item_id = item["id"]
-        chosen, downloaded, reason = self._download_with_fallback(item_id, candidates, tmp_dir)
+        chosen, downloaded, reason = (self._download_sure_ones(item_id, candidates, tmp_dir, more) if more
+                                      else self._download_with_fallback(item_id, candidates, tmp_dir))
+        if not downloaded and more:
+            left = [c for c in candidates if c.score < self.auto_accept and self._provider(c.provider)]
+            if left:                               # not sure enough to take one of these without asking
+                self.db.update_grab(item_id, error=f"the best match could not be downloaded: {reason}"[:500],
+                                    attempts=(item.get("attempts") or 0) + 1)
+                self._step(item_id, "awaiting_user", f"the best match could not be downloaded; {len(left)} other(s) to choose from")
+                self._notify_ambiguous(item, left[0])
+                return "awaiting_user"
         if not downloaded:
             error = f"all downloads failed — {reason}" if reason else "all downloads failed"
             self.db.update_grab(item_id, error=error[:500],
@@ -339,7 +383,11 @@ class GrabPipeline:
             self._step(item_id, "failed", error[:200])
             self._notify_failure(item, reason)
             return "failed"
-        self.db.update_grab(item_id, provider=chosen.provider)
+        # Queued with an id alone and no catalogue knew it: what was found is better than "Unknown Artist".
+        blank = {k: getattr(chosen, k) for k in ("title", "artist", "album") if not meta.get(k) and getattr(chosen, k)}
+        meta.update(blank)
+        item.update(blank)
+        self.db.update_grab(item_id, provider=chosen.provider, **blank)
 
         # 3 — transcode to the single output format
         self._step(item_id, "transcoding")
@@ -567,7 +615,12 @@ class GrabPool:
 
     def _loop(self):
         while not self._stop.is_set():
-            item = self.db.claim_next_grab()
+            try:
+                item = self.db.claim_next_grab()
+            except Exception as exc:          # a full disk, a locked database: this worker must outlive it
+                log.error("GrabWorker could not read the queue (%s); trying again", exc)
+                self._stop.wait(5)
+                continue
             if not item:
                 self._stop.wait(2)
                 continue

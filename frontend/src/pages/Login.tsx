@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Banner } from "../components/ui";
-import { api, errorText } from "../lib/api";
+import { ApiError, api, errorText } from "../lib/api";
 import { useAuth } from "../lib/auth";
 
 type Mode = "account" | "token";
@@ -14,6 +14,9 @@ export default function Login() {
   const [mode, setMode] = useState<Mode>("account");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // The password was right and the account asks for a code as well: both are kept (in memory only) to send with it.
+  const [first, setFirst] = useState<{ username: string; password: string } | null>(null);
+  const [recovery, setRecovery] = useState(false);
 
   // The fields are the browser's own (not React state): what a password manager typed in is what is sent, whether or not
   // it told the page. The names, ids and autocomplete words are what Bitwarden and the others look for.
@@ -27,8 +30,36 @@ export default function Login() {
       if (needsSetup) await setup(username, password, token);
       else if (mode === "token") await loginWithToken(token);
       else await login(username, password);
-    } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
+    } catch (err) { if (err instanceof ApiError && err.code === "code_needed") setFirst({ username, password }); else setError(errorText(err)); } finally { setBusy(false); }
   }
+
+  async function submitCode(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault(); setError("");
+    const code = (e.currentTarget.elements.namedItem("totp") as HTMLInputElement).value.trim();
+    if (!first || !code) return;
+    setBusy(true);
+    try { await login(first.username, first.password, code); }
+    catch (err) { setError(errorText(err)); if (err instanceof ApiError && err.code === "bad_credentials") setFirst(null); } finally { setBusy(false); }
+  }
+  const back = () => { setFirst(null); setRecovery(false); setError(""); };
+
+  if (first) return (
+    <main className="login">
+      <h1 className="wordmark">Music Grabber</h1>
+      <p className="ink2">{recovery ? "Enter one of the recovery codes you saved. It works once." : "Enter the 6-digit code from your authenticator app or Bitwarden."}</p>
+      <form key={recovery ? "recovery" : "code"} id="signin-code" method="post" action="/login" onSubmit={submitCode} className="stack">
+        {error && <Banner kind="err">{error}</Banner>}
+        {recovery
+          ? <label className="field" htmlFor="recovery-code"><span>Recovery code</span>
+            <input id="recovery-code" name="totp" type="text" autoComplete="off" data-bwignore autoCapitalize="off" autoCorrect="off" spellCheck={false} maxLength={32} autoFocus required /></label>
+          : <label className="field" htmlFor="totp"><span>Code</span>
+            <input id="totp" name="totp" type="text" inputMode="numeric" autoComplete="one-time-code" autoCorrect="off" spellCheck={false} maxLength={12} autoFocus required /></label>}
+        <button type="submit" className="btn have" disabled={busy}>{busy ? "Checking…" : "Sign in"}</button>
+        <button type="button" className="btn quiet sm" onClick={() => { setRecovery(!recovery); setError(""); }}>{recovery ? "Use a code from my app" : "Use a recovery code"}</button>
+        <button type="button" className="btn quiet sm" onClick={back}>Back</button>
+      </form>
+    </main>
+  );
 
   const tokenOnly = !needsSetup && mode === "token";
   return (

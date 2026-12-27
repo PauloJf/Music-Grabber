@@ -7,7 +7,7 @@ play counts (a count and when it was last played)."""
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from .text import normalize_artist, normalize_title
+from .text import normalize_artist, title_key
 
 PLAY_DAYS = 90                # how far back listens are read
 HALF_LIFE = 30.0              # days after which a play counts half
@@ -73,5 +73,5 @@ def from_likes(starred: dict, now: datetime) -> dict:
 
 def same_song(want: dict, hits: list) -> Optional[dict]:
     """The search hit that is this song (same normalised artist and title), or None: never a guess."""
-    key = (normalize_artist(want["artist"]), normalize_title(want["title"]))
-    return next((h for h in hits if (normalize_artist(h["artist"]), normalize_title(h["title"])) == key), None)
+    key = (normalize_artist(want["artist"]), title_key(want["title"]))
+    return next((h for h in hits if (normalize_artist(h["artist"]), title_key(h["title"])) == key), None)

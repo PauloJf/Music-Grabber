@@ -8,6 +8,7 @@ import { ago, useMe } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { NavidromeLogin, User } from "../lib/types";
 import { ListenBrainzName } from "../components/insights";
+import TwoFactor from "../components/TwoFactor";
 
 function Preferences({ user }: { user: User }) {
   const qc = useQueryClient();
@@ -140,7 +141,8 @@ export default function Account() {
             <div><Link className="btn sm" to="/wrapped">Open your Wrapped</Link></div>
           </Section>
           <Navidrome />
-          <ChangePassword username={user.username} /></>}
+          <ChangePassword username={user.username} />
+          <TwoFactor user={user} /></>}
       {user.role === "admin" && <Section title="Administration" hint="People, connections, downloads and API keys."><div><Link className="btn" to="/settings">Open Settings</Link></div></Section>}
     </>
   );

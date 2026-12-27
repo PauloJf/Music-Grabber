@@ -1,6 +1,7 @@
 """Post-import hooks: Mediarium and Navidrome, coalescing, error handling. Mediarium is
 faked (a recording session, or a loopback server); nothing leaves the machine."""
 
+import json
 import logging
 import os
 
@@ -170,7 +171,7 @@ class SubsonicSession:
     def __init__(self, replies):
         self.replies, self.calls = list(replies), []
 
-    def get(self, url, params=None, timeout=None, allow_redirects=True):
+    def get(self, url, params=None, timeout=None, allow_redirects=True, stream=False):
         self.calls.append((url, params))
         r = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         if isinstance(r, Exception):
@@ -182,8 +183,11 @@ class SubResp:
     def __init__(self, status=200, body=None):
         self.status_code, self._b = status, body
 
-    def json(self):
-        return self._b
+    def iter_content(self, _size):
+        yield json.dumps(self._b).encode()
+
+    def close(self):
+        pass
 
 
 def test_navidrome_hook_coalesces_and_uses_token_auth():

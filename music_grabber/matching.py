@@ -5,11 +5,11 @@ for ranking download-provider candidates. ``score`` is pure (rapidfuzz, no I/O);
 ``library_match`` asks a ``LibraryIndex`` (see library.py).
 """
 
-from typing import Optional
+from typing import Callable, Optional
 
 from rapidfuzz import fuzz
 
-from .text import _base_normalize, normalize_artist, normalize_title
+from .text import _base_normalize, normalize_artist, normalize_title, title_key
 
 # Tokens that mark a different recording; penalized if present on one side only.
 _VARIANT_TOKENS = ("live", "remix", "cover", "acoustic", "instrumental",
@@ -56,7 +56,7 @@ def score(a: dict, b: dict) -> tuple[float, dict]:
     if ai and bi and ai.upper() == bi.upper():
         return 1.0, {"isrc": True, "total": 1.0}
 
-    title = fuzz.token_sort_ratio(normalize_title(a.get("title")), normalize_title(b.get("title"))) / 100.0
+    title = fuzz.token_sort_ratio(title_key(a.get("title")), title_key(b.get("title"))) / 100.0
     artist = fuzz.token_set_ratio(normalize_artist(a.get("artist")), normalize_artist(b.get("artist"))) / 100.0
     dur = _duration_tier(a.get("duration_ms"), b.get("duration_ms"))
     album = _album_bonus(a.get("album"), b.get("album"))
@@ -78,13 +78,13 @@ def score(a: dict, b: dict) -> tuple[float, dict]:
     }
 
 
-def library_match(sp: dict, index, threshold: float = 0.80) -> Optional[str]:
+def library_match(sp: dict, index, threshold: float = 0.80, accept: Optional[Callable] = None) -> Optional[str]:
     """Return the path of a library track matching this Spotify track, or None.
 
     `sp` needs title/artist/album/duration_ms/isrc (+ norm_title/norm_artist for the
     SQL prefilter). A ledger-stamped spotify_track_id wins outright (a file we filed
     ourselves and that still exists), then ISRC-equal, then the best fuzzy score must
-    reach `threshold`. `index` is a LibraryIndex (or anything with the same three
+    reach `threshold`. ``accept`` may turn down a file found by name (given its row). `index` is a LibraryIndex (or anything with the same three
     lookups).
     """
     sid = (sp.get("spotify_track_id") or "").strip()
@@ -105,10 +105,29 @@ def library_match(sp: dict, index, threshold: float = 0.80) -> Optional[str]:
 
     best_path, best_score = None, 0.0
     for cand in candidates:
+        if accept and not accept(cand):
+            continue
         s, _ = score(sp, cand)
         if s > best_score:
             best_score, best_path = s, cand["file_path"]
     return best_path if best_score >= threshold else None
+
+
+def _spot(t: dict) -> Optional[tuple]:
+    return (t.get("disc_no") or 1, t["track_no"]) if t.get("track_no") else None
+
+
+def two_places(a: dict, b: dict) -> bool:
+    """Two different places on one album: not the same song, whatever they are called ("Intro", "Interlude")."""
+    x, y = ((t.get("album") or "").strip().casefold() for t in (a, b))
+    return bool(x) and x == y and None not in (_spot(a), _spot(b)) and _spot(a) != _spot(b)
+
+
+def other_song(a: dict, b: dict) -> bool:
+    """Of one artist and with one title, but not the same song: two places on one album whose lengths differ too (a file
+    may be numbered another way than the catalogue does it)."""
+    return two_places(a, b) and bool(a.get("duration_ms") and b.get("duration_ms")) \
+        and abs(a["duration_ms"] - b["duration_ms"]) > 3000
 
 
 def same_album(a: Optional[str], b: Optional[str]) -> bool:

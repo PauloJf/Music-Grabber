@@ -104,6 +104,8 @@ def test_the_albums_use_their_own_cover_and_try_the_next_track_when_the_first_ha
 
 def test_the_listing_and_the_artist_page_carry_the_same_kind_of_link(env):
     _, _, client, _ = env
+    songs = client.get("/api/library", headers=H).json["tracks"]
+    assert songs and all(s["cover_url"].startswith("/api/library/cover/") and "cover_paths" not in s for s in songs)
     albums = client.get("/api/library/albums", headers=H).json["albums"]
     assert all(a["cover_url"].startswith("/api/library/cover/") and "cover_paths" not in a for a in albums)
     page = client.get("/api/library/artist?name=Dua+Lipa", headers=H).json

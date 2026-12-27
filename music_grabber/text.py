@@ -3,7 +3,7 @@
 DUPLICATED from BPM Tagger's ``bpm_tagger/text.py`` (v2.18.2, eae3f0c) on purpose, so
 Music Grabber's matching and BPM Tagger's tag index speak the same dialect without a
 runtime dependency between the repos (docs/plans/extraction.md §1.1). Keep behaviour
-identical; ``tests/test_text_golden.py`` pins it. ``split_genres`` / ``normalize_genre``
+identical; ``tests/test_text_golden.py`` pins it (only ``_MAX`` is ours). ``split_genres`` / ``normalize_genre``
 are carried along verbatim but unused here.
 """
 
@@ -25,6 +25,9 @@ _NOISE_DASH = re.compile(r"\s[-–—]\s.*(?:" + _NOISE + r").*$", re.I)
 _FEAT = re.compile(r"\b(feat\.?|ft\.?|featuring|with)\b", re.I)
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
 _WS = re.compile(r"\s+")
+# Longer than any real name. The patterns above take far longer than twice the time for twice the text, so a title
+# made of thousands of brackets or spaces must not reach them. (Not in BPM Tagger's copy.)
+_MAX = 500
 
 # Splits a list of names on real separators only. Punctuation tokens (,&/)
 # can't land mid-word, but the word tokens ('and'/'x') MUST be \b-bounded —
@@ -47,7 +50,7 @@ def _strip_diacritics(s: str) -> str:
 def _base_normalize(s: Optional[str]) -> str:
     if not s:
         return ""
-    s = _strip_diacritics(s)
+    s = _strip_diacritics(s[:_MAX])[:_MAX]
     s = s.lower()
     s = s.replace("&", " and ")
     s = _NOISE_BRACKET.sub(" ", s)
@@ -60,6 +63,7 @@ def extract_feat(text: Optional[str]) -> tuple[str, list[str]]:
     """Split a 'Title (feat. X & Y)' / 'Artist ft. Z' string into (base, [feats])."""
     if not text:
         return "", []
+    text = text[:_MAX]
     # Strip a trailing bracketed feat clause first: "Song (feat. X)"
     feats: list[str] = []
     bracket = re.search(r"[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^)\]]+)[\)\]]", text, re.I)
@@ -93,7 +97,7 @@ def split_artist_credits(artist: Optional[str]) -> list[str]:
     their own page). Not for fuzzy matching — see normalize_artist()."""
     if not artist:
         return []
-    return [p for p in (s.strip() for s in _CREDIT_SPLIT.split(artist)) if p]
+    return [p for p in (s.strip() for s in _CREDIT_SPLIT.split(artist[:_MAX * 4])) if p]
 
 
 def normalize_artist_name(name: Optional[str]) -> str:
@@ -124,7 +128,7 @@ def split_genres(genre: Optional[str]) -> list[str]:
     if not genre:
         return []
     out, seen = [], set()
-    for g in _GENRE_SPLIT.split(genre):
+    for g in _GENRE_SPLIT.split(genre[:_MAX * 4]):
         g = g.strip()
         if g and g.lower() not in seen:
             seen.add(g.lower())
@@ -135,3 +139,14 @@ def split_genres(genre: Optional[str]) -> list[str]:
 def normalize_genre(name: Optional[str]) -> str:
     """Case/diacritics-insensitive key for one genre name."""
     return _base_normalize(name)
+
+
+# ── ours, not in BPM Tagger's copy ─────────────────────────────────────────────
+def title_key(title: Optional[str]) -> str:
+    """``normalize_title`` for telling titles apart: one that normalises to nothing ("÷", "With Teeth") keeps its own
+    spelling, so it is neither the same as every other such title nor taken for "no title"."""
+    key = normalize_title(title)
+    if key or not title:
+        return key
+    raw = title[:_MAX]
+    return (_NOISE_DASH.sub(" ", _NOISE_BRACKET.sub(" ", raw)).strip() or raw.strip()).casefold()

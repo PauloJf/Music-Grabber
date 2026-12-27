@@ -301,6 +301,10 @@ def test_users_commands_create_list_reset_and_protect_the_last_admin(env, capsys
     assert code != 0 and "at least" in (out + err)
     assert "paulo" in run(["users", "list"], capsys)[1] and "secret" not in run(["users", "list", "--json"], capsys)[1]
     assert with_pw(["users", "passwd", "PAULO"], "another long secret")[0] == 0
+    db = Database(str(env / "mg.db"))                                                     # locked out with two-step sign-in: the way back in
+    db.start_totp(1, "ABCD"); db.confirm_totp(1, "ABCD", 1, [])
+    assert "on" in run(["users", "list"], capsys)[1].splitlines()[-1].split()
+    assert run(["users", "2fa-off", "paulo"], capsys)[0] == 0 and not db.get_totp(1)
     assert run(["users", "delete", "paulo"], capsys)[0] != 0               # the last admin stays
     assert run(["users", "role", "paulo", "user"], capsys)[0] != 0
     assert run(["users", "delete", "ghost"], capsys)[0] != 0

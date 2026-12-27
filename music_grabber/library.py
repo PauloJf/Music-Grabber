@@ -225,9 +225,26 @@ class LibraryIndex:
             pruned = False
             gone = []
         removed = self.db.library_delete(gone) if gone else 0
+        if pruned and seen:
+            # LIBRARY_INDEX was changed: what the other source listed is not checked by anyone any more.
+            removed += self.db.library_delete_other_sources(self.source.name)
         log.info("Library index (%s): %d files, %d updated, %d removed",
                  self.source.name, len(seen), updated, removed)
         return {"seen": len(seen), "updated": updated, "removed": removed, "pruned": pruned}
+
+    def add_file(self, abs_path: str) -> bool:
+        """Put one file that was just filed into the cache, without a scan. Only when the index is the folder itself:
+        a music server names its files its own way, and lists a new one when it has scanned it."""
+        if not isinstance(self.source, FilesystemSource):
+            return False
+        rel = os.path.relpath(abs_path, self.source.root)
+        parts = rel.split(os.sep)
+        if any(p.startswith(".") for p in parts) or os.path.splitext(rel)[1].lower() not in AUDIO_EXTENSIONS:
+            return False                                          # outside the folder (".."), or not one a scan would see
+        path = PurePosixPath(*parts).as_posix()
+        self.db.library_upsert([{**_track_row(LibraryTrack(path=path, **read_tags(abs_path))),
+                                 "change_token": file_token(abs_path), "source": self.source.name}])
+        return True
 
     def is_empty(self) -> bool:
         """True when a source is configured but the cache holds no files at all. A scan that

@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { tokenStore } from "../lib/api";
-import { ACTIVITY, STATUS, mockApi, renderApp } from "../test-utils";
+import { ACTIVITY, STATUS, mockApi, renderApp, type Call } from "../test-utils";
 
 afterEach(() => vi.unstubAllGlobals());
 const ME = { user: { id: 1, username: "paulo", role: "admin", prefs: {} }, via: "session" };
@@ -18,7 +18,7 @@ describe("login", () => {
     await screen.findByText(/sign in to find and play/i);
     fill("Username", "paulo"); fill("Password", "nope");
     fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/wrong username or password/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Wrong username or password/);
     expect(tokenStore.get()).toBe("");
   });
 
@@ -84,5 +84,44 @@ describe("login", () => {
     renderApp(<App />);
     await waitFor(() => expect(screen.getByLabelText("Username")).toBeTruthy());
     expect(tokenStore.get()).toBe("");
+  });
+
+  const needsCode = (good: string) => (c: Call) => { const b = c.body as { code?: string };
+    return !b.code ? { status: 401, body: { error: "code_needed", message: "enter the code from your authenticator app" } }
+      : b.code === good ? { status: 200, body: { token: "sess-2", user: ME.user } } : { status: 401, body: { error: "bad_code", message: "that code isn't right" } }; };
+
+  it("asks for the code when the account wants one, in a field password managers fill", async () => {
+    const calls = mockApi({ "GET /api/auth/state": { needs_setup: false }, "POST /api/auth/login": needsCode("123456"),
+      "GET /api/status": STATUS, "GET /api/activity": ACTIVITY, "GET /api/suggest": NO_SUGGEST, "GET /api/me": ME });
+    renderApp(<App />, { token: "" });
+    fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "paulo" } }); fill("Password", "a long password");
+    fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
+    const code = await screen.findByLabelText("Code") as HTMLInputElement;
+    expect(screen.queryByRole("alert")).toBeNull();                              // the password was right: no error
+    expect([code.id, code.name, code.autocomplete, code.inputMode]).toEqual(["totp", "totp", "one-time-code", "numeric"]);
+    code.value = "000000";
+    fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/isn't right/);
+    (screen.getByLabelText("Code") as HTMLInputElement).value = "123456";        // filled in without an event
+    fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByRole("searchbox", { name: /song, artist or album/i });
+    expect(tokenStore.get()).toBe("sess-2");
+    expect(calls.filter((c) => c.path === "/api/auth/login").pop()?.body).toEqual({ username: "paulo", password: "a long password", code: "123456" });
+  });
+
+  it("takes a recovery code instead, and can go back", async () => {
+    const calls = mockApi({ "GET /api/auth/state": { needs_setup: false }, "POST /api/auth/login": needsCode("abcde-fghjk") });
+    renderApp(<App />, { token: "" });
+    fireEvent.change(await screen.findByLabelText("Username"), { target: { value: "paulo" } }); fill("Password", "a long password");
+    fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use a recovery code" }));
+    const field = screen.getByLabelText("Recovery code") as HTMLInputElement;
+    expect(field.hasAttribute("data-bwignore")).toBe(true);
+    fireEvent.change(field, { target: { value: "wrong-codes" } });
+    fireEvent.click(screen.getByRole("button", { name: /^sign in$/i }));
+    await screen.findByRole("alert");
+    expect((calls.filter((c) => c.path === "/api/auth/login").pop()?.body as { code: string }).code).toBe("wrong-codes");
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect((await screen.findByLabelText("Password") as HTMLInputElement).value).toBe("");
   });
 });

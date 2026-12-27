@@ -10,6 +10,7 @@ sync thread and the worker pool for the API/CLI layer to use.
 import logging
 import threading
 import time
+from typing import Optional
 
 from .library import FilesystemSource, LibraryIndex
 from .matching import library_match
@@ -30,7 +31,7 @@ class SpotifySync(threading.Thread):
         self._sync_now = threading.Event()
         self._lock = threading.Lock()          # serialize sync_all vs manual sync
         self.last_error = ""
-        self.last_synced_epoch = 0.0
+        self.last_synced_epoch = self._last_try = 0.0
         self.auto_queue_paused = False         # the library index is empty: see _match_playlist
         self.on_synced = None                  # called after playlists were matched (the mirror)
 
@@ -49,7 +50,7 @@ class SpotifySync(threading.Thread):
         # Initial sync shortly after boot.
         self._sync_now.set()
         while not self._stop.is_set():
-            due = (time.time() - self.last_synced_epoch) >= interval
+            due = (time.time() - self._last_try) >= interval
             if self._sync_now.is_set() or due:
                 self._sync_now.clear()
                 try:
@@ -59,11 +60,15 @@ class SpotifySync(threading.Thread):
             self._stop.wait(2)
 
     # ── work ──────────────────────────────────────────────────────────────────
-    def sync_all(self):
-        if not self.client.is_connected():
-            return
-        with self._lock:
+    def sync_all(self, wait: bool = True) -> bool:
+        """Refresh the library index, then sync every playlist. Without a Spotify connection only the index: the rest
+        of the app asks it what you have. ``wait=False``: do nothing and return False when a sync is running."""
+        if not self._lock.acquire(blocking=wait):
+            return False
+        try:
             self._refresh_index()
+            if not self.client.is_connected():
+                return True
             playlists = self.db.get_enabled_playlists()
             errors = []
             for pl in playlists:
@@ -77,7 +82,11 @@ class SpotifySync(threading.Thread):
                     errors.append(f"{pl.get('name') or pl['spotify_id']}: {exc}")
             self.last_synced_epoch = time.time()
             self.last_error = "; ".join(errors)
+        finally:
+            self._last_try = time.time()               # also after a failure: the next try waits its turn
+            self._lock.release()
         self._synced()
+        return True
 
     def _refresh_index(self):
         """Reload the library cache. A failing source leaves the cache as it was, so a
@@ -87,14 +96,19 @@ class SpotifySync(threading.Thread):
         except Exception as exc:
             log.warning("Library index refresh failed (using cached index): %s", exc)
 
-    def sync_playlist(self, playlist_id: int) -> dict:
-        """Manual single-playlist sync (used by the API/CLI, works without the thread)."""
+    def sync_playlist(self, playlist_id: int, wait: bool = True) -> Optional[dict]:
+        """Manual single-playlist sync (used by the API/CLI, works without the thread). None when it may not ``wait``
+        and another sync is running."""
         pl = self.db.get_playlist(playlist_id)
         if not pl:
             raise SpotifyError("Playlist not found")
-        with self._lock:
+        if not self._lock.acquire(blocking=wait):
+            return None
+        try:
             self._refresh_index()
             self._sync_one(pl)
+        finally:
+            self._lock.release()
         self._synced()
         return self.db.get_playlist(playlist_id)
 
@@ -194,7 +208,9 @@ class GrabberService:
             db, FilesystemSource(library_dir), root=library_dir)
         self.sync = SpotifySync(config, db, self.index, self.client, notifier)
         from .worker import GrabPool
-        self.pool = GrabPool(config, db, notifier, analysis=analysis, on_placed=on_placed)
+        # A filed song is in the library at once, not after the next refresh (first: a hook may be slow).
+        self.pool = GrabPool(config, db, notifier, analysis=analysis,
+                             on_placed=[lambda placed: self.index.add_file(placed.path), *(on_placed or [])])
         self._thread_started = False
         self.mirror = None                       # set by main.build_service (PLAYLIST_MIRROR)
         self.analysis_watcher = None             # set by main.build_service (intake/api analysis)

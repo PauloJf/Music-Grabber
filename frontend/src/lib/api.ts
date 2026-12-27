@@ -87,4 +87,8 @@ export const del = <T,>(path: string) => api<T>("DELETE", path);
 export const JOB_WORD: Record<string, string> = { pending: "Waiting", searching: "Searching", downloading: "Downloading",
   transcoding: "Converting", tagging: "Tagging", placing: "Filing", awaiting_user: "To review", done: "Done", failed: "Failed", skipped: "Skipped" };
 export const TERMINAL = ["done", "failed", "skipped"];
-export const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** An error as a sentence for the page (the server writes them in lower case, as the CLI and other apps show them). */
+export const errorText = (e: unknown) => {
+  const text = e instanceof Error ? e.message : String(e);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};

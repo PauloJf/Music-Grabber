@@ -122,6 +122,6 @@ describe("artist page", () => {
   it("an unknown artist shows the error with a retry", async () => {
     mockApi({ ...base, "GET /api/browse/artist/7": { status: 502, body: { error: "deezer_unreachable", message: "no data" } } });
     renderApp(<Routes><Route path="/artist/:id" element={<Artist />} /></Routes>, { route: "/artist/7" });
-    expect((await screen.findByRole("alert")).textContent).toContain("no data");
+    expect((await screen.findByRole("alert")).textContent).toContain("No data");
   });
 });

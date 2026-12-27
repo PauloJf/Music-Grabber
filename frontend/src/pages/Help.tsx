@@ -112,8 +112,9 @@ export default function Help() {
         <ul>
           <li>Add a photo on <Link to="/me">your page</Link>. In <Link to="/account">Account</Link> you can pick a light or dark theme, set the preview volume and change your password. Changing it signs your other devices out.</li>
           <li>Password managers such as Bitwarden can fill and save the sign-in form, and update the entry when you change your password. They leave the API token and the Navidrome login alone.</li>
+          <li><b>Two-step sign-in (2FA)</b> asks for a 6-digit code after your password. Turn it on in <Link to="/account">Account</Link>: scan the QR code with Bitwarden or any authenticator app, then keep the recovery codes somewhere safe. Lost your authenticator? Use a recovery code, or ask an administrator to turn it off for you in Settings.</li>
           <li><b>Administrators</b> can also add people, change their role, reset a password and delete an account, in Settings. Regular users can search, download, review and play, but can't open Settings.</li>
-          <li>Forgot the only administrator's password? On the server run <code>python -m music_grabber users passwd NAME</code>.</li>
+          <li>Forgot the only administrator's password? On the server run <code>python -m music_grabber users passwd NAME</code>. Lost their authenticator and recovery codes too? <code>python -m music_grabber users 2fa-off NAME</code>.</li>
         </ul>
       </Section>
 

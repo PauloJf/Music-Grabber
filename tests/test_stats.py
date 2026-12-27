@@ -91,7 +91,8 @@ def test_wrong_keys_count_towards_the_lockout(app_ops, SH):
     c = create_app(app_ops[1], test_api.TOKEN, throttle=AuthThrottle(max_failures=3)).test_client()
     for _ in range(3):
         assert c.get(URL, headers={"Authorization": "Bearer bad"}).status_code == 401
-    assert c.get(URL, headers=SH).status_code == 429
+    assert c.get(URL, headers={"Authorization": "Bearer bad"}).status_code == 429
+    assert c.get(URL, headers=SH).status_code == 200                     # a good key is not locked out by its neighbours
 
 
 def test_the_old_standalone_route_is_gone(client, SH):

@@ -69,6 +69,9 @@ h3 { font-size: 16px; }
 .prose { max-width: 66ch; }
 .grow { flex: 1; min-width: 0; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; } .row.tight { gap: 6px; } .row.between { justify-content: space-between; } .row.nowrap { flex-wrap: nowrap; }
+/* Scanners want black on white, whatever the theme. */
+:root { --qr-fg: #000000; --qr-bg: #ffffff; } .qr { width: min(220px, 100%); border-radius: var(--r-cover); } .qr-bg { fill: var(--qr-bg); } .qr-fg { fill: var(--qr-fg); }
+.codes { list-style: none; display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; margin: 0; padding: 14px 16px; border-radius: var(--r); background: var(--bg-2); font-size: 15px; }
 .stack { display: grid; gap: 14px; } .form { max-width: 560px; }
 .more { display: flex; justify-content: center; margin: 18px 0; }
 

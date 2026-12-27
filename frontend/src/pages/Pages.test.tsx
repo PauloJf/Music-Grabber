@@ -108,7 +108,7 @@ describe("to review", () => {
     mockApi({ ...base, "GET /api/inbox": { items: [item] }, "POST /api/inbox/7/choose": { status: 400, body: { error: "not_awaiting", message: "item is pending" } } });
     renderApp(<Inbox />);
     fireEvent.click(await screen.findByRole("button", { name: "Download Houdini by Band" }));
-    await screen.findByText("item is pending");
+    await screen.findByText("Item is pending");
   });
 });
 

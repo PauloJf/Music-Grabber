@@ -35,6 +35,14 @@ def test_publish_uses_only_the_two_registry_secrets():
     assert set(re.findall(r"secrets\.(\w+)", text)) == {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}
 
 
+def test_no_script_has_an_event_value_pasted_into_it():
+    """``${{ github... }}`` inside ``run:`` is replaced before the shell reads it: a release tag could run commands."""
+    for f in WF.glob("*.yml"):
+        for job in yaml.safe_load(f.read_text(encoding="utf-8"))["jobs"].values():
+            for step in job["steps"]:
+                assert "${{" not in step.get("run", ""), f"{f.name}: {step.get('name')}"
+
+
 def test_only_the_publish_workflow_touches_registry_secrets():
     for f in WF.glob("*.yml"):
         text = f.read_text(encoding="utf-8")

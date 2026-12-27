@@ -95,6 +95,6 @@ describe("library browser", () => {
     renderApp(<App />, { route: "/library/artists" });
     await screen.findByText("Your library is empty");
     renderApp(<App />, { route: "/library/artists/Nobody" });
-    await screen.findByText("artist not found");
+    await screen.findByText("Artist not found");
   });
 });
