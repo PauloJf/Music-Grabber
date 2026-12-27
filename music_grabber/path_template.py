@@ -1,7 +1,7 @@
 """Render a downloaded track's destination path from a template (§5).
 
 Strictest-charset sanitization so paths are valid on both Windows and Linux,
-POSIX-separated, ≤180 chars per segment, with AlbumArtist→Artist fallback and
+POSIX-separated, ≤180 chars and ≤200 bytes per segment, with AlbumArtist→Artist fallback and
 on-disk collision suffixing (" (2)"). PurePosixPath keeps output '/'-separated
 regardless of the dev OS.
 """
@@ -20,14 +20,20 @@ _RESERVED = {"CON", "PRN", "AUX", "NUL",
              *(f"LPT{i}" for i in range(1, 10))}
 
 
-def sanitize_segment(s: str, maxlen: int = 180) -> str:
+MAX_BYTES = 200                  # file systems take 255 bytes a name: " (2)" and a temporary name must still fit
+
+
+def sanitize_segment(s: str, maxlen: int = 180, tail: str = "") -> str:
+    """One folder or file name. ``tail`` is an ending (".mp3") that is kept when a long name is cut."""
     s = _ILLEGAL.sub(" ", s or "")
     s = _WS.sub(" ", s).strip()
     s = s.strip(". ")                       # Windows: no trailing dot/space
     if not s:
         return "_"
-    if len(s) > maxlen:
-        s = s[:maxlen].strip(". ") or "_"
+    if len(s) > maxlen or len(s.encode("utf-8", "ignore")) > MAX_BYTES:
+        tail = tail if s.endswith(tail) else ""
+        s = s[:len(s) - len(tail)][:maxlen - len(tail)].encode("utf-8", "ignore")[:MAX_BYTES - len(tail)].decode("utf-8", "ignore")
+        s = (s.strip(". ") or "_") + tail
     if s.upper() in _RESERVED or s.upper().split(".")[0] in _RESERVED:
         s = "_" + s
     return s
@@ -61,7 +67,8 @@ def render(template: str, meta: dict, ext: str) -> str:
                 val = str(values.get(key, ""))
             out.append(_ILLEGAL.sub(" ", str(val)))  # no '/' allowed in a field
     raw = "".join(out).replace("\\", "/")
-    parts = [sanitize_segment(p) for p in raw.split("/") if p.strip()]
+    parts, tail = [p for p in raw.split("/") if p.strip()], f".{values['ext']}"
+    parts = [sanitize_segment(p, tail=tail if i == len(parts) else "") for i, p in enumerate(parts, 1)]
     if not parts:
         parts = [sanitize_segment(f"{values['Title']}.{values['ext']}")]
     return str(PurePosixPath(*parts))

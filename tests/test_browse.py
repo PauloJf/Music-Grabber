@@ -134,7 +134,9 @@ def test_states_reflect_queue_progress_inbox_failure_and_library(ops):
     res = {t["title"]: t["state"] for t in ops.browse_search("d")["results"]}
     assert res["Levitating"]["kind"] == "active" and res["Levitating"]["progress"] == 0.4
     assert res["Physical"]["kind"] == "failed" and res["Physical"]["error"] == "boom"
-    ops.db.transition(ops.db.get_queue("failed")[0]["id"], "done", "x")
+    done = ops.db.get_queue("failed")[0]["id"]
+    ops.db.transition(done, "done", "x")
+    ops.db.update_grab(done, final_path=__file__)
     assert {t["title"]: t["state"]["kind"] for t in ops.browse_search("d")["results"]}["Physical"] == "library"
     put("Hallucinate", "awaiting_user")
     assert {t["title"]: t["state"]["kind"] for t in ops.browse_album("55")["tracks"]}["Hallucinate"] == "review"
@@ -206,3 +208,45 @@ def test_api_routes(ops):
     assert app.post("/api/browse/undo", json={"item_ids": r2["item_ids"]}, headers=H).json["removed"] == 1
     assert "active" in app.get("/api/activity", headers=H).json
     assert app.get("/api/browse/search?q=x", headers={}).status_code == 401
+
+
+# ── playing and completing what you have ─────────────────────────────────────────────────
+OWNED = {"source": "filesystem", "path": "Dua Lipa/Future Nostalgia/05 - Levitating.mp3", "title": "Levitating", "artist": "Dua Lipa",
+         "album": "Future Nostalgia", "album_artist": "Dua Lipa", "track_no": 5, "duration_ms": 203000,
+         "norm_title": "levitating", "norm_artist": "dua lipa"}
+
+
+def test_a_song_you_have_comes_with_what_the_player_needs(ops):
+    ops.db.library_upsert([OWNED])
+    states = {t["title"]: t["state"] for t in ops.browse_album("55")["tracks"]}
+    assert states["Levitating"] == {"kind": "library", "play": {"path": OWNED["path"], "title": "Levitating", "artist": "Dua Lipa",
+                                                               "album": "Future Nostalgia", "duration_ms": 203000}}
+    assert states["Physical"] == {"kind": "none"}
+
+
+def test_the_web_gets_a_cover_with_it_and_an_api_key_never_learns_the_path(ops):
+    ops.db.library_upsert([OWNED])
+    c = create_app(ops, TOKEN).test_client()
+    for url in ("/api/browse/album/55", "/api/browse/artist/7", "/api/browse/search?q=dua"):
+        body = c.get(url, headers=H).json
+        owned = next(t for t in body.get("tracks") or body.get("top") or body["results"] if t["state"]["kind"] == "library")
+        assert owned["state"]["play"]["cover_url"].startswith("/api/library/cover/")
+    key = {"Authorization": "Bearer " + ops.keys_create("BPM Tagger", ["browse"])["token"]}
+    for url in ("/api/v1/album/55", "/api/v1/artist/7", "/api/v1/search?q=dua"):
+        r = c.get(url, headers=key)
+        assert r.status_code == 200 and '"library"' in r.text and OWNED["path"] not in r.text
+
+
+def test_the_catalogue_page_of_an_album_you_have(ops, monkeypatch):
+    ops.db.library_upsert([OWNED])
+    assert ops.library_album_catalogue("Dua Lipa", "Future Nostalgia") == {"dz_album_id": "55"}          # no ISRC: searched by name
+    ops.db.library_upsert([{**OWNED, "isrc": "GBAHT2000001"}])
+    monkeypatch.setattr(ops.cat, "track_detail_by_isrc", lambda i: {"id": 101, "album": {"id": 9, "title": "Now 100"}})
+    assert ops.library_album_catalogue("Dua Lipa", "Future Nostalgia") == {"dz_album_id": "55"}          # a compilation is not it
+    monkeypatch.setattr(ops.cat, "track_detail_by_isrc", lambda i: {"id": 101, "album": {"id": 56, "title": "Future Nostalgia"}})
+    assert ops.library_album_catalogue("Dua Lipa", "Future Nostalgia") == {"dz_album_id": "56"}
+    monkeypatch.setattr(ops.cat, "track_detail_by_isrc", lambda i: None)
+    monkeypatch.setattr(ops.cat, "search", lambda *a: [{"dz_id": "1", "title": "Future Nostalgia", "artist": "A Tribute Band"}])
+    assert ops.library_album_catalogue("Dua Lipa", "Future Nostalgia") == {"dz_album_id": None}          # never someone else's
+    with pytest.raises(OpsError):
+        ops.library_album_catalogue("Nobody", "Nothing")

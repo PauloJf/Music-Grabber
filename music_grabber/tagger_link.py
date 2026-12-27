@@ -21,9 +21,10 @@ import logging
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from urllib.parse import urlsplit
 
 import requests
+
+from .urls import server_key
 
 log = logging.getLogger(__name__)
 
@@ -47,14 +48,8 @@ def configured(config: dict) -> bool:
 
 def same_server(a: str, b: str) -> bool:
     """Two base URLs name the same server: host, port and path compared, scheme and case ignored."""
-    def key(u: str):
-        p = urlsplit((u or "").strip())
-        if not p.netloc:
-            return None
-        port = p.port or (443 if p.scheme == "https" else 80)
-        return (p.hostname or "").lower(), port, p.path.rstrip("/")
-    ka = key(a)
-    return ka is not None and ka == key(b)
+    ka = server_key(a)
+    return ka is not None and ka == server_key(b)
 
 
 def retry_delay(attempts: int) -> timedelta:

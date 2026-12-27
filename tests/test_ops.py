@@ -63,7 +63,7 @@ def ops(tmp_path):
 
 
 def _item(ops, status="pending", sid="s1", **kw):
-    i = ops.db.enqueue_grab({"spotify_track_id": sid, "title": "Song", "artist": "Band", **kw})
+    i = ops.db.enqueue_grab({"spotify_track_id": sid, "title": "Song" if sid == "s1" else f"Song {sid}", "artist": "Band", **kw})
     if status != "pending":
         ops.db.transition(i, status, "t")
     return i

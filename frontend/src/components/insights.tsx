@@ -24,13 +24,13 @@ export function ListenBrainzName({ current, onSaved }: { current?: string; onSav
     <form className="stack" onSubmit={submit} aria-label="Your ListenBrainz account">
       <label className="field"><span>ListenBrainz user name</span>
         <input autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={64} value={name} onChange={(e) => setName(e.target.value)} placeholder="as in listenbrainz.org/user/…" /></label>
-      <div><button className="btn primary" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save"}</button></div>
+      <div><button className="btn have" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save"}</button></div>
     </form>
   );
 }
 
-export function Card({ eyebrow, tone = "", wide = false, children }: { eyebrow: string; tone?: "ink" | "signal" | ""; wide?: boolean; children: ReactNode }) {
-  return <section className={`wr-card ${tone} ${wide ? "wide" : ""}`}><div className="eyebrow">{eyebrow}</div>{children}</section>;
+export function Card({ title, tone = "", wide = false, children }: { title: string; tone?: "ink" | "signal" | ""; wide?: boolean; children: ReactNode }) {
+  return <section className={`wr-card ${tone} ${wide ? "wide" : ""}`}><h2>{title}</h2>{children}</section>;
 }
 
 export function Bars({ values, labels, mark }: { values: number[]; labels: string[]; mark?: number }) {

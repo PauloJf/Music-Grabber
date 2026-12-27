@@ -9,6 +9,7 @@ SpotifyAuthError so the sync loop can mark disconnected instead of crashing.
 
 import base64
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -25,6 +26,7 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 API_BASE = "https://api.spotify.com/v1"
 SCOPES = "playlist-read-private playlist-read-collaborative"
 SERVICE = "spotify"
+_ID = re.compile(r"[A-Za-z0-9]+")
 
 
 class SpotifyError(Exception):
@@ -33,6 +35,21 @@ class SpotifyError(Exception):
 
 class SpotifyAuthError(SpotifyError):
     """Auth is broken (invalid_grant, revoked token) — user must reconnect."""
+
+
+def _ask(send, *args, **kwargs):
+    """``requests.get`` or ``requests.post``, with a network failure as a SpotifyError, which every caller expects."""
+    try:
+        return send(*args, **kwargs)
+    except requests.RequestException as exc:
+        raise SpotifyError(f"Spotify is unreachable ({type(exc).__name__})") from None
+
+
+def _json(resp) -> dict:
+    try:
+        return resp.json()
+    except ValueError:
+        raise SpotifyError("Spotify sent something that is not JSON") from None
 
 
 def _now():
@@ -113,15 +130,14 @@ class SpotifyClient:
 
     def exchange_code(self, code: str) -> None:
         """Exchange an authorization code for tokens and persist them."""
-        resp = requests.post(TOKEN_URL, data={
+        resp = _ask(requests.post, TOKEN_URL, data={
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": self.redirect_uri,
         }, headers=self._basic_auth_header(), timeout=15)
         if resp.status_code != 200:
             raise SpotifyAuthError(f"Token exchange failed: {resp.status_code} {resp.text[:200]}")
-        data = resp.json()
-        self._store_tokens(data)
+        self._store_tokens(_json(resp))
 
     def _store_tokens(self, data: dict) -> None:
         access = data.get("access_token", "")
@@ -137,7 +153,7 @@ class SpotifyClient:
         tok = self.db.get_oauth_token(SERVICE)
         if not tok or not tok.get("refresh_token"):
             raise SpotifyAuthError("Not connected to Spotify")
-        resp = requests.post(TOKEN_URL, data={
+        resp = _ask(requests.post, TOKEN_URL, data={
             "grant_type": "refresh_token",
             "refresh_token": tok["refresh_token"],
         }, headers=self._basic_auth_header(), timeout=15)
@@ -146,7 +162,7 @@ class SpotifyClient:
             raise SpotifyAuthError("Spotify refresh token is no longer valid (invalid_grant)")
         if resp.status_code != 200:
             raise SpotifyError(f"Token refresh failed: {resp.status_code} {resp.text[:200]}")
-        self._store_tokens(resp.json())
+        self._store_tokens(_json(resp))
 
     def _bearer(self) -> str:
         # Double-checked under the lock: if another thread refreshed while we
@@ -162,7 +178,7 @@ class SpotifyClient:
         url = path if path.startswith("http") else f"{API_BASE}{path}"
         for attempt in range(2):
             headers = {"Authorization": f"Bearer {self._bearer()}"}
-            resp = requests.get(url, headers=headers, params=params, timeout=20)
+            resp = _ask(requests.get, url, headers=headers, params=params, timeout=20)
             if resp.status_code == 401 and attempt == 0:
                 self._access_token = None  # force refresh + retry once
                 continue
@@ -174,7 +190,7 @@ class SpotifyClient:
                 raise SpotifyError("Playlist not found (or not accessible to this account)")
             if resp.status_code != 200:
                 raise SpotifyError(f"Spotify GET {path} → {resp.status_code} {resp.text[:200]}")
-            return resp.json()
+            return _json(resp)
         raise SpotifyError(f"Spotify GET {path} failed after retry")
 
     def get_playlist_meta(self, playlist_id: str) -> dict:
@@ -243,7 +259,7 @@ class SpotifyClient:
 
         Backfill for playlist rows that synced without it. Single-track GET on
         purpose: Spotify removed the batch ``GET /tracks?ids=`` in February 2026."""
-        if not track_id:
+        if not _ID.fullmatch(track_id or ""):
             return ""
         data = self._get(f"/tracks/{track_id}")
         return ((data.get("external_ids") or {}).get("isrc") or "").strip().upper()
@@ -328,10 +344,13 @@ class SpotifyClient:
 
 
 def parse_playlist_id(value: str) -> str:
-    """Accept a raw id, spotify:playlist:ID, or an open.spotify.com URL."""
-    v = (value or "").strip()
-    if not v:
-        return ""
+    """Accept a raw id, spotify:playlist:ID, or an open.spotify.com URL. "" when there is no id in it: what is
+    returned goes into the address asked for with the Spotify login."""
+    v = _playlist_ref((value or "").strip())
+    return v if _ID.fullmatch(v) else ""
+
+
+def _playlist_ref(v: str) -> str:
     if v.startswith("spotify:playlist:"):
         return v.split(":")[-1]
     if "open.spotify.com" in v:

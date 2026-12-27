@@ -43,6 +43,14 @@ class LibraryMixin:
             conn.commit()
         return n
 
+    def library_delete_other_sources(self, source: str) -> int:
+        """Drop the rows another source loaded."""
+        with self._connect() as conn:
+            n = conn.execute("DELETE FROM library_tracks WHERE source <> ?", (source,)).rowcount
+            if n: self._bump_library(conn)
+            conn.commit()
+        return n
+
     # Every write to library_tracks bumps this counter in the same transaction, so a cached view knows when it is
     # stale, also when another process (the CLI) did the writing.
     def _bump_library(self, conn) -> None:

@@ -208,17 +208,23 @@ class ReleasesMixin:
 
     # ── suggestions: discography, related artists, taste ─────────────────────
     def save_albums(self, dz_artist_id: str, name: str, albums: list[dict]) -> None:
-        from ..text import normalize_title
+        from ..text import title_key
         with self._connect() as conn:
             for a in albums:
                 conn.execute(
                     "INSERT INTO album_cache (dz_artist_id, dz_album_id, title, norm_title, kind, release_date, cover_url, "
                     "track_count, artist_name) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(dz_artist_id, dz_album_id) DO UPDATE SET "
                     "title=excluded.title, norm_title=excluded.norm_title, kind=excluded.kind, "
-                    "release_date=excluded.release_date, cover_url=excluded.cover_url, track_count=excluded.track_count, "
+                    "release_date=excluded.release_date, cover_url=excluded.cover_url, track_count=COALESCE(excluded.track_count, track_count), "
                     "artist_name=excluded.artist_name",
-                    (dz_artist_id, a["dz_id"], a["title"], normalize_title(a["title"]), a["kind"], a["release_date"],
+                    (dz_artist_id, a["dz_id"], a["title"], title_key(a["title"]), a["kind"], a["release_date"],
                      a["cover_url"], a.get("track_count"), name))
+            conn.commit()
+
+    def save_album_length(self, dz_album_id: str, tracks: int) -> None:
+        """How many songs an album has; 0 when the catalogue can't tell (so it is not asked again)."""
+        with self._connect() as conn:
+            conn.execute("UPDATE album_cache SET track_count=? WHERE dz_album_id=?", (tracks, dz_album_id))
             conn.commit()
 
     def albums_of(self, dz_artist_id: str) -> list[dict]:

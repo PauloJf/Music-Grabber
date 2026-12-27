@@ -1,5 +1,60 @@
 # Changelog
 
+## 1.23.0 (2026-12-27)
+
+- **A new web interface, built around two things: finding music you don't have, and playing what you have.** Four places
+  on every screen, **Home**, **Search**, **Library** and **Downloads**, instead of five tabs with others inside them.
+  Petrol marks what is yours, marigold what you can get. The rules are in `docs/ui.md`.
+- **An album page has the whole album.** The songs you have, to play, and the ones you don't, to hear and download, in
+  one list with one button for what is missing. Before, your copy and the catalogue's were two separate pages. A strip
+  shows at a glance how much of it is yours.
+- **Search shows what you already have first**, ready to play; songs you own were dimmed rows that did nothing.
+- **"Queue" meant two things.** Getting music is now always *Download*, what needs a decision is *To review* (it was the
+  Inbox), and the *play queue* is what plays next. The tick boxes on an album page are gone: each song has its own
+  *Download*, beside the button for all that is missing. Old addresses still work.
+- **The same song row everywhere**, with its less used actions behind a dots menu, so titles are no longer cut to a few
+  letters on a phone and nothing floats over the list.
+- **Password managers.** Sign-in is a plain form with the names Bitwarden and the others look for, and what they fill in
+  is sent even if they don't tell the page. The Navidrome login and other services' keys are marked so Bitwarden leaves
+  them alone, and changing your password updates the right entry.
+- **Two-step sign-in (2FA), optional for each account.** *Account > Two-step sign-in* shows a QR code for Bitwarden or any
+  authenticator app; signing in then asks for the password and a 6-digit code, in a field password managers fill. Ten
+  recovery codes cover a lost phone; an administrator (*Settings > People*) or `users 2fa-off NAME` can turn it off.
+- **Home offers every album you started**, down to the last missing song. *Finish these albums* never listed one before:
+  Deezer's album lists don't say how many songs an album has, so that is now looked up for the albums you have songs of.
+- **Songs on the Library page show their covers.**
+- **Keyboard:** menus take arrows and Escape, and a focused row no longer hides behind the player bar.
+
+Security:
+
+- **A crafted address could make the app open pages on your home network** and hand back what they said. Addresses are
+  now checked exactly as they will be opened.
+- **A very long crafted title could freeze the app**, and one account's slow music server could hold it up for everyone.
+  Both now have limits.
+- **An account without its own Navidrome login could change the installation's playlists, shares, stars and ratings.** It
+  can now only listen and scrobble; add a login in *Account* for the rest.
+- **Saved passwords and keys go only to the address they were saved for.** Change the address and you type them again.
+- **Changing a password also ends that account's open audio and download links**, and guessing the current password is
+  slowed down.
+- **Wrong tokens from one device no longer lock out everyone** who is signed in behind the same proxy.
+
+Fixed:
+
+- **Completing an album could miss songs.** Albums over 25 songs were cut short, those over 100 were refused, and songs
+  sharing a title counted as one.
+- **Songs by guests and on compilations were filed outside their album.**
+- **When the best result could not be downloaded, a wrong song could be taken instead.** The next source is now tried,
+  then you are asked.
+- **The library was not read without a Spotify connection**, and a new download only appeared after the next refresh.
+- **"Led Zeppelin II" counted as owned if you had "Led Zeppelin"**, and albums named "÷" or "+" were treated as one.
+- **A song you deleted could not be downloaded again.**
+- **Artists gone from Deezer could stop New releases and suggestions** for everyone else.
+- **Very long titles lost their file ending** or could not be saved.
+- **Songs stopped playing after Navidrome gave them new ids.**
+- **A full disk or a lost connection could stop downloads or Spotify sync** until a restart.
+- **Changing where the library is read from left every song in it twice.**
+- **Artist pages showed at most 50 releases;** now up to 200.
+
 ## 1.22.0 (2026-12-23)
 
 - **Ready for Deezer closing its public catalogue (January 2027).** Searching, artist and album pages, New releases,

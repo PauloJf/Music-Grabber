@@ -21,7 +21,7 @@ from .library_opensubsonic import OpenSubsonicSource
 from .mirror import SongIndex
 from .subsonic import SubsonicError, auth_params, call
 from .subsonic import get as subsonic_get
-from .text import normalize_artist, normalize_title
+from .text import normalize_artist, title_key
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,7 @@ COVER_HEADERS = ("Content-Type", "Last-Modified", "ETag")
 # images (an SVG can hold script), and never more than this much of one.
 COVER_TYPES = ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp")
 MAX_COVER_BYTES = 10 * 1024 * 1024
+MAX_COVER_SECONDS = 30
 
 
 def media_type(content_type: str) -> str:
@@ -78,6 +79,11 @@ class SubsonicPlayer:
         if sid:
             self._ids[path] = sid
         return sid
+
+    def forget(self, path: str) -> bool:
+        """Drop what is known of a file's song id: the server has no such song (a rescan can give a file another id).
+        True when there was something to drop, so looking it up again may help."""
+        return self._ids.pop(path, None) is not None
 
     def _full_index(self) -> SongIndex:
         """Every song on the server. Asked for only after a miss, so it is rebuilt then unless it is very recent
@@ -134,12 +140,12 @@ class SubsonicPlayer:
     def cover(self, cover_id: str, size: int = 0) -> tuple[bytes, dict]:
         """(the picture, its headers), refusing one too large to hold in memory."""
         resp = self.open_cover(cover_id, size)
-        data = bytearray()
+        data, end = bytearray(), time.monotonic() + MAX_COVER_SECONDS
         try:
             for chunk in resp.iter_content(64 * 1024):
                 data += chunk
-                if len(data) > MAX_COVER_BYTES:
-                    raise SubsonicError("getCoverArt: the picture is too large")
+                if len(data) > MAX_COVER_BYTES or time.monotonic() > end:
+                    raise SubsonicError("getCoverArt: the picture is too large or too slow")
         except requests.RequestException as exc:
             raise SubsonicError(f"getCoverArt: request failed ({type(exc).__name__})") from None
         finally:
@@ -260,12 +266,12 @@ class SubsonicPlayer:
     def find_album(self, artist: str, title: str) -> Optional[dict]:
         """The server's album with this title by this artist (both normalized), or None when it has none, or more
         than one."""
-        want_a, want_t = normalize_artist(artist), normalize_title(title)
+        want_a, want_t = normalize_artist(artist), title_key(title)
         if not want_t:
             return None
         hits = (self._api("search3", query=title, artistCount=0, songCount=0, albumCount=SEARCH_SONGS)
                 .get("searchResult3") or {}).get("album") or []
-        same = [a for a in hits if normalize_title(a.get("name")) == want_t and normalize_artist(a.get("artist")) == want_a]
+        same = [a for a in hits if title_key(a.get("name")) == want_t and normalize_artist(a.get("artist")) == want_a]
         return same[0] if len(same) == 1 else None
 
     def find_artist(self, name: str) -> Optional[dict]:

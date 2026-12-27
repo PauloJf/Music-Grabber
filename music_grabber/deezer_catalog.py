@@ -215,6 +215,10 @@ class CatalogError(Exception):
     """Deezer could not be reached or answered with an error."""
 
 
+class NotThere(CatalogError):
+    """Deezer answered: it has nothing under this id (any more)."""
+
+
 def _call(path: str, params: Optional[dict] = None) -> dict:
     try:
         d = _get(path, params)
@@ -222,7 +226,7 @@ def _call(path: str, params: Optional[dict] = None) -> dict:
         raise CatalogError(f"Deezer is unreachable ({type(exc).__name__})") from None
     err = d.get("error") if isinstance(d, dict) else None
     if err:
-        raise CatalogError(err.get("message") or "Deezer returned an error")
+        raise (NotThere if err.get("code") == 800 else CatalogError)(err.get("message") or "Deezer returned an error")
     return d
 
 
@@ -291,18 +295,46 @@ def search(kind: str, query: str, limit: int = 25) -> list:
     return [shape(x) for x in data if x and x.get("id")]
 
 
-def artist_page(dz_id: str, top_limit: int = 10, album_limit: int = 50, related_limit: int = 12) -> dict:
+def artist_page(dz_id: str, top_limit: int = 10, related_limit: int = 12) -> dict:
     """Everything an artist page shows. The artist call must succeed; the rest degrades to empty."""
     info = artist_view(_call(f"artist/{dz_id}"))
-    def part(path, params, shape):
+    def part(fn, *a):
         try:
-            return [shape(x) for x in _call(path, params).get("data", []) if x and x.get("id")]
+            return fn(*a)
         except CatalogError:
             return []
-    jobs = {"top": _pool.submit(part, f"artist/{dz_id}/top", {"limit": top_limit}, track_view),
-            "albums": _pool.submit(part, f"artist/{dz_id}/albums", {"limit": album_limit}, album_view),
-            "related": _pool.submit(part, f"artist/{dz_id}/related", {"limit": related_limit}, artist_view)}
+    def top():
+        return [track_view(x) for x in _call(f"artist/{dz_id}/top", {"limit": top_limit}).get("data", []) if x and x.get("id")]
+    jobs = {"top": _pool.submit(part, top), "albums": _pool.submit(part, artist_albums, dz_id),
+            "related": _pool.submit(part, artist_related, dz_id, related_limit)}
     return {"artist": info, **{k: job.result() for k, job in jobs.items()}}
+
+
+def album_length(dz_id: str) -> Optional[int]:
+    """How many tracks an album has."""
+    return _call(f"album/{dz_id}").get("nb_tracks") or None
+
+
+ALBUM_TRACKS = 1000            # as many tracks of one album as are ever read
+
+
+def _album_tracks(dz_id: str, album: dict) -> list:
+    """An album's tracks with their place on it. The album itself comes with its first 25 at most, and without a disc or
+    track number; its track list has them all, so the short one only does when it is whole and the list can't be had."""
+    short = [t for t in (album.get("tracks") or {}).get("data", []) if t and t.get("id")]
+    full: list = []
+    try:
+        while len(full) < ALBUM_TRACKS:
+            page = _call(f"album/{dz_id}/tracks", {"limit": 500, "index": len(full)})
+            rows = [t for t in page.get("data", []) if t and t.get("id")]
+            full += rows
+            if not rows or len(full) >= (page.get("total") or 0):
+                return full or short
+        return full
+    except CatalogError:
+        if len(short) < (album.get("nb_tracks") or 0):
+            raise                                 # half an album would look like the whole
+        return short
 
 
 def album_page(dz_id: str) -> dict:
@@ -310,10 +342,11 @@ def album_page(dz_id: str) -> dict:
     album = album_view(d)
     tracks = [track_view(t, album={"id": d.get("id"), "title": d.get("title"), "cover_medium": d.get("cover_medium"),
                                     "release_date": d.get("release_date")})
-              for t in (d.get("tracks") or {}).get("data", []) if t and t.get("id")]
+              for t in _album_tracks(dz_id, d)]
     for i, t in enumerate(tracks, 1):
         t["track_no"] = t["track_no"] or i
         t["artist"] = t["artist"] or album["artist"]
+        t["album_artist"] = album["artist"]
     return {"album": album, "tracks": tracks}
 
 

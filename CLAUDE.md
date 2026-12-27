@@ -44,7 +44,8 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
 | `music_grabber/ops.py` | `Ops`: every operation as a plain method returning JSON-able dicts; `OpsError` codes. The API and CLI are thin shells over it, so add behaviour here first |
 | `music_grabber/cli.py`, `remote.py` | argparse CLI; `RemoteOps` mirrors `Ops` over HTTP for `--remote` |
 | `music_grabber/api/` | the only package that imports Flask: bearer JSON API (API_TOKEN or a user session token) + OAuth `/callback` |
-| `music_grabber/accounts.py`, `db/users.py` | scrypt hashing and username/password rules; `users` + `sessions` tables (token stored hashed). Account logic lives in `Ops` |
+| `music_grabber/accounts.py`, `totp.py`, `db/users.py` | scrypt hashing and username/password rules; two-step sign-in codes (TOTP) and recovery codes; `users` + `sessions` + `user_totp` tables (session tokens and recovery codes stored hashed). Account logic lives in `Ops` |
+| `music_grabber/urls.py` | which machine an address really names, as `requests` reads it: check addresses with this, never `urlsplit` alone |
 | `music_grabber/importer.py` | one-way, read-only import of BPM Tagger `grab_*` data |
 | `music_grabber/config.py` | env to config, `settings.json` overrides, `__version__` |
 | `music_grabber/db/` | own SQLite schema; mixins: `queue`, `playlists`, `ledger`, `library` (index cache) |
@@ -66,7 +67,7 @@ live in `docs/plans/extraction.md`, the origin in `docs/provenance.md`.
 | `music_grabber/providers/` | Deezer (streamrip) and yt-dlp, lazily imported |
 | `music_grabber/preview_clips.py` | 30 s YouTube preview clips for Inbox candidates: yt-dlp + ffmpeg, a small cache under the data folder, HMAC-signed short-lived URLs (`GET /api/clips/<name>` is the one open route besides auth) |
 | `music_grabber/spotify.py` | Spotify Web API client (Authorization Code flow) |
-| `frontend/` | the web UI: Vite + React 18 + TS + react-query + Tailwind (utilities only, preflight off) + `src/styles/design-system.css` tokens (same names as BPM Tagger's). Talks only to `/api`; `npm run typecheck|test|build` |
+| `frontend/` | the web UI: Vite + React 18 + TS + react-query + Tailwind (utilities only, preflight off) + `src/styles/design-system.css`. **Read `docs/ui.md` before changing it**: what each colour means, which component to use, the words; `styles/framework.test.ts` enforces part of it. Talks only to `/api`; `npm run typecheck|test|build` |
 | `tests/` | pytest; `audio_fixtures.py` builds tiny valid audio with no audio libraries; `fake_servers.py` is a loopback fake peer + a manual clock for timer tests |
 
 ## Commands

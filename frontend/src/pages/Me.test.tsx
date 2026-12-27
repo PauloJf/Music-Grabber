@@ -28,9 +28,9 @@ describe("Me", () => {
     const before = within(screen.getByRole("region", { name: "Previous weeks" })).getAllByRole("link");
     expect(before.map((a) => a.getAttribute("href"))).toEqual(["/me/2026-11-09"]);
     expect(screen.getByRole("link", { name: "Earlier week" }).getAttribute("href")).toBe("/me/2026-11-09");
-    expect(screen.getByRole("link", { name: /Look back at your 2025/ }).getAttribute("href")).toBe("/wrapped/2025");
-    expect(screen.getByRole("link", { name: "Me" }).getAttribute("href")).toBe("/me");
-    expect(screen.getByRole("link", { name: "Account settings" }).getAttribute("href")).toBe("/account");
+    expect(screen.getByRole("link", { name: /Your 2025 Wrapped/ }).getAttribute("href")).toBe("/wrapped/2025");
+    expect(screen.getByRole("link", { name: /paulo/ }).getAttribute("href")).toBe("/me");
+    expect(screen.getByRole("link", { name: "Account" }).getAttribute("href")).toBe("/account");
   });
 
   it("reports a failed read, with a way to try again", async () => {

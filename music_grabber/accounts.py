@@ -12,7 +12,7 @@ import re
 
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
 MIN_PASSWORD, MAX_PASSWORD = 10, 200            # the cap keeps a huge "password" from being a CPU lever
-USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$")
+USERNAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,31}")
 ROLES = ("admin", "user")
 
 
@@ -45,7 +45,7 @@ DUMMY_HASH = hash_password("not-a-real-password")
 
 
 def check_username(name: str) -> str | None:
-    return None if USERNAME_RE.match(name or "") else \
+    return None if isinstance(name, str) and USERNAME_RE.fullmatch(name) else \
         "username must be 3-32 characters: letters, digits, dot, dash or underscore, starting with a letter or digit"
 
 
@@ -54,6 +54,10 @@ def check_password(password: str, username: str = "") -> str | None:
         return f"password must be at least {MIN_PASSWORD} characters"
     if len(password) > MAX_PASSWORD:
         return f"password must be at most {MAX_PASSWORD} characters"
+    try:
+        password.encode()
+    except UnicodeEncodeError:
+        return "the password has a character that cannot be used"
     if username and password.lower() == username.lower():
         return "password must not be the same as the username"
     return None

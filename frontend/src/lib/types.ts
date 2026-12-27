@@ -4,7 +4,7 @@ export interface Status {
   uptime_seconds: number;
   spotify: { configured: boolean; connected: boolean; last_error: string; redirect_uri: string };
   library: { index: string | null; tracks: number; auto_queue_paused?: boolean };
-  player?: { enabled: boolean; server: string | null };
+  player?: { enabled: boolean; server: string | null; can_edit?: boolean };
   analysis: string;
   hooks: string[];
   providers: string[];
@@ -105,7 +105,7 @@ export interface QueueEvent {
 
 export type TrackState =
   | { kind: "none" }
-  | { kind: "library" }
+  | { kind: "library"; /** The file, when the library index knows it: what the player plays. */ play?: PlayTrack }
   | { kind: "queued" | "active" | "review"; item_id: number; status: string; progress: number }
   | { kind: "failed"; item_id: number; error: string };
 
@@ -132,6 +132,8 @@ export interface NavidromeLogin { url: string; username: string; password_set: b
 export interface User { id: number | null; username: string; role: "admin" | "user"; prefs: { theme?: "system" | "light" | "dark"; preview_volume?: number; listenbrainz_user?: string }; created_at?: string | null; last_login?: string | null;
   /** Their photo as a data: URL, "" without one (only on /api/me). */
   avatar?: string;
+  /** Two-step sign-in: on /api/me with what is left of the recovery codes, on the admin's list only whether it is on. */
+  two_factor?: { on: boolean; recovery_left?: number };
   /** The BPM Tagger account their music goes to (admin's People list only). */
   tagger_account?: string | null; tagger_source?: "manual" | "library_login" | null }
 export interface TaggerAccount { owner: string; username: string; role: string; enabled: boolean; whole_pool: boolean }
@@ -165,7 +167,7 @@ export interface SuggestHidden {
 }
 export interface Me { user: User; via: "token" | "session" }
 
-export interface OwnedTrack { path: string; title: string | null; artist: string | null; album: string | null; album_artist: string | null; duration_ms: number | null; year: number | null }
+export interface OwnedTrack { path: string; title: string | null; artist: string | null; album: string | null; album_artist: string | null; duration_ms: number | null; year: number | null; cover_url?: string }
 export interface OwnedRelated {
   found: boolean; matched_by: "isrc" | "artist_map" | "name" | null;
   artist: { dz_id: string; name: string } | null; album: { dz_id: string; title: string } | null; track: { dz_id: string; title: string } | null;
@@ -257,4 +259,4 @@ export interface Starred { tracks: ServerTrack[]; missing: number; albums: Serve
 export interface NowPlayingEntry { user: string; minutes_ago: number; player: string; title: string; artist: string; album: string; path: string | null; cover_url?: string }
 export interface ServerInfo { server: string; extensions: string[]; scan: { scanning: boolean; count: number | null; folders: number | null; last_scan: string | null } | null }
 export interface Station { id: string; name: string; stream_url: string; homepage: string }
-export interface ServerShare { id: string; url: string; description: string; created?: string; expires?: string | null; last_visited?: string | null; visits: number; items: number; title: string }
+export interface ServerShare { mine?: boolean; id: string; url: string; description: string; created?: string; expires?: string | null; last_visited?: string | null; visits: number; items: number; title: string }

@@ -23,7 +23,7 @@ def days_ago(n):
 # 11 is followed but not owned.
 ALBUMS = {
     "7": [{"id": 701, "title": "New Album", "release_date": days_ago(10), "record_type": "album", "cover_medium": "c1"},
-          {"id": 702, "title": "Old Album", "release_date": days_ago(400), "record_type": "album", "cover_medium": "c2", "nb_tracks": 10},
+          {"id": 702, "title": "Old Album", "release_date": days_ago(400), "record_type": "album", "cover_medium": "c2"},
           {"id": 703, "title": "Summer Single", "release_date": days_ago(45), "record_type": "single", "cover_medium": "c3"}],
     "9": [{"id": 901, "title": "Purple Thing", "release_date": days_ago(5), "record_type": "ep", "cover_medium": "c4"}],
     "31": [{"id": 3101, "title": "Rare LP", "release_date": days_ago(5), "record_type": "album", "cover_medium": "https://cdn/rare.jpg"}],
@@ -60,6 +60,8 @@ def fake_get(path, params=None):
     if path.startswith("artist/") and path.endswith("/albums"):
         aid = path.split("/")[1]
         return {"data": ALBUMS.get(aid, []), "total": len(ALBUMS.get(aid, []))}
+    if path.startswith("album/"):                          # only here does Deezer say how long an album is
+        return {"id": int(path.split("/")[1]), "nb_tracks": 5 if path == "album/701" else 10}
     if path.startswith("artist/"):
         return {"id": int(path.split("/")[1]), "name": "Followed Artist"}
     raise AssertionError(path)

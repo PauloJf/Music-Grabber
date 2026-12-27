@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMusic } from "../lib/music";
 import SeekBar from "./SeekBar";
-import { Expand, ListIcon, Next, Pause, Play, Prev, Shuffle, X } from "./icons";
+import { Expand, ListIcon, Next, Pause, Play, Prev, Shuffle } from "./icons";
+import Menu, { MenuItem } from "./Menu";
 import NowPlaying from "./NowPlaying";
 import { VolumeControl } from "./Sound";
 import QueueList from "./QueueList";
-import { Cover } from "./ui";
+import { CloseButton, Cover } from "./ui";
 
 /** The library player: a bar above the tab bar while something is queued, the queue as a sheet, and a full screen. */
 export default function PlayerBar() {
@@ -29,7 +30,7 @@ export default function PlayerBar() {
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
-      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.closest?.("[role=menu], [role=tablist], [role=radiogroup]"))) return;
       const k = keys.current, s = k.sound;
       const act = (fn: () => void) => { e.preventDefault(); fn(); };
       if (e.key === " " && !(el && /^(BUTTON|A)$/.test(el.tagName))) act(k.toggle);
@@ -45,18 +46,18 @@ export default function PlayerBar() {
   if (!m.current) return null;
   const t = m.current;
 
+  const openFull = () => { setOpen(false); setFull(true); };
   return (
     <>
       {full && <NowPlaying onClose={closeFull} />}
       {open && (
         <section className="qsheet" role="dialog" aria-label="Play queue">
-          <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
-            <h2 style={{ margin: 0 }}>Queue</h2>
+          <div className="row between" style={{ marginBottom: 6 }}>
+            <h2>Play queue</h2>
             <div className="row tight">
-              <button className="btn quiet sm" title="Take over the queue your music server keeps, from another device or app"
-                onClick={() => { m.resumeElsewhere().catch(() => undefined); }}>From another device</button>
               <button className="btn quiet sm" onClick={m.clear}>Clear</button>
-              <button className="btn quiet icon sm" aria-label="Close the queue" onClick={() => setOpen(false)}><X width={16} height={16} /></button>
+              <Menu label="More for the play queue">{({ close }) => <MenuItem onClick={() => { close(); m.resumeElsewhere().catch(() => undefined); }}>Carry on from another device</MenuItem>}</Menu>
+              <CloseButton label="Close the play queue" onClick={() => setOpen(false)} />
             </div>
           </div>
           <QueueList />
@@ -65,21 +66,20 @@ export default function PlayerBar() {
       <div className="pbar-wrap" role="region" aria-label="Player">
         <SeekBar />
         <div className="playerbar">
-          <button className="popen" aria-label="Open the full-screen player" onClick={() => { setOpen(false); setFull(true); }}>
+          <button className="popen" aria-label="Open the full-screen player" onClick={openFull}>
             <Cover src={t.cover_url} name={t.album || t.title} />
-            <span className="pinfo" key={t.path}>
-              <span className="t clamp">{t.title}</span>
-              <span className="s clamp">{t.artist}{m.loading ? " · loading…" : ""}</span>
-            </span>
+            <span className="pinfo"><span className="t clamp">{t.title}</span><span className="s clamp">{m.loading ? "Loading…" : t.artist}</span></span>
           </button>
           <div className="pctl">
-            <button className={`btn quiet icon sm pshuf ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle width={18} height={18} /></button>
-            <button className="btn quiet icon sm" aria-label="Previous" onClick={m.prev}><Prev width={18} height={18} /></button>
-            <button className="btn icon pplay" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause key="pause" className="pop" /> : <Play key="play" className="pop" />}</button>
-            <button className="btn quiet icon sm" aria-label="Next" disabled={!m.hasNext} onClick={m.next}><Next width={18} height={18} /></button>
-            <span className="pbar-vol"><VolumeControl compact /></span>
-            <button className="btn quiet icon sm" aria-label="Queue" aria-expanded={open} onClick={() => setOpen(!open)}><ListIcon width={18} height={18} /></button>
-            <button className="btn quiet icon sm pfull" aria-label="Full screen" onClick={() => { setOpen(false); setFull(true); }}><Expand width={18} height={18} /></button>
+            <button className={`btn quiet icon wide ${m.shuffle ? "on" : ""}`} aria-label="Shuffle" aria-pressed={m.shuffle} onClick={() => m.setShuffle(!m.shuffle)}><Shuffle /></button>
+            <button className="btn quiet icon wide" aria-label="Previous" onClick={m.prev}><Prev /></button>
+            <button className="btn icon pplay" aria-label={m.playing ? "Pause" : "Play"} onClick={m.toggle}>{m.playing ? <Pause /> : <Play />}</button>
+            <button className="btn quiet icon" aria-label="Next" disabled={!m.hasNext} onClick={m.next}><Next /></button>
+          </div>
+          <div className="pbar-more">
+            <VolumeControl compact />
+            <button className={`btn quiet icon ${open ? "on" : ""}`} aria-label="Play queue" title="Play queue" aria-expanded={open} onClick={() => setOpen(!open)}><ListIcon /></button>
+            <button className="btn quiet icon" aria-label="Full screen" title="Full screen" onClick={openFull}><Expand /></button>
           </div>
         </div>
       </div>

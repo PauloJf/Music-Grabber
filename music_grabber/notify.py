@@ -52,4 +52,6 @@ class Notifier:
             resp.raise_for_status()
             log.debug("ntfy notification sent: %s", title)
         except Exception as exc:
-            log.warning("ntfy notification failed: %s", exc)
+            # Not the message: it holds the address with the topic, and whoever knows the topic can read it.
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            log.warning("ntfy notification failed: %s", f"HTTP {status}" if status else type(exc).__name__)

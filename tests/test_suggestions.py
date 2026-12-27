@@ -36,6 +36,30 @@ def test_an_album_you_own_a_deluxe_of_is_not_a_gap_and_a_thin_one_is_partial(env
     assert ops.suggestions(0)["gaps"][0]["owned"] == 2
 
 
+def test_an_album_short_of_one_song_is_offered_first_but_not_its_deluxe(env):
+    svc, ops, _ = env
+    svc.releases.refresh()
+    artist = ops.suggestions(0)["gaps"][0]["dz_artist_id"]
+    svc.db.library_upsert([{**lib_row(200 + i, "Dua Lipa"), "album": "Old Album"} for i in range(9)])
+    svc.releases.refresh()
+    asked = CALLS.count("album/702")
+    svc.releases.refresh(force=True)                                     # the length is asked once and kept
+    assert asked == CALLS.count("album/702") == 1
+    assert gap_titles(ops)[0] == ("Old Album", "partial")                # 9 of 10
+    deluxe = {"dz_id": "799", "title": "Old Album (Deluxe)", "kind": "album", "release_date": "2020-01-01", "cover_url": "", "track_count": 15}
+    svc.db.save_albums(artist, "Dua Lipa", [deluxe])
+    old = lambda: [t for t, state in gap_titles(ops) if state == "partial"]  # noqa: E731
+    assert old() == ["Old Album"]                                        # one edition: the one the files name
+    svc.db.library_upsert([{**lib_row(209, "Dua Lipa"), "album": "Old Album"}])
+    assert old() == []                                                   # all ten: its deluxe is not unfinished
+    with svc.db._connect() as conn:
+        conn.execute("DELETE FROM album_cache WHERE dz_album_id='702'")
+        conn.commit()
+    assert old() == []                                                   # nor when the catalogue has only the deluxe
+    svc.db.save_albums(artist, "Dua Lipa", [{**deluxe, "title": "Old Album (2011 Remaster)", "track_count": 11}])
+    assert old() == ["Old Album (2011 Remaster)"]                        # a remaster is the same album
+
+
 def test_same_album_is_cautious_with_short_titles():
     assert same_album("future nostalgia", "future nostalgia deluxe")
     assert not same_album("go", "good")                                  # too short to trust containment

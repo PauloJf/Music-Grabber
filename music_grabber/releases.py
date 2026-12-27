@@ -19,11 +19,12 @@ from typing import Optional
 
 from . import taste
 from .catalog import Catalog, CatalogError
+from .deezer_catalog import NotThere
 from .id_bridge import IdBridge
 from .listenbrainz import ListenBrainz, ListenBrainzError, clean_user
 from .notify import Notifier
 from .subsonic import SubsonicError, call
-from .suggest import seeds
+from .suggest import seeds, unmeasured
 from .taste import PLAY_DAYS
 from .text import normalize_artist, normalize_title
 from .wiring import default_subsonic_url
@@ -40,6 +41,7 @@ RELATED_BATCH = 15            # artists whose related list is read per pass
 RELATED_DAYS = 7
 ART_MAP_BATCH = 40            # artists outside the "yours" rule matched per pass, for photos and covers only
 ART_POLL_BATCH = 60           # ... and their albums read per pass (once each)
+LENGTH_BATCH = 60             # albums you have part of whose length is asked per pass
 PHOTO_BATCH = 40              # artists whose photo is looked up per pass (only ones matched before photos were kept)
 NOTIFY_DAYS = 30              # a release older than this is never announced, even if never seen before
 RETRY_UNMAPPED_DAYS = 30
@@ -117,6 +119,7 @@ class ReleaseTracker:
                 if failures >= FAILURES_BEFORE_GIVING_UP:
                     break
                 continue
+            failures = 0                                           # it answers: only failures in a row mean it is down
             self.db.save_artist_map(c["norm"], c["name"], dz_id, conf, how, active=True, image_url=image)
             stats["mapped_now"] += 1
 
@@ -128,6 +131,10 @@ class ReleaseTracker:
         for a in due[:POLL_BATCH]:
             try:
                 albums = self.cat.artist_albums(a["id"])
+            except NotThere:                                       # gone from the catalogue: not first in line for ever
+                failures = 0
+                self.db.mark_checked(a["id"], a["name"])
+                continue
             except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
@@ -135,10 +142,13 @@ class ReleaseTracker:
                 if failures >= FAILURES_BEFORE_GIVING_UP:
                     break
                 continue
+            failures = 0
             self.db.save_albums(a["id"], a["name"], albums)
             self.db.save_releases(a["id"], a["name"], [x for x in albums if (x.get("release_date") or "") >= cutoff])
             stats["polled"] += 1
 
+        if self.config.get("suggest_gaps", True):
+            self._read_lengths(stats)
         self._read_library_art(cands, retry_before, stats)
         self._read_photos(stats)
         if not self.cat.open_now() and self.db.artists_missing_image(1):
@@ -160,6 +170,25 @@ class ReleaseTracker:
         self.last_run = datetime.now(timezone.utc).isoformat()
         log.info("New releases: %s", stats)
         return stats
+
+    def _read_lengths(self, stats: dict) -> None:
+        """How long the albums are that you have songs of: Deezer's lists of an artist's albums don't say."""
+        if self.cat.open_now():
+            return
+        need, failures = unmeasured(self.db), 0
+        self.more_to_do = self.more_to_do or len(need) > LENGTH_BATCH
+        for ref in need[:LENGTH_BATCH]:
+            try:
+                self.db.save_album_length(ref, self.cat.album_length(ref) or 0)
+                failures = 0
+            except NotThere:
+                self.db.save_album_length(ref, 0)
+            except CatalogError as exc:
+                failures += 1
+                self.last_error = str(exc)
+                stats["failed"] += 1
+                if failures >= FAILURES_BEFORE_GIVING_UP:
+                    break
 
     def _notify(self) -> int:
         """One ntfy ping for releases not announced yet. The first time this runs everything already known
@@ -202,6 +231,7 @@ class ReleaseTracker:
                 if failures >= FAILURES_BEFORE_GIVING_UP:
                     break
                 continue
+            failures = 0
             self.db.save_artist_map(c["norm"], c["name"], dz_id, conf, how, active=False, image_url=image)
             stats["art_mapped"] = stats.get("art_mapped", 0) + 1
         due = self.db.art_artists_to_poll(ART_POLL_BATCH + 1, self.cat.open_now())
@@ -209,6 +239,10 @@ class ReleaseTracker:
         for a in due[:ART_POLL_BATCH]:
             try:
                 albums = self.cat.artist_albums(a["id"])
+            except NotThere:
+                failures = 0
+                self.db.mark_checked(a["id"], a["name"])
+                continue
             except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
@@ -216,6 +250,7 @@ class ReleaseTracker:
                 if failures >= FAILURES_BEFORE_GIVING_UP:
                     break
                 continue
+            failures = 0
             self.db.save_albums(a["id"], a["name"], albums)
             self.db.mark_checked(a["id"], a["name"])
             stats["art_polled"] = stats.get("art_polled", 0) + 1
@@ -237,6 +272,8 @@ class ReleaseTracker:
         for a in self.db.artists_missing_image(PHOTO_BATCH):
             try:
                 image = self.cat.artist_info(a["dz_artist_id"]).get("image_url") or ""
+            except NotThere:
+                image = ""
             except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
@@ -244,6 +281,7 @@ class ReleaseTracker:
                 if failures >= FAILURES_BEFORE_GIVING_UP:
                     return
                 continue
+            failures = 0
             self.db.set_artist_image(a["dz_artist_id"], image or "-")        # "-": looked, none, so not asked again
             stats["photos"] = stats.get("photos", 0) + 1
 
@@ -272,6 +310,8 @@ class ReleaseTracker:
         for dz_id in due[:RELATED_BATCH]:
             try:
                 related = self.cat.artist_related(dz_id)
+            except NotThere:
+                related = []
             except CatalogError as exc:
                 failures += 1
                 self.last_error = str(exc)
@@ -279,6 +319,7 @@ class ReleaseTracker:
                 if failures >= FAILURES_BEFORE_GIVING_UP:
                     return
                 continue
+            failures = 0
             self.db.save_related(dz_id, related)
             stats["related"] += 1
 
@@ -359,6 +400,7 @@ class ReleaseTracker:
                     self.last_error = str(exc)
                     stats["failed"] += 1
                     continue
+                failures = 0
                 self.db.save_artist_map(norm, a["name"], dz_id, conf, how, active=False, image_url=image)
 
     def _read_songs(self, stats: dict, force: bool) -> None:
@@ -391,9 +433,16 @@ class ReleaseTracker:
                         picked.append({**hit, "source": "listenbrainz", "because": ""})
             except ListenBrainzError as exc:
                 log.warning("Could not read recommendations for account %s: %s", uid, exc)
-        for s in [s for s in seeds(self.db, user_id=uid) if self.cat.usable(s["dz_id"])][:MIX_SEEDS]:
-            others = [t for t in self.cat.artist_radio(s["dz_id"]) if t["artist_id"] != s["dz_id"]]
+        failed, asked = None, [s for s in seeds(self.db, user_id=uid) if self.cat.usable(s["dz_id"])][:MIX_SEEDS]
+        for s in asked:
+            try:
+                others = [t for t in self.cat.artist_radio(s["dz_id"]) if t["artist_id"] != s["dz_id"]]
+            except CatalogError as exc:                   # one artist without a mix does not cost the others theirs
+                failed = exc
+                continue
             mixes += [(s["weight"] / (1 + i / 4), {**t, "source": s["why"], "because": s["name"]}) for i, t in enumerate(others)]
+        if failed and not (mixes or picked):
+            raise failed
         mixes = [t for _, t in sorted(mixes, key=lambda x: -x[0])]
         gone = {(normalize_artist(t["artist"]), normalize_title(t["title"])) for t in self.db.dismissed_songs(uid)}
         out, seen, per_artist = [], set(own) | gone, Counter()
@@ -449,7 +498,10 @@ class ReleaseTracker:
         due = 0.0
         while not self._stop.is_set():
             # Whether or not New releases is on: is Deezer still there, and are its ids known elsewhere too?
-            self.cat.tick()
+            try:
+                self.cat.tick()
+            except Exception:                                      # a locked database must not end this thread
+                log.exception("the catalogue check failed")
             moving = self.bridge.step()
             if self.config.get("releases_enabled") and (time.monotonic() >= due or self._wake.is_set()):
                 self._wake.clear()

@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from functools import cached_property, lru_cache
 from typing import Optional, Union
 
-from .text import extract_feat, normalize_artist_name, normalize_title, split_artist_credits
+from .text import extract_feat, normalize_artist_name, split_artist_credits, title_key
 
 VARIOUS = {"various artists", "various", "va", "v a", "varios artistas", "vários artistas", "varios", "diversos"}
 NO_ALBUM = "(no album)"
@@ -28,7 +28,7 @@ def akey(name: Optional[str]) -> str:
 
 @lru_cache(maxsize=16384)
 def albkey(title: Optional[str]) -> str:
-    return normalize_title(title)
+    return title_key(title)
 
 
 def fold(text: str) -> str:
@@ -176,7 +176,7 @@ def owned_index(rows: Rows, artist: str) -> tuple[Counter, set]:
     """What you own by one artist (credited on the track, so collaborations count): tracks per normalised album title,
     and the normalised titles of all their tracks."""
     mine = _view(rows).by_artist.get(akey(artist), [])
-    return Counter(albkey(r.get("album")) for r in mine), {normalize_title(r.get("title")) for r in mine}
+    return Counter(albkey(r.get("album")) for r in mine), {title_key(r.get("title")) for r in mine}
 
 
 # How the Albums page can be ordered; within equal values, by title.

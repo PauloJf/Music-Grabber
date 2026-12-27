@@ -1,16 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { Cover, Empty, ErrorState, Pill, Skeleton, Switch } from "../components/ui";
-import { LibraryTabs } from "./Owned";
+import { DownloadsHead } from "../components/heads";
+import { Down } from "../components/icons";
+import Menu, { MenuItem } from "../components/Menu";
+import { Banner, Cover, Empty, ErrorState, Meta, Pill, Skeleton, Strip } from "../components/ui";
 import { del, errorText, get, patch, post } from "../lib/api";
-import { ago, useMe, useRefreshJobs, useStatus } from "../lib/hooks";
+import { ago, plural, useActivity, useMe, useRefreshJobs, useStatus } from "../lib/hooks";
 import { useToast } from "../lib/toast";
 import type { MirrorInfo, Playlist } from "../lib/types";
 
 const MIRROR_TEXT: Record<MirrorInfo["state"], string> = {
-  pending: "waiting for the next sync", off: "off", ok: "mirrored", empty: "nothing to mirror yet",
-  name_taken: "name taken in Navidrome", deleted_remotely: "deleted in Navidrome", error: "error",
+  pending: "waiting for the next sync", off: "off", ok: "up to date", empty: "nothing to copy yet",
+  name_taken: "that name is taken in Navidrome", deleted_remotely: "it was deleted in Navidrome", error: "it went wrong",
 };
 
 interface Mine { spotify_id: string; name: string; image_url: string; track_count?: number; watched: boolean }
@@ -22,12 +24,12 @@ function MyPlaylists({ onWatch, busy }: { onWatch: (id: string) => void; busy: b
   if (q.isError) return <ErrorState error={q.error} retry={() => q.refetch()} />;
   if (!q.data!.playlists.length) return <p className="muted">No playlists on this Spotify account.</p>;
   return (
-    <ul className="list" style={{ margin: "8px 0 20px" }}>
+    <ul className="list">
       {q.data!.playlists.map((p) => (
-        <li key={p.spotify_id} className="item" style={{ gridTemplateColumns: "auto 1fr auto" }}>
+        <li key={p.spotify_id} className="song">
           <Cover src={p.image_url} name={p.name} />
-          <div style={{ minWidth: 0 }}><div className="t clamp">{p.name}</div>{p.track_count != null && <div className="s">{p.track_count} tracks</div>}</div>
-          {p.watched ? <Pill kind="ok">Watching</Pill> : <button className="btn sm" aria-label={`Watch ${p.name}`} disabled={busy} onClick={() => onWatch(p.spotify_id)}>Watch</button>}
+          <div style={{ minWidth: 0 }}><div className="t clamp2">{p.name}</div>{p.track_count != null && <div className="s">{plural(p.track_count, "song")}</div>}</div>
+          <div className="end">{p.watched ? <Pill kind="ok">Watching</Pill> : <button className="btn sm" aria-label={`Watch ${p.name}`} disabled={busy} onClick={() => onWatch(p.spotify_id)}>Watch</button>}</div>
         </li>))}
     </ul>
   );
@@ -47,7 +49,7 @@ export default function Playlists() {
     onSuccess: (r) => { if (r.error) { refresh(); fail(new Error(`Some playlists didn't sync. ${r.error}`)); } else ok("Synced")(); } });
   const toggle = useMutation({ mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => patch(`/api/playlists/${id}`, { enabled }), onSuccess: ok("Updated"), onError: fail });
   const queueMissing = useMutation({ mutationFn: (id: number) => post<{ enqueued: number }>(`/api/playlists/${id}/enqueue-missing`), onError: fail,
-    onSuccess: (r) => ok(r.enqueued ? `Queued ${r.enqueued} missing track${r.enqueued > 1 ? "s" : ""}` : "Nothing missing")() });
+    onSuccess: (r) => ok(r.enqueued ? `Downloading ${plural(r.enqueued, "missing song")}` : "Nothing missing")() });
   const mirror = useMutation({ mutationFn: ({ id, action }: { id: number; action: "now" | "on" | "off" | "reset" }) => post(`/api/playlists/${id}/mirror`, { action }),
     onSuccess: ok("Updated"), onError: fail });
   const remove = useMutation({ mutationFn: (id: number) => del(`/api/playlists/${id}`), onSuccess: ok("Removed"), onError: fail });
@@ -59,61 +61,51 @@ export default function Playlists() {
 
   return (
     <>
-      <section className="hero" style={{ paddingBottom: 0 }}>
-        <div className="eyebrow">Library</div><h1>Playlists you watch</h1>
-        <p>Missing tracks from these Spotify playlists are queued automatically.</p>
-      </section>
-      <LibraryTabs />
-      <form className="row" onSubmit={submit} style={{ margin: "14px 0 6px" }}>
-        <div className="grow" style={{ minWidth: 220 }}><input aria-label="Spotify playlist URL" placeholder="Paste a Spotify playlist link" value={value} onChange={(e) => setValue(e.target.value)} /></div>
-        <button className="btn primary" disabled={add.isPending || !value.trim()}>{add.isPending ? "Adding…" : "Watch playlist"}</button>
-        <button type="button" className="btn" disabled={sync.isPending || lists.length === 0} onClick={() => sync.mutate(null)}>{sync.isPending ? "Syncing…" : "Sync all"}</button>
+      <DownloadsHead review={useActivity().data?.inbox ?? 0} actions={lists.length > 0 && <button className="btn" disabled={sync.isPending} onClick={() => sync.mutate(null)}>{sync.isPending ? "Syncing…" : "Sync all"}</button>} />
+      <p className="ink2 prose" style={{ marginTop: 0 }}>Watch a Spotify playlist and the songs you don't have are downloaded as they are added to it.</p>
+      <form className="row" onSubmit={submit}>
+        <div className="grow" style={{ minWidth: 200 }}><input aria-label="Spotify playlist link" placeholder="Paste a Spotify playlist link" value={value} onChange={(e) => setValue(e.target.value)} /></div>
+        <button className="btn have" disabled={add.isPending || !value.trim()}>{add.isPending ? "Adding…" : "Watch playlist"}</button>
       </form>
-      {isAdmin && sp?.connected && <button className="btn quiet sm" style={{ paddingLeft: 0 }} aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Hide your Spotify playlists" : "Pick from your Spotify playlists"}</button>}
+      {isAdmin && sp?.connected && <button className="btn quiet sm back" aria-expanded={picking} onClick={() => setPicking(!picking)}>{picking ? "Close your Spotify playlists" : "Pick from your Spotify playlists"}</button>}
       {picking && <MyPlaylists busy={add.isPending} onWatch={(id) => add.mutate(id)} />}
-      {sp?.configured && !sp.connected && <div className="banner warn row" role="status"><span className="grow">Spotify isn't connected, so playlists don't sync.{sp.last_error ? ` ${sp.last_error}` : ""}</span>{isAdmin && <Link className="btn sm" to="/settings#connections">Connect it</Link>}</div>}
-      {sp?.connected && sp.last_error && <div className="banner warn" role="status">The last sync had a problem: {sp.last_error}</div>}
+      {sp?.configured && !sp.connected && <Banner kind="warn" action={isAdmin && <Link className="btn sm" to="/settings#connections">Connect it</Link>}>Spotify isn't connected, so playlists don't sync.{sp.last_error ? ` ${sp.last_error}` : ""}</Banner>}
+      {sp?.connected && sp.last_error && <Banner kind="warn">The last sync had a problem: {sp.last_error}</Banner>}
       {q.isLoading && <Skeleton rows={3} />}
       {q.isError && <ErrorState error={q.error} retry={() => q.refetch()} />}
-      {q.isSuccess && lists.length === 0 && <Empty title="No playlists yet">Paste a Spotify playlist link above and its missing tracks will be queued.</Empty>}
-      {lists.length > 0 && (
-        <ul className="list" style={{ marginTop: 14 }}>
-          {lists.map((p) => (
-            <li key={p.id} className={`item ${p.enabled ? "" : "dim"}`} style={{ gridTemplateColumns: "auto 1fr", alignItems: "start" }}>
-              <Switch ariaLabel={`Watch ${p.name}`} checked={!!p.enabled} onChange={(v) => toggle.mutate({ id: p.id, enabled: v })} />
-              <div style={{ minWidth: 0 }}>
-                <Link className="t" to={`/playlists/${p.id}`} style={{ fontSize: 17 }}>{p.name}</Link>
-                <div className="row tight" style={{ margin: "5px 0 8px" }}>
-                  <Pill kind="ok">{p.have_count} have</Pill><Pill kind="warn">{p.missing_count} missing</Pill><Pill kind="signal">{p.queued_count} queued</Pill>
-                  {p.new_count > 0 && <Pill kind="mute">{p.new_count} new</Pill>}
-                  <span className="muted" style={{ fontSize: 12 }}>{p.last_synced_at ? `synced ${ago(p.last_synced_at)}` : "never synced"}</span>
-                </div>
-                {p.mirror && (
-                  <div className="row tight" style={{ margin: "0 0 8px" }}>
-                    <label className="row tight muted" style={{ fontSize: 12 }}>
-                      <Switch ariaLabel={`Mirror ${p.name} to Navidrome`} checked={p.mirror.state !== "off"}
-                        onChange={(v) => mirror.mutate({ id: p.id, action: v ? "on" : "off" })} /> Navidrome playlist
-                    </label>
-                    <Pill kind={p.mirror.state === "ok" ? "ok" : p.mirror.state === "off" ? "mute" : "warn"}>{MIRROR_TEXT[p.mirror.state]}</Pill>
-                    {p.mirror.state === "ok" && <span className="muted" style={{ fontSize: 12 }}>
-                      {p.mirror.matched} track{p.mirror.matched === 1 ? "" : "s"}{p.mirror.unresolved ? `, ${p.mirror.unresolved} not in Navidrome yet` : ""}
-                    </span>}
-                    {(p.mirror.error || p.mirror.note) && <span className="muted" style={{ fontSize: 12 }}>{p.mirror.error || p.mirror.note}</span>}
-                    {(p.mirror.state === "deleted_remotely" || p.mirror.state === "name_taken" || p.mirror.state === "error") &&
-                      <button className="btn sm" disabled={mirror.isPending} onClick={() => mirror.mutate({ id: p.id, action: "reset" })}>Try again</button>}
-                    {p.mirror.state !== "off" && <button className="btn sm quiet" disabled={mirror.isPending} onClick={() => mirror.mutate({ id: p.id, action: "now" })}>Mirror now</button>}
-                  </div>
-                )}
-                <div className="row tight">
-                  <button className="btn sm" disabled={sync.isPending} onClick={() => sync.mutate(p.id)}>Sync</button>
-                  <button className="btn sm signal" disabled={p.missing_count === 0 || queueMissing.isPending} onClick={() => queueMissing.mutate(p.id)}>Queue missing</button>
-                  <button className="btn sm quiet danger" onClick={() => { if (confirm(`Stop watching “${p.name}”? Downloaded files are not touched.`)) remove.mutate(p.id); }}>Remove</button>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      {q.isSuccess && lists.length === 0 && <Empty title="No playlists watched yet">Paste a playlist link above to start.</Empty>}
+      <ul className="list lines" style={{ marginTop: 14 }}>{lists.map((p) => <Watched key={p.id} p={p} busy={sync.isPending} getting={queueMissing.isPending} onSync={() => sync.mutate(p.id)} onGet={() => queueMissing.mutate(p.id)}
+        onWatch={(v) => toggle.mutate({ id: p.id, enabled: v })} onMirror={(action) => mirror.mutate({ id: p.id, action })} onRemove={() => { if (confirm(`Stop watching “${p.name}”? Downloaded files are not touched.`)) remove.mutate(p.id); }} />)}</ul>
     </>
+  );
+}
+
+function Watched({ p, busy, getting, onSync, onGet, onWatch, onMirror, onRemove }: {
+  p: Playlist; busy: boolean; getting: boolean; onSync: () => void; onGet: () => void; onWatch: (v: boolean) => void; onMirror: (a: "now" | "on" | "off" | "reset") => void; onRemove: () => void;
+}) {
+  const m = p.mirror, total = p.have_count + p.missing_count + p.queued_count;
+  const stuck = m && ["deleted_remotely", "name_taken", "error"].includes(m.state);
+  return (
+    <li>
+      <div className="row nowrap" style={{ alignItems: "flex-start", gap: 14 }}>
+        <Cover src={p.image_url ?? undefined} name={p.name} />
+        <div className="grow">
+          <Link className="wrap" style={{ fontWeight: 700, fontSize: 17, textDecoration: "none" }} to={`/playlists/${p.id}`}>{p.name}</Link>
+          <Meta>{[p.enabled ? "" : "Not watching", `${p.have_count} of ${plural(total, "song")}`, p.queued_count ? `${p.queued_count} on the way` : "", p.new_count ? `${p.new_count} new` : "", p.last_synced_at ? `synced ${ago(p.last_synced_at)}` : "never synced"]}</Meta>
+          <div style={{ margin: "9px 0", maxWidth: 420 }}><Strip counts={{ have: p.have_count, busy: p.queued_count, total }} /></div>
+          {m && m.state !== "off" && <p className="small muted" style={{ margin: "0 0 8px" }}>Navidrome playlist: {MIRROR_TEXT[m.state]}{m.state === "ok" ? `, ${plural(m.matched, "song")}${m.unresolved ? ` (${m.unresolved} not in Navidrome yet)` : ""}` : ""}. {m.error || m.note}
+            {stuck && <> <button className="btn link small" onClick={() => onMirror("reset")}>Try again</button></>}</p>}
+          <div className="row tight">
+            {p.missing_count > 0 && <button className="btn sm dl" aria-label={`Download the ${p.missing_count} missing songs of ${p.name}`} disabled={getting} onClick={onGet}><Down />Download {p.missing_count} missing</button>}
+            <button className="btn sm" aria-label={`Sync ${p.name}`} disabled={busy} onClick={onSync}>Sync</button>
+          </div>
+        </div>
+        <Menu label={`More for ${p.name}`}>{({ close }) => <>
+          <MenuItem onClick={() => { close(); onWatch(!p.enabled); }}>{p.enabled ? "Pause watching" : "Watch again"}</MenuItem>
+          {m && <MenuItem onClick={() => { close(); onMirror(m.state === "off" ? "on" : "off"); }}>{m.state === "off" ? "Copy to a Navidrome playlist" : "Stop copying to Navidrome"}</MenuItem>}
+          {m && m.state !== "off" && <MenuItem onClick={() => { close(); onMirror("now"); }}>Copy to Navidrome now</MenuItem>}
+          <MenuItem danger onClick={() => { close(); onRemove(); }}>Remove from this list</MenuItem></>}</Menu>
+      </div>
+    </li>
   );
 }

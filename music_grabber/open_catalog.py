@@ -29,7 +29,7 @@ from .itunes import Itunes, ItunesError
 from .listenbrainz import ListenBrainz, ListenBrainzError, caa_url
 from .matching import confident_match
 from .musicbrainz import MusicBrainz, MusicBrainzError
-from .text import normalize_artist, normalize_title
+from .text import normalize_artist, title_key
 
 log = logging.getLogger(__name__)
 
@@ -242,8 +242,8 @@ class OpenCatalog:
         """The recording with exactly this artist and title (normalised), or None: never a guess."""
         rows = (self._mb("recording", {"query": f"recording:{_quote(title)} AND artist:{_quote(artist)}", "limit": 10})
                 or {}).get("recordings") or []
-        want = (normalize_artist(artist), normalize_title(title))
-        hits = [r for r in rows if (normalize_artist(_credit(r)[0]), normalize_title(r.get("title"))) == want]
+        want = (normalize_artist(artist), title_key(title))
+        hits = [r for r in rows if (normalize_artist(_credit(r)[0]), title_key(r.get("title"))) == want]
         # Of several recordings the one that is on a proper album, not a live or karaoke take of the same name.
         hits.sort(key=lambda r: bool((_best_release(r.get("releases") or []).get("release-group") or {"secondary-types": 1})
                                      .get("secondary-types")))
@@ -373,7 +373,8 @@ class OpenCatalog:
             head = next((r for r in rows if r.get("wrapperType") == "collection"), None)
             if not head:
                 raise CatalogError("no such album")
-            tracks = [itunes_track(r) for r in rows if r.get("trackId") and r.get("kind") == "song"]
+            tracks = [{**itunes_track(r), "album_artist": head.get("artistName") or ""} for r in rows
+                      if r.get("trackId") and r.get("kind") == "song"]
             return {"album": itunes_album(head), "tracks": tracks}
         d = self._mb("release", {"release-group": ref, "inc": "recordings+artist-credits+isrcs+release-groups",
                                  "status": "official", "limit": 25}) or {}
@@ -393,7 +394,7 @@ class OpenCatalog:
                 rec = t.get("recording") or {}
                 who, who_id = _credit(t) if t.get("artist-credit") else (name, aid)
                 tracks.append({"dz_id": rec.get("id") or t.get("id"), "title": t.get("title") or rec.get("title") or "",
-                               "artist": who, "artist_id": who_id, "album": album["title"], "album_id": ref,
+                               "artist": who, "album_artist": name, "artist_id": who_id, "album": album["title"], "album_id": ref,
                                "duration_ms": t.get("length") or rec.get("length") or None, "preview_url": "",
                                "preview_later": True, "cover_url": album["cover_url"], "explicit": False,
                                "track_no": t.get("position"), "disc_no": medium.get("position"), "year": album["year"],
@@ -404,9 +405,9 @@ class OpenCatalog:
         """The album with exactly this artist and title (normalised), or None."""
         rows = (self._mb("release-group", {"query": f"releasegroup:{_quote(title)} AND artist:{_quote(artist)}", "limit": 10})
                 or {}).get("release-groups") or []
-        want = (normalize_artist(artist), normalize_title(title))
+        want = (normalize_artist(artist), title_key(title))
         return next((v for v in map(mb_group, rows)
-                     if (normalize_artist(v["artist"]), normalize_title(v["title"])) == want), None)
+                     if (normalize_artist(v["artist"]), title_key(v["title"])) == want), None)
 
     # ── one song ──────────────────────────────────────────────────────────────
     def _by_isrc(self, isrc: str) -> list[dict]:

@@ -21,7 +21,7 @@ null it; see the design doc §8).
 import logging
 from typing import Optional
 
-from .matching import confident_match, same_album
+from .matching import confident_match, same_album, two_places
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ def enqueue_track(db, grabber, meta: dict, *, playlist_track_id: Optional[int] =
             query = f"{meta.get('artist') or ''} {meta.get('title') or ''}".strip()
             best = None
             for r in client.search_tracks(query, limit=5):
-                if confident_match(meta, r):
+                if confident_match(meta, r) and not two_places(meta, r):
                     best = r
                     break
             if best:

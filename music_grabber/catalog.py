@@ -197,6 +197,10 @@ class Catalog:
     def album_page(self, ref: str) -> dict:
         return self.open.album_page(self._album_ref(ref)) if self._ask_open(ref) else dc.album_page(ref)
 
+    def album_length(self, ref: str) -> Optional[int]:
+        """How many tracks a Deezer album has, when Deezer can be asked."""
+        return None if self._ask_open(ref) else dc.album_length(ref)
+
     def track_page(self, ref: str) -> dict:
         """One song by id or ``isrc:<ISRC>``; ``{}`` when the catalogue does not have it."""
         by_isrc = ref.startswith("isrc:")

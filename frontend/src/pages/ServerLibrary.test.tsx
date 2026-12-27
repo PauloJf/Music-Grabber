@@ -17,7 +17,7 @@ const playlist = (over: object = {}) => ({ id: "pl-1", name: "Road", songs: 3, d
 const bodies = (calls: Call[], method: string, path: string) => calls.filter((c) => c.method === method && c.path === path).map((c) => c.body);
 
 describe("listening on your music server", () => {
-  it("adds a Listening tab while the player is on, with shelves of the server's albums", async () => {
+  it("adds the server's tabs while the player is on, with shelves of the server's albums", async () => {
     mockApi({ ...base, "GET /api/player/shelf": (c: Call) => {
       const type = new URL(c.path, "http://x").searchParams.get("type");
       if (type === "recent") return { albums: [album(), album({ id: "al-9", title: "Gone", artist: "Nobody", local: false })] };
@@ -26,11 +26,11 @@ describe("listening on your music server", () => {
     renderApp(<App />, { route: "/library/server" });
     await screen.findByText("Played lately");
     const tabs = within(screen.getByRole("navigation", { name: "Library" }));
-    expect(tabs.getAllByRole("link").map((l) => l.textContent)).toEqual(["Playlists", "Artists", "Albums", "Tracks", "Listening"]);
+    expect(tabs.getAllByRole("link").map((l) => l.textContent)).toEqual(["Albums", "Artists", "Songs", "Playlists", "Favourites", "Recent", "Genres", "Radio", "Shared links"]);
     await waitFor(() => expect(screen.queryByText("Most played")).toBeNull());                           // an empty shelf is left out
     expect(screen.getByRole("link", { name: /Future Nostalgia/ }).getAttribute("href")).toBe("/library/albums/Dua%20Lipa/Future%20Nostalgia");
     expect(screen.getByRole("link", { name: /Gone/ }).getAttribute("href")).toBe("/library/server/albums/al-9");
-    expect(screen.getByText("not in the index")).toBeTruthy();
+    expect(screen.getByText(/not in the library index yet/i)).toBeTruthy();
   });
 
   it("says how to connect the server while the player is off", async () => {
@@ -46,14 +46,14 @@ describe("listening on your music server", () => {
     await screen.findByRole("heading", { name: "Songs" });
     expect(screen.getByRole("link", { name: /^Dua Lipa/ }).getAttribute("href")).toBe("/library/artists/Dua%20Lipa");
     expect(screen.getByRole("button", { name: "Play Song 1" })).toBeTruthy();
-    expect(screen.getByText(/2 tracks here aren't in your library index/)).toBeTruthy();
+    expect(screen.getByText(/2 songs here aren't in your library index/)).toBeTruthy();
   });
 
   it("genres link to a page of their albums and songs", async () => {
     mockApi({ ...base, "GET /api/player/genres": { genres: [{ name: "Pop", songs: 40, albums: 4 }] },
       "GET /api/player/genre": { genre: "Pop", tracks: [track(1)], missing: 0 }, "GET /api/player/shelf": { albums: [album()] } });
     renderApp(<App />, { route: "/library/server/genres" });
-    fireEvent.click(await screen.findByRole("link", { name: "Pop" }));
+    fireEvent.click(await screen.findByRole("link", { name: /^Pop/ }));
     await screen.findByRole("heading", { name: "Pop" });
     expect(await screen.findByRole("button", { name: "Play Song 1" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Future Nostalgia/ })).toBeTruthy();
@@ -67,13 +67,16 @@ describe("listening on your music server", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     renderApp(<App />, { route: "/library/server/playlists/pl-1" });
     await screen.findByRole("heading", { name: "Road" });
-    fireEvent.click(screen.getByRole("button", { name: "Remove Song 2 from the playlist" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for Song 2" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove from this playlist" }));
     await waitFor(() => expect(bodies(calls, "PATCH", "/api/player/playlists/pl-1")).toEqual([{ remove: [2] }]));
-    fireEvent.click(screen.getByRole("button", { name: "Rename" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for playlist Road" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
     fireEvent.change(screen.getByLabelText("Playlist name"), { target: { value: "Road trip" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(bodies(calls, "PATCH", "/api/player/playlists/pl-1")).toContainEqual({ name: "Road trip" }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete playlist" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for playlist Road" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete playlist" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
   });
 
@@ -82,8 +85,12 @@ describe("listening on your music server", () => {
     renderApp(<App />, { route: "/library/server/playlists/pl-2" });
     await screen.findByRole("heading", { name: "Spotify mix" });
     expect(screen.getByText(/change it on Spotify/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Delete playlist" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /from the playlist/ })).toBeNull();
+    for (const what of ["playlist Spotify mix", "Song 0"]) {
+      fireEvent.click(screen.getByRole("button", { name: `More for ${what}` }));
+      expect(screen.getAllByRole("menuitem").length).toBeGreaterThan(0);
+      expect(screen.queryByRole("menuitem", { name: /delete|rename|remove/i })).toBeNull();
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    }
   });
 });
 
@@ -104,14 +111,16 @@ describe("favourites and playlists from the library's pages", () => {
     await waitFor(() => expect(bodies(calls, "POST", "/api/player/item/star")).toEqual([{ kind: "album", artist: "Dua Lipa", album: "Future Nostalgia", starred: true }]));
     expect(screen.getByRole("button", { name: "Remove Future Nostalgia from favourites" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add album Future Nostalgia to a playlist" }));
-    const menu = within(await screen.findByRole("menu", { name: "Your playlists" }));
-    expect((await menu.findAllByRole("menuitem")).map((b) => b.textContent)).toEqual(["Road3"]);       // yours, not mirrored
-    fireEvent.click(menu.getByRole("menuitem"));
+    fireEvent.click(screen.getByRole("button", { name: "More for album Future Nostalgia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to playlist" }));
+    const mine = await screen.findByRole("menuitem", { name: /Road/ });
+    expect(screen.getAllByRole("menuitem")).toHaveLength(1);                                          // yours, not mirrored
+    fireEvent.click(mine);
     await waitFor(() => expect(bodies(calls, "PATCH", "/api/player/playlists/pl-1")).toEqual([{ add: ["dua/1.mp3", "dua/2.mp3"] }]));
-    expect(await screen.findByText("Added 2 tracks to “Road”")).toBeTruthy();
+    expect(await screen.findByText("Added 2 songs to “Road”")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add album Future Nostalgia to a playlist" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for album Future Nostalgia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to playlist" }));
     fireEvent.change(await screen.findByLabelText("New playlist name"), { target: { value: "Dance" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(bodies(calls, "POST", "/api/player/playlists")).toEqual([{ name: "Dance", paths: ["dua/1.mp3", "dua/2.mp3"] }]));
@@ -159,7 +168,7 @@ describe("listening now, the scan, radio stations and shares", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     renderApp(<App />, { route: "/library/server/shares" });
     expect(await screen.findByText("for Ana")).toBeTruthy();
-    expect(screen.getByText("11 tracks · 2 visits · never expires")).toBeTruthy();
+    expect(screen.getByText("11 songs")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Take down" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/player/shares/sh-1")).toBe(true));
   });
@@ -168,7 +177,9 @@ describe("listening now, the scan, radio stations and shares", () => {
     const calls = mockApi({ ...base, "GET /api/player/playlists/pl-1": { playlist: playlist(), tracks: [track(0)], missing: 0 },
       "POST /api/player/shares": { ok: true, share: { url: "https://nd/share/9" } } });
     renderApp(<App />, { route: "/library/server/playlists/pl-1" });
-    fireEvent.click(await screen.findByRole("button", { name: "Share playlist Road" }));
+    await screen.findByRole("heading", { name: "Road" });
+    fireEvent.click(screen.getByRole("button", { name: "More for playlist Road" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Share a link" }));
     await waitFor(() => expect(bodies(calls, "POST", "/api/player/shares")).toEqual([{ kind: "playlist", playlist_id: "pl-1" }]));
     expect(await screen.findByText(/https:\/\/nd\/share\/9/)).toBeTruthy();
   });

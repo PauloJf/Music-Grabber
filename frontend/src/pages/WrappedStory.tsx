@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { Cover } from "../components/ui";
-import { X } from "../components/icons";
+import { Muted, Volume, X } from "../components/icons";
 import { get } from "../lib/api";
 import { useMe } from "../lib/hooks";
 import { usePlayer } from "../lib/player";
@@ -52,10 +52,10 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
   const s = w.social;
   out.push({ id: "intro", tone: "ink", hold: true, body: (
     <>
-      <div className="st-kicker">Music·Grabber Wrapped</div>
+      <div className="st-kicker">Music Grabber Wrapped</div>
       <h1 className="st-huge">{w.year}</h1>
       <p className="st-lead">{n(w.total_listens)} plays later, here is your year in music.</p>
-      <button className="btn primary st-go" disabled={loading} onClick={(e) => { e.stopPropagation(); start(); }}>{loading ? "Finding the songs…" : `Play my ${w.year}`}</button>
+      <button className="btn have st-go" disabled={loading} onClick={(e) => { e.stopPropagation(); start(); }}>{loading ? "Finding the songs…" : `Play my ${w.year}`}</button>
       <p className="st-small">Sound on. Tap to move, hold to pause.</p>
     </>) });
   out.push({ id: "minutes", tone: "signal", track: 0, body: (
@@ -112,9 +112,9 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
   if (top) out.push({ id: "track", tone: "signal", track: 0, body: (
     <>
       <div className="st-kicker">Your song of the year</div>
-      <div className="st-photo sq"><Cover src={cover(0)} name={top.title} size="xl" /></div>
+      <div className="st-photo"><Cover src={cover(0)} name={top.title} size="xl" /></div>
       <h2 className="st-big">{top.title}</h2>
-      <p className="st-lead">{top.artist} · {n(top.plays)} plays</p>
+      <p className="st-lead">{top.artist}, {n(top.plays)} plays</p>
     </>) });
   if (w.on_repeat && w.on_repeat.plays > 2) out.push({ id: "repeat", tone: "ink", track: 0, body: (
     <>
@@ -133,9 +133,9 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
   if (album) out.push({ id: "album", tone: "ink", track: 2, body: (
     <>
       <div className="st-kicker">The album you came back to</div>
-      <div className="st-photo sq"><Cover src={album.cover_url} name={album.title} size="xl" /></div>
+      <div className="st-photo"><Cover src={album.cover_url} name={album.title} size="xl" /></div>
       <h2 className="st-big">{album.title}</h2>
-      <p className="st-lead">{album.artist} · {n(album.plays)} plays</p>
+      <p className="st-lead">{album.artist}, {n(album.plays)} plays</p>
     </>) });
   if ((w.top_albums?.length ?? 0) > 1) out.push({ id: "albums", tone: "paper", track: 2, body: (
     <>
@@ -205,7 +205,7 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
     <>
       <div className="st-kicker">Music Grabber's part</div>
       <div className="st-huge"><CountUp to={w.grabber.filed} /></div>
-      <p className="st-lead">tracks filed in {w.year}. You played the ones it grabbed {n(w.grabber.plays)} times{w.grabber.top_tracks ? `, and ${w.grabber.top_tracks} of your top ${w.top_tracks?.length ?? 10} came through it` : ""}.</p>
+      <p className="st-lead">songs downloaded in {w.year}. You played them {n(w.grabber.plays)} times{w.grabber.top_tracks ? `, and ${w.grabber.top_tracks} of your top ${w.top_tracks?.length ?? 10} came through it` : ""}.</p>
     </>) });
   out.push({ id: "summary", tone: "paper", track: 0, hold: true, body: (
     <div className="st-sum">
@@ -216,9 +216,9 @@ function slides(w: W, media: WrappedMedia | undefined, loading: boolean, start: 
         <div><small>Minutes</small><b>{n(w.minutes)}</b></div>
         <div><small>Listener type</small><b>{(PERSONA[w.daypart ?? ""] ?? ["a listener"])[0].replace(/^an? /, "")}</b></div>
       </div>
-      <div className="row" style={{ justifyContent: "center", marginTop: 18 }}>
+      <div className="row" style={{ marginTop: 18 }}>
         <button className="btn" onClick={(e) => { e.stopPropagation(); again(); }}>Watch again</button>
-        <button className="btn primary" onClick={(e) => { e.stopPropagation(); close(); }}>Done</button>
+        <button className="btn have" onClick={(e) => { e.stopPropagation(); close(); }}>Done</button>
       </div>
     </div>) });
   return out;
@@ -317,12 +317,12 @@ export default function WrappedStory({ w, onClose }: { w: W; onClose: () => void
           </span>))}
         </div>
         <div className="row tight">
-          {started && <button className="st-btn" aria-label={muted ? "Sound on" : "Sound off"} aria-pressed={muted} onClick={() => setMuted(!muted)}>{muted ? "♪̸" : "♪"}</button>}
+          {started && <button className="st-btn" aria-label={muted ? "Sound on" : "Sound off"} aria-pressed={muted} onClick={() => setMuted(!muted)}>{muted ? <Muted /> : <Volume />}</button>}
           <button className="st-btn" aria-label="Close" onClick={close}><X width={20} height={20} /></button>
         </div>
       </div>
       <section key={cur.id} className="st-slide" aria-live="polite">{cur.body}</section>
-      {started && playing && !muted && <div className="st-now">♪ {playing.title} · {playing.artist}</div>}
+      {started && playing && !muted && <div className="st-now">{playing.title} by {playing.artist}</div>}
     </div>
   );
 }

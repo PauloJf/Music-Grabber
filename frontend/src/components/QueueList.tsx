@@ -49,7 +49,7 @@ export default function QueueList({ from = 0, empty }: { from?: number; empty?: 
       {items.map((q, j) => {
         const i = from + j, dy = drag?.i === i ? drag.dy : shift(i);
         return (
-          <li key={keys[j]} className={`item qitem ${i === m.index ? "now" : ""} ${drag?.i === i ? "lifted" : ""}`}
+          <li key={keys[j]} className={`song ${i === m.index ? "now" : ""} ${drag?.i === i ? "lifted" : ""}`}
             style={dy ? { transform: `translateY(${dy}px)` } : undefined}>
             <button className="qgrip" aria-label={`Move ${q.title}`} title="Drag to move, or use the arrow keys"
               onPointerDown={down(i)} onPointerMove={moveTo(i)} onPointerUp={up(i)} onPointerCancel={() => setDrag(null)}
@@ -57,14 +57,14 @@ export default function QueueList({ from = 0, empty }: { from?: number; empty?: 
                 if (e.key === "ArrowUp" && i > from) { e.preventDefault(); m.move(i, i - 1); }
                 else if (e.key === "ArrowDown" && i < last) { e.preventDefault(); m.move(i, i + 1); }
               }}>
-              <Grip width={16} height={16} />
+              <Grip width={18} height={18} />
             </button>
             <span className="ord">{i === m.index ? <Eq playing={m.playing} /> : i - from + 1}</span>
-            <button className="qjump" aria-label={`Play ${q.title}`} aria-current={i === m.index ? "true" : undefined} onClick={() => m.jump(i)}>
-              <span className="t clamp">{q.title}</span>
-              <span className="s clamp">{[q.artist, q.album].filter(Boolean).join(" · ")}</span>
+            <button className="playt" aria-label={`Play ${q.title}`} aria-current={i === m.index ? "true" : undefined} onClick={() => m.jump(i)}>
+              <span className="t clamp" style={{ display: "block" }}>{q.title}</span>
+              <span className="s clamp" style={{ display: "block" }}>{q.artist}</span>
             </button>
-            <button className="btn quiet icon sm" aria-label={`Remove ${q.title} from the queue`} onClick={() => m.remove(i)}><X width={14} height={14} /></button>
+            <button className="btn quiet icon sm" aria-label={`Remove ${q.title} from the play queue`} onClick={() => m.remove(i)}><X /></button>
           </li>
         );
       })}

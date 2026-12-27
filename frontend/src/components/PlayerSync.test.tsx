@@ -135,8 +135,9 @@ describe("the queue on the music server", () => {
     await waitFor(() => expect(audio()?.paused).toBe(false));
     mockApi(routes({ "GET /api/player/queue": { tracks: [{ path: PATHS[1], title: "Short", artist: "Mix", album: "Live", duration_ms: 200_000 }],
       index: 0, position_ms: 42_000, changed_by: "Symfonium", missing: 3 } }));
-    fireEvent.click(bar().getByRole("button", { name: "Queue" }));
-    fireEvent.click(screen.getByRole("button", { name: "From another device" }));
+    fireEvent.click(bar().getByRole("button", { name: "Play queue" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for the play queue" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Carry on from another device" }));
     expect(await screen.findByText("Carrying on from Symfonium (3 not in your library left out)")).toBeTruthy();
     await waitFor(() => expect(audio().src).toContain("id-1"));
     expect(sent(calls, "POST", "/api/player/stream")[0]).toEqual({ path: PATHS[0] });

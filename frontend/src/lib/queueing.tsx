@@ -5,8 +5,8 @@ import { useRefreshJobs } from "./hooks";
 import { useToast } from "./toast";
 import type { CatTrack, QueueResult } from "./types";
 
-// Queueing from any page. Rows flip to "Queuing…" the instant you press the button (before the
-// server answers), a toast confirms with Undo, and the lists refresh so the real state takes over.
+// Downloading from any page. Rows change the instant you press the button (before the server answers), a toast
+// confirms with Undo, and the lists refresh so the real state takes over.
 interface Q {
   pending: Set<string>;
   queueTracks: (tracks: CatTrack[], what?: string) => Promise<QueueResult | null>;
@@ -32,11 +32,11 @@ export function QueueingProvider({ children }: { children: ReactNode }) {
     const dup = r.results.filter((x) => x.result === "already_queued").length;
     if (r.queued > 0) {
       toast.push({
-        kind: "ok", text: `Queued ${r.queued === 1 ? what : `${r.queued} tracks`}${inLib || dup ? ` · ${inLib + dup} skipped` : ""}`,
-        action: { label: "Undo", run: () => { post("/api/browse/undo", { item_ids: r.item_ids }).then(() => { refresh(); toast.push({ kind: "info", text: "Removed from the queue" }); }).catch((e) => toast.push({ kind: "err", text: errorText(e) })); } },
+        kind: "ok", text: `Downloading ${r.queued === 1 ? what : `${r.queued} songs`}${inLib || dup ? `. ${inLib + dup} skipped: yours or on the way already` : ""}`,
+        action: { label: "Undo", run: () => { post("/api/browse/undo", { item_ids: r.item_ids }).then(() => { refresh(); toast.push({ kind: "info", text: "Download cancelled" }); }).catch((e) => toast.push({ kind: "err", text: errorText(e) })); } },
       });
     } else {
-      toast.push({ kind: "info", text: inLib ? "Already in your library" : dup ? "Already queued" : "Nothing to queue" });
+      toast.push({ kind: "info", text: inLib ? "Already in your library" : dup ? "Already on its way" : "Nothing to download" });
     }
   }, [toast, refresh]);
 
@@ -45,17 +45,17 @@ export function QueueingProvider({ children }: { children: ReactNode }) {
     try {
       const r = await req();
       await finish(r, what);
-      await Promise.all(["activity", "queue", "inbox", "status", "browse", "playlist", "playlists"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
+      await Promise.all(["activity", "queue", "inbox", "status", "browse", "suggest", "playlist", "playlists"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
       return r;
     } catch (e) {
-      toast.push({ kind: "err", text: `Couldn't queue: ${errorText(e)}` });
+      toast.push({ kind: "err", text: `Couldn't download that: ${errorText(e)}` });
       return null;
     } finally {
       mark(ids, false);
     }
   }, [mark, finish, qc, toast]);
 
-  const queueTracks = useCallback((tracks: CatTrack[], what = "track") =>
+  const queueTracks = useCallback((tracks: CatTrack[], what = "1 song") =>
     run(tracks.map((t) => t.dz_id), what, async () => {
       const all: QueueResult = { ok: true, queued: 0, item_ids: [], results: [] };
       for (let i = 0; i < tracks.length; i += BATCH) {                  // a long album: the server takes 100 at a time

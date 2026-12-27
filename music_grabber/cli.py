@@ -22,7 +22,7 @@ playlist list|show|add|remove|enable|disable|queue-missing|mirror
 queue [list|history|show|add|retry|retry-failed|cancel|delete|clear-completed|priority]
 inbox [list|show|preview|choose|search|research|research-all|skip]
 settings [show|set|test-deezer|test-ntfy]
-users [list|add|passwd|role|delete]   accounts for the web UI (also the way back in after a lost password)
+users [list|add|passwd|2fa-off|role|delete]   accounts for the web UI (also the way back in after a lost password)
 keys [list|create|revoke]             API keys for other apps (scoped; the key is shown once)
 releases [list|refresh]   new releases from your artists (needs RELEASES_ENABLED)
 library list [QUERY]      the tracks the library index knows (what search marks as owned)
@@ -140,7 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     x = us.add("add")
     x.add_argument("username")
     x.add_argument("--role", default="user", choices=["user", "admin"])
-    for a in ("passwd", "delete"):
+    for a in ("passwd", "2fa-off", "delete"):
         us.add(a).add_argument("username")
     x = us.add("role")
     x.add_argument("username")
@@ -420,7 +420,8 @@ def _read_password(confirm=True) -> str:
 def _users(args, a, ops, emit):
     users = ops.users_list()["users"]
     if a == "list":
-        emit({"users": users}, _table(users, [("USER", "username"), ("ROLE", "role"), ("LAST LOGIN", "last_login")])
+        rows = [{**u, "two": "on" if u["two_factor"]["on"] else ""} for u in users]
+        emit({"users": users}, _table(rows, [("USER", "username"), ("ROLE", "role"), ("LAST LOGIN", "last_login"), ("TWO-STEP", "two")])
              if users else "No accounts yet: the web UI offers to create the first admin.")
         return
     if a == "add":
@@ -434,6 +435,9 @@ def _users(args, a, ops, emit):
     if a == "passwd":
         ops.users_update(uid, {"password": _read_password()})
         emit({"ok": True}, f"Password changed for '{match[0]['username']}'; they are signed out everywhere")
+    elif a == "2fa-off":
+        ops.users_update(uid, {"two_factor": False})
+        emit({"ok": True}, f"Two-step sign-in is off for '{match[0]['username']}': the password alone signs them in")
     elif a == "role":
         ops.users_update(uid, {"role": args.role})
         emit({"ok": True}, f"'{match[0]['username']}' is now {args.role}")

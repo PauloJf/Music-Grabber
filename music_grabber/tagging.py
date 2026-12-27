@@ -9,6 +9,7 @@ import ipaddress
 import logging
 import os
 import socket
+import time
 from urllib.parse import urljoin, urlsplit
 
 import mutagen
@@ -19,6 +20,7 @@ from mutagen.id3 import (APIC, ID3, ID3NoHeaderError, TALB, TCON, TDRC, TIT2, TP
 from mutagen.mp4 import MP4, MP4Cover
 
 from .text import split_genres
+from .urls import real_url
 
 log = logging.getLogger(__name__)
 
@@ -137,6 +139,15 @@ MAX_COVER_BYTES = 15 * 1024 * 1024
 MAX_COVER_REDIRECTS = 3
 
 
+MAX_COVER_SECONDS = 60
+
+
+def is_picture(data: bytes) -> bool:
+    """The bytes start like a JPEG, PNG, GIF or WebP. What a cover address answers ends up inside a music file."""
+    return data[:3] == b"\xff\xd8\xff" or data[:8] == b"\x89PNG\r\n\x1a\n" or data[:6] in (b"GIF87a", b"GIF89a") \
+        or (data[:4] == b"RIFF" and data[8:12] == b"WEBP")
+
+
 def _public_http_url(url: str) -> bool:
     """http(s) only, and the host must resolve to public addresses: a cover URL comes from a
     remote catalogue, so it must not be able to point the grabber at the LAN or localhost."""
@@ -155,20 +166,26 @@ def fetch_cover(url: str) -> bytes | None:
     if not url:
         return None
     try:
+        url, end = real_url(url), time.monotonic() + MAX_COVER_SECONDS
         for _ in range(MAX_COVER_REDIRECTS + 1):
             if not _public_http_url(url):
                 log.debug("Cover fetch refused (not a public http(s) URL): %s", url)
                 return None
             with requests.get(url, timeout=15, stream=True, allow_redirects=False) as resp:
                 if resp.is_redirect:
-                    url = urljoin(url, resp.headers.get("Location", ""))
+                    url = real_url(urljoin(url, resp.headers.get("Location", "")))
                     continue
                 resp.raise_for_status()
-                data = resp.raw.read(MAX_COVER_BYTES + 1, decode_content=True)
-                if len(data) > MAX_COVER_BYTES:
-                    log.debug("Cover fetch refused (over %d bytes): %s", MAX_COVER_BYTES, url)
+                data = bytearray()
+                for chunk in resp.iter_content(64 * 1024):
+                    data += chunk
+                    if len(data) > MAX_COVER_BYTES or time.monotonic() > end:
+                        log.debug("Cover fetch refused (too large or too slow): %s", url)
+                        return None
+                if not is_picture(bytes(data[:12])):
+                    log.debug("Cover fetch refused (not a picture): %s", url)
                     return None
-                return resize_cover(data)
+                return resize_cover(bytes(data))
         return None
     except Exception as exc:
         log.debug("Cover fetch failed (%s): %s", url, exc)

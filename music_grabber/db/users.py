@@ -63,6 +63,12 @@ class UsersMixin:
         with self._connect() as conn:
             return conn.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
 
+    def password_hash_of(self, user_id: int) -> str:
+        """An account's stored password hash, "" when there is no such account."""
+        with self._connect() as conn:
+            r = conn.execute("SELECT password_hash FROM users WHERE id=?", (user_id,)).fetchone()
+            return r[0] if r else ""
+
     def set_user_password(self, user_id: int, password_hash: str) -> None:
         with self._connect() as conn:
             conn.execute("UPDATE users SET password_hash=? WHERE id=?", (password_hash, user_id))
@@ -91,9 +97,65 @@ class UsersMixin:
             conn.execute("DELETE FROM artist_plays WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM song_suggestions WHERE user_id=?", (user_id,))
             conn.execute("DELETE FROM user_avatars WHERE user_id=?", (user_id,))
+            conn.execute("DELETE FROM user_totp WHERE user_id=?", (user_id,))
             cur = conn.execute("DELETE FROM users WHERE id=?", (user_id,))
             conn.commit()
             return cur.rowcount > 0
+
+    # ── two-step sign-in (totp.py) ────────────────────────────────────────────
+    def get_totp(self, user_id: int) -> Optional[dict]:
+        """``{secret, confirmed, last_step, recovery}`` or None. For checking a code only: never return the secret."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT secret, confirmed, last_step, recovery FROM user_totp WHERE user_id=?", (user_id,)).fetchone()
+        return {**dict(row), "recovery": json.loads(row["recovery"])} if row else None
+
+    def totp_users(self) -> set[int]:
+        with self._connect() as conn:
+            return {r[0] for r in conn.execute("SELECT user_id FROM user_totp WHERE confirmed=1")}
+
+    def start_totp(self, user_id: int, secret: str) -> bool:
+        """Keep a secret that waits for its first code. False when a confirmed one is in use."""
+        with self._connect() as conn:
+            cur = conn.execute("INSERT INTO user_totp (user_id, secret) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET "
+                               "secret=excluded.secret, last_step=-1, recovery='[]' WHERE confirmed=0", (user_id, secret))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def confirm_totp(self, user_id: int, secret: str, step: int, recovery: list[str]) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("UPDATE user_totp SET confirmed=1, last_step=?, recovery=? WHERE user_id=? AND secret=? AND confirmed=0",
+                               (step, json.dumps(recovery), user_id, secret))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def use_totp_step(self, user_id: int, secret: str, step: int) -> bool:
+        """Mark a code as used. False when it (or a later one) was already: of two sign-ins at once, one wins."""
+        with self._connect() as conn:
+            cur = conn.execute("UPDATE user_totp SET last_step=? WHERE user_id=? AND secret=? AND last_step<?", (step, user_id, secret, step))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def use_recovery_code(self, user_id: int, code_hash: str) -> bool:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT recovery FROM user_totp WHERE user_id=? AND confirmed=1", (user_id,)).fetchone()
+            left = json.loads(row[0]) if row else []
+            found = code_hash in left
+            if found:
+                left.remove(code_hash)
+                conn.execute("UPDATE user_totp SET recovery=? WHERE user_id=?", (json.dumps(left), user_id))
+            conn.commit()
+            return found
+
+    def set_recovery_codes(self, user_id: int, recovery: list[str]) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE user_totp SET recovery=? WHERE user_id=?", (json.dumps(recovery), user_id))
+            conn.commit()
+
+    def delete_totp(self, user_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM user_totp WHERE user_id=?", (user_id,))
+            conn.commit()
 
     # ── profile photos (small data: URLs, kept out of the users rows) ─────────
     def get_avatar(self, user_id: int) -> str:

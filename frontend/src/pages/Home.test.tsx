@@ -13,22 +13,25 @@ const artist = { dz_id: "20", name: "Dojja", image_url: "", fans: 1200, score: 3
 const gap = { dz_artist_id: "7", dz_album_id: "702", title: "Old Album", release_date: "2019-01-01", cover_url: "", artist_name: "Dua Lipa", track_count: 10, owned: 2, state: "partial" };
 const on = { enabled: true, gaps_enabled: true, artists_enabled: true, gaps: [gap], artists: [artist], status: { more_to_do: false } };
 
-describe("for you", () => {
+describe("home", () => {
   it("shows artists and gaps with why, and dismisses one", async () => {
     const calls = mockApi({ ...base, "GET /api/suggest": reply(on), "POST /api/suggest/artist/20/dismiss": { ok: true } });
     renderApp(<App />, { route: "/" });
     await screen.findByText("Dojja");
     expect(screen.getByText(/Because you have Dua Lipa and Prince/)).toBeTruthy();
-    expect(screen.getByText(/you have 2 of 10/)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "Not interested" })[0]);
+    expect(screen.getByRole("heading", { name: "Finish these albums" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: /2 of 10/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download what is missing of Old Album" }).textContent).toBe("8 missing");
+    fireEvent.click(screen.getByRole("button", { name: "More for Dojja" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Not interested" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/api/suggest/artist/20/dismiss")).toBe(true));
   });
 
   it("a switched-off part is not shown, and everything off says so", async () => {
     mockApi({ ...base, "GET /api/suggest": reply({ ...on, gaps_enabled: false, gaps: [] }) });
     renderApp(<App />, { route: "/" });
-    await screen.findByText("Artists you may like");
-    expect(screen.queryByText("Albums you're missing")).toBeNull();
+    await screen.findByText("Artists to try");
+    expect(screen.queryByText("Finish these albums")).toBeNull();
   });
 
   it("is the home page, with a preview of the new releases", async () => {
@@ -36,19 +39,19 @@ describe("for you", () => {
       "GET /api/releases": reply({ enabled: true, days: 90, releases: [{ dz_artist_id: "7", dz_album_id: "701", title: "New Album", kind: "album", release_date: "2026-10-18", cover_url: "", artist_name: "Dua Lipa" }], following: [], status: { more_to_do: false } }) });
     renderApp(<App />, { route: "/" });
     await screen.findByText("New Album");
-    expect(screen.getByRole("link", { name: "See all and manage" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "All new releases" })).toBeTruthy();
   });
 
-  it("falls back to Discover when the feature is off", async () => {
+  it("falls back to Search when the feature is off", async () => {
     mockApi({ ...base, "GET /api/suggest": reply({ ...on, enabled: false, gaps_enabled: false, artists_enabled: false, gaps: [], artists: [], status: null }) });
     renderApp(<App />, { route: "/" });
-    await screen.findByLabelText("Search music");
+    await screen.findByLabelText("Song, artist or album");
   });
 
   it("the old /for-you address lands on the home page", async () => {
     mockApi({ ...base, "GET /api/suggest": reply(on), "GET /api/releases": reply({ enabled: true, days: 90, releases: [], following: [], status: null }) });
     renderApp(<App />, { route: "/for-you" });
-    await screen.findByText("Artists you may like");
+    await screen.findByText("Artists to try");
   });
 });
 
@@ -66,10 +69,11 @@ describe("songs to try", () => {
     renderApp(<App />, { route: "/" });
     await screen.findByText("Because you play Bicep");
     expect(screen.getByText(/last 3 months on ListenBrainz, mostly Bicep, what you starred/)).toBeTruthy();
-    expect(screen.getByText("8 plays lately")).toBeTruthy();
+    expect(screen.getByText("You played them 8 times lately")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Preview Lydia" }));
     await waitFor(() => expect(play).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Not interested in Lydia" }));
+    fireEvent.click(screen.getByRole("button", { name: "More for Lydia" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Not interested" }));
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/suggest/song/62/dismiss")).toBe(true));
   });
@@ -108,27 +112,27 @@ describe("settings switches", () => {
 
 describe("the menu", () => {
   const on2 = { ...STATUS, releases_enabled: true };
-  it("has For you first while the feature is on, and Settings in the header, not the tab bar", async () => {
+  it("has the same four places everywhere, and Settings apart from them", async () => {
     mockApi({ ...base, "GET /api/status": on2, "GET /api/suggest": reply(on), "GET /api/releases": reply({ enabled: true, days: 90, releases: [], following: [], status: null }) });
     renderApp(<App />, { route: "/discover" });
-    await screen.findByLabelText("Search music");
-    await waitFor(() => expect(within(screen.getAllByRole("navigation", { name: "Main" })[0]).queryByText("For you")).not.toBeNull());
+    await screen.findByLabelText("Song, artist or album");
+    await waitFor(() => expect(within(screen.getAllByRole("navigation", { name: "Main" })[0]).queryByText("Home")).not.toBeNull());
     const main = screen.getAllByRole("navigation", { name: "Main" });
     for (const nav of main) {
       const names = Array.from(nav.querySelectorAll("a")).map((a) => a.textContent);
-      expect(names[0]).toBe("For you");
-      expect(names).toContain("Discover");
+      expect(names[0]).toBe("Home");
+      expect(names).toContain("Search");
       expect(names).not.toContain("Settings");
     }
     expect(screen.getByRole("link", { name: "Settings" }).getAttribute("href")).toBe("/settings");
   });
 
-  it("hides For you while the feature is off", async () => {
+  it("hides Home while the feature is off", async () => {
     mockApi({ ...base });
     renderApp(<App />, { route: "/discover" });
-    await screen.findByLabelText("Search music");
-    await waitFor(() => expect(screen.getAllByRole("navigation", { name: "Main" })[0].textContent).toContain("Queue"));
-    for (const nav of screen.getAllByRole("navigation", { name: "Main" })) expect(within(nav).queryByText("For you")).toBeNull();
+    await screen.findByLabelText("Song, artist or album");
+    await waitFor(() => expect(screen.getAllByRole("navigation", { name: "Main" })[0].textContent).toContain("Downloads"));
+    for (const nav of screen.getAllByRole("navigation", { name: "Main" })) expect(within(nav).queryByText("Home")).toBeNull();
   });
 });
 
@@ -149,10 +153,9 @@ describe("tile previews", () => {
     renderApp(<App />, { route: "/" });
     await screen.findByText("Dojja");
     expect(calls.some((c) => c.path.startsWith("/api/browse/"))).toBe(false);
-    const buttons = screen.getAllByRole("button", { name: /^Preview/ });
-    fireEvent.click(buttons[0]);                                             // the artist
+    fireEvent.click(screen.getByRole("button", { name: "Preview Dojja" }));
     await waitFor(() => expect(srcs).toContain("https://cdn/a.mp3"));
-    fireEvent.click(screen.getAllByRole("button", { name: /Preview album/ })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Preview Old Album" }));
     await waitFor(() => expect(srcs).toContain("https://cdn/b.mp3"));
     expect(play).toHaveBeenCalledTimes(2);
   });
@@ -162,7 +165,7 @@ describe("tile previews", () => {
     mockApi({ ...base, "GET /api/suggest": reply(on), "GET /api/releases": reply({ enabled: false, days: 90, releases: [], following: [], status: null }),
       "GET /api/browse/artist/20": { artist: {}, top: [trk("1", "")], albums: [], related: [] } });
     renderApp(<App />, { route: "/" });
-    fireEvent.click((await screen.findAllByRole("button", { name: "Preview artist" }))[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview Dojja" }));
     await screen.findByText("No preview on Deezer for this one, so it probably can't be downloaded from there");
   });
 });

@@ -3,7 +3,8 @@
 from datetime import datetime, timezone
 from typing import Optional
 
-from ..text import normalize_artist, normalize_title
+from ..matching import two_places
+from ..text import normalize_artist, title_key
 from .constants import GRAB_NONTERMINAL, GRAB_TERMINAL
 
 # Columns update_grab may set (keyword names become SQL identifiers, so they are checked).
@@ -72,6 +73,8 @@ class QueueMixin:
                          "cover_url, status, priority, created_at, updated_at, requested_by, source_ref, requested_for, "
                          "dz_track_id, genre")
     _GRAB_INSERT_MARKS = ",".join("?" * 21)
+    MAX_TEXT = 500                                     # of a title, an artist... (every one is normalised again and again)
+    _WHOLE = ("cover_url", "source_ref")
 
     def find_request(self, requested_by: str, source_ref: str) -> Optional[dict]:
         """The newest queue item an integration filed under this ``source_ref``."""
@@ -83,27 +86,34 @@ class QueueMixin:
     def find_inflight(self, meta: dict) -> Optional[dict]:
         """The non-terminal queue item ``enqueue_grab`` would dedupe ``meta`` against, if any:
         same ``spotify_track_id``, else the same normalized (title, artist)."""
-        placeholders = ",".join("?" * len(GRAB_NONTERMINAL))
         with self._connect() as conn:
-            sid = meta.get("spotify_track_id")
-            if sid:
-                row = conn.execute(f"SELECT * FROM grab_queue WHERE spotify_track_id = ? "
-                                   f"AND status IN ({placeholders}) ORDER BY id LIMIT 1",
-                                   (sid, *GRAB_NONTERMINAL)).fetchone()
-                if row:
-                    return dict(row)
-            row = self._inflight_by_name(conn, meta)
+            row = self._inflight(conn, meta)
         return dict(row) if row else None
+
+    def _inflight(self, conn, meta: dict):
+        sid = meta.get("spotify_track_id")
+        row = sid and conn.execute(f"SELECT * FROM grab_queue WHERE spotify_track_id = ? "
+                                   f"AND status IN ({','.join('?' * len(GRAB_NONTERMINAL))}) ORDER BY id LIMIT 1",
+                                   (sid, *GRAB_NONTERMINAL)).fetchone()
+        return row or self._inflight_by_name(conn, meta)
 
     @staticmethod
     def _inflight_by_name(conn, meta: dict):
-        """The oldest non-terminal item with the same normalized (title, artist), if any."""
-        key = (normalize_title(meta.get("title")), normalize_artist(meta.get("artist")))
+        """The oldest non-terminal item with the same normalized (title, artist), if any. Two songs of one album that
+        share a title ("Interlude") are two songs, and so are two Spotify tracks of clearly different lengths (the radio
+        edit and the long one)."""
+        key = (title_key(meta.get("title")), normalize_artist(meta.get("artist")))
         if key == ("", ""):
             return None
+        sid, ms = meta.get("spotify_track_id"), meta.get("duration_ms")
+
+        def another(r) -> bool:
+            return two_places(meta, dict(r)) or bool(sid and r["spotify_track_id"] and ms and r["duration_ms"]
+                                                     and abs(ms - r["duration_ms"]) > 10_000)
         rows = conn.execute(f"SELECT * FROM grab_queue WHERE status IN ({','.join('?' * len(GRAB_NONTERMINAL))}) ORDER BY id",
                             GRAB_NONTERMINAL)
-        return next((r for r in rows if (normalize_title(r["title"]), normalize_artist(r["artist"])) == key), None)
+        return next((r for r in rows if (title_key(r["title"]), normalize_artist(r["artist"])) == key
+                     and not another(r)), None)
 
     def get_grab_items(self, ids: list[int]) -> list[dict]:
         """Several queue items by id, in id order (missing ids are left out)."""
@@ -118,13 +128,11 @@ class QueueMixin:
         """Insert a pending grab_queue item unless a non-terminal one already exists
         for this track. Returns the new id, or None if skipped.
 
-        Dedupe key: ``spotify_track_id`` when present (atomic
-        ``INSERT ... SELECT ... WHERE NOT EXISTS`` so concurrent callers can't both
-        pass a check-then-insert). For tracks with NO spotify id (a Navidrome
-        playlist's missing track, a Deezer suggestion), fall back to a normalized
-        ``(title, artist)`` guard against the non-terminal queue — so every caller is
-        deduped, not just the Spotify ones. Both dedupes are non-terminal-only: a
-        re-grab after a terminal state (done/failed/skipped) is always allowed."""
+        Dedupe: the same ``spotify_track_id`` or normalized ``(title, artist)`` in
+        the non-terminal queue (``find_inflight``), looked up and inserted in one write
+        transaction so concurrent callers can't both pass the check. A re-grab after a
+        terminal state (done/failed/skipped) is always allowed."""
+        meta = {k: v[:self.MAX_TEXT] if isinstance(v, str) and k not in self._WHOLE else v for k, v in meta.items()}
         sid = meta.get("spotify_track_id")
         now = datetime.now(timezone.utc).isoformat()
         vals = (meta.get("playlist_track_id"), sid, meta.get("title"), meta.get("artist"),
@@ -134,23 +142,12 @@ class QueueMixin:
                 meta.get("priority", 0), now, now, meta.get("requested_by"), meta.get("source_ref"),
                 meta.get("requested_for"), str(meta.get("dz_track_id") or "") or None, meta.get("genre") or None)
         with self._connect() as conn:
-            if sid:
-                placeholders = ",".join("?" * len(GRAB_NONTERMINAL))
-                cur = conn.execute(
-                    f"INSERT INTO grab_queue ({self._GRAB_INSERT_COLS}) "
-                    f"SELECT {self._GRAB_INSERT_MARKS} "
-                    f"WHERE NOT EXISTS (SELECT 1 FROM grab_queue "
-                    f"WHERE spotify_track_id = ? AND status IN ({placeholders}))",
-                    (*vals, sid, *GRAB_NONTERMINAL),
-                )
-                if cur.rowcount == 0:
-                    return None
-            else:
-                if self._inflight_by_name(conn, meta):
-                    return None
-                cur = conn.execute(
-                    f"INSERT INTO grab_queue ({self._GRAB_INSERT_COLS}) "
-                    f"VALUES ({self._GRAB_INSERT_MARKS})", vals)
+            conn.execute("BEGIN IMMEDIATE")
+            if self._inflight(conn, meta):
+                conn.rollback()
+                return None
+            cur = conn.execute(f"INSERT INTO grab_queue ({self._GRAB_INSERT_COLS}) "
+                               f"VALUES ({self._GRAB_INSERT_MARKS})", vals)
             item_id = cur.lastrowid
             self._append_event(conn, item_id, "enqueued", meta.get("title", ""), now)
             conn.commit()
@@ -333,7 +330,8 @@ class QueueMixin:
         """Just what tells whether a track is queued already, for every item, in ``get_queue``'s order."""
         with self._connect() as conn:
             return [dict(r) for r in conn.execute(
-                "SELECT id, title, artist, status, progress, error FROM grab_queue ORDER BY priority DESC, id DESC")]
+                "SELECT id, title, artist, album, track_no, disc_no, duration_ms, dz_track_id, final_path, status, progress, error "
+                "FROM grab_queue ORDER BY priority DESC, id DESC")]
 
     def requeue_grabs(self, status: str, detail: str, **fields) -> int:
         """Put every item in ``status`` back in line, setting ``fields`` on each, in one transaction. Returns how many."""

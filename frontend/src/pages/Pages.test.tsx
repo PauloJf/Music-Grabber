@@ -1,10 +1,10 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Inbox from "./Inbox";
-import Owned from "./Owned";
 import Playlists from "./Playlists";
 import Queue from "./Queue";
 import Settings from "./Settings";
+import Songs from "./Songs";
 import { ACTIVITY, SETTINGS, STATUS, mockApi, renderApp } from "../test-utils";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -13,7 +13,7 @@ const base = { "GET /api/activity": ACTIVITY, "GET /api/status": STATUS };
 const qi = (id: number, status: string, extra: object = {}) => ({ id, status, title: `Song ${id}`, artist: "Band", album: "LP", duration_ms: 1000, isrc: null,
   provider: "deezer", progress: 0.4, priority: 0, note: null, error: null, final_path: null, updated_at: new Date().toISOString(), ...extra });
 
-describe("inbox", () => {
+describe("to review", () => {
   const item = { ...qi(7, "awaiting_user", { title: "Houdini", note: "best 0.72 below auto-accept" }), candidates: [
     { id: 40, queue_item_id: 7, provider: "deezer", title: "Houdini", artist: "Band", album: "LP", duration_ms: 185000, quality: "MP3_128", score: 0.72, rank: 0 },
     { id: 41, queue_item_id: 7, provider: "ytdlp", title: "Houdini (Live)", artist: "Band", album: "", duration_ms: 240000, quality: "", score: 0.4, rank: 1 }] };
@@ -21,9 +21,9 @@ describe("inbox", () => {
   it("lists candidates with scores and chooses one, confirming with a toast", async () => {
     const calls = mockApi({ ...base, "GET /api/inbox": { items: [item] }, "POST /api/inbox/7/choose": { ok: true } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
+    await screen.findByRole("heading", { name: "Houdini" });
     expect(screen.getByText("best 0.72 below auto-accept")).toBeTruthy();
-    fireEvent.click(screen.getAllByRole("button", { name: "Download this" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Download Houdini (Live) by Band" }));
     await screen.findByText(/downloading your choice/i);
     expect(calls.find((c) => c.path === "/api/inbox/7/choose")?.body).toEqual({ candidate_id: 41 });
   });
@@ -34,12 +34,12 @@ describe("inbox", () => {
     const calls = mockApi({ ...base, "GET /api/inbox": { items: [{ ...item, isrc: "ISRC1" }] },
       "GET /api/inbox/7/preview": { url: "https://cdn.dzcdn.net/p.mp3", open_url: "", reason: "" } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
+    await screen.findByRole("heading", { name: "Houdini" });
     expect(calls.some((c) => c.path.includes("/preview"))).toBe(false);                    // nothing fetched until you press play
-    fireEvent.click(screen.getByRole("button", { name: "Preview Band – Houdini" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview Houdini by Band" }));
     await waitFor(() => expect(play).toHaveBeenCalled());
     expect(calls.find((c) => c.path.includes("/preview"))?.path).toBe("/api/inbox/7/preview?candidate=40");
-    await screen.findByRole("button", { name: "Pause Band – Houdini" });
+    await screen.findByRole("button", { name: "Stop Houdini by Band" });
     fireEvent.click(screen.getByRole("button", { name: /preview the original houdini/i }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/inbox/7/preview")).toBe(true));
   });
@@ -53,9 +53,9 @@ describe("inbox", () => {
     mockApi({ ...base, "GET /api/inbox": { items: [yt] },
       "GET /api/inbox/7/preview": { url: "/api/clips/0123456789abcdef.mp3?exp=1&sig=s", clip: "0123456789abcdef.mp3", open_url: "https://music.youtube.com/watch?v=x", reason: "" } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
-    expect(screen.queryByRole("link", { name: /listen/i })).toBeNull();               // a ▶ first, not a link
-    fireEvent.click(screen.getByRole("button", { name: "Preview Band – Houdini (Live)" }));
+    await screen.findByRole("heading", { name: "Houdini" });
+    expect(screen.queryByRole("link", { name: /^Open .* to listen/ })).toBeNull();               // play first, not a link
+    fireEvent.click(screen.getByRole("button", { name: "Preview Houdini (Live) by Band" }));
     await waitFor(() => expect(play).toHaveBeenCalled());
     expect(src).toBe("/api/clips/0123456789abcdef.mp3?exp=1&sig=s");
   });
@@ -64,9 +64,9 @@ describe("inbox", () => {
     mockApi({ ...base, "GET /api/inbox": { items: [yt] },
       "GET /api/inbox/7/preview": { url: "", clip: "", open_url: "https://music.youtube.com/watch?v=x", reason: "couldn't make a preview (could not fetch the audio from YouTube); open it to listen" } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview Band – Houdini (Live)" }));
-    const link = (await screen.findByRole("link", { name: /listen/i })) as HTMLAnchorElement;
+    await screen.findByRole("heading", { name: "Houdini" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Houdini (Live) by Band" }));
+    const link = (await screen.findByRole("link", { name: /^Open .* to listen/ })) as HTMLAnchorElement;
     expect(link.href).toBe("https://music.youtube.com/watch?v=x");
     expect(link.target).toBe("_blank");
     expect(link.rel).toContain("noopener");
@@ -76,40 +76,39 @@ describe("inbox", () => {
   it("also falls back to the link when the preview request itself fails", async () => {
     mockApi({ ...base, "GET /api/inbox": { items: [yt] }, "GET /api/inbox/7/preview": { status: 500, body: { error: "boom", message: "boom" } } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview Band – Houdini (Live)" }));
-    await screen.findByRole("link", { name: /listen/i });
+    await screen.findByRole("heading", { name: "Houdini" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Houdini (Live) by Band" }));
+    await screen.findByRole("link", { name: /^Open .* to listen/ });
   });
 
   it("says so when there is no preview", async () => {
     mockApi({ ...base, "GET /api/inbox": { items: [item] }, "GET /api/inbox/7/preview": { url: "", open_url: "", reason: "Deezer has no preview for this track" } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
-    fireEvent.click(screen.getByRole("button", { name: "Preview Band – Houdini" }));
+    await screen.findByRole("heading", { name: "Houdini" });
+    fireEvent.click(screen.getByRole("button", { name: "Preview Houdini by Band" }));
     await screen.findByText("Deezer has no preview for this track");
   });
 
   it("searches with a trimmed query, skips, and shows the empty state", async () => {
     const calls = mockApi({ ...base, "GET /api/inbox": { items: [item] }, "POST /api/inbox/7/search": { ok: true }, "POST /api/inbox/7/skip": { ok: true } });
     renderApp(<Inbox />);
-    await screen.findByRole("heading", { name: "Band – Houdini" });
-    expect((screen.getByRole("button", { name: "Search" }) as HTMLButtonElement).disabled).toBe(true);
+    await screen.findByRole("heading", { name: "Houdini" });
     fireEvent.change(screen.getByLabelText(/search again for/i), { target: { value: "  band houdini  " } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search again" }));
     await waitFor(() => expect(calls.find((c) => c.path === "/api/inbox/7/search")?.body).toEqual({ query: "band houdini" }));
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     await screen.findByText("Skipped");
   });
 
-  it("empty inbox, and a refused action shows the reason", async () => {
+  it("nothing to review, and a refused action shows the reason", async () => {
     mockApi({ ...base, "GET /api/inbox": { items: [] } });
     renderApp(<Inbox />);
-    await screen.findByText(/nothing needs your attention/i);
+    await screen.findByText(/nothing to review/i);
     vi.unstubAllGlobals();
     mockApi({ ...base, "GET /api/inbox": { items: [item] }, "POST /api/inbox/7/choose": { status: 400, body: { error: "not_awaiting", message: "item is pending" } } });
     renderApp(<Inbox />);
-    fireEvent.click((await screen.findAllByRole("button", { name: "Download this" }))[0]);
-    await screen.findByText("item is pending");
+    fireEvent.click(await screen.findByRole("button", { name: "Download Houdini by Band" }));
+    await screen.findByText("Item is pending");
   });
 });
 
@@ -117,28 +116,29 @@ describe("queue", () => {
   const LIST = { items: [qi(1, "downloading"), qi(2, "failed", { error: "all downloads failed" }), qi(3, "awaiting_user"), qi(4, "pending")] };
   const HIST = { items: [qi(5, "done", { final_path: "/music/a.mp3" })] };
 
-  it("groups work into Now, Up next, Failed and Finished, and points to the inbox", async () => {
+  it("groups work into Downloading, Waiting, Failed and Finished, and points to what needs a review", async () => {
     mockApi({ ...base, "GET /api/queue": LIST, "GET /api/queue/history": HIST });
     renderApp(<Queue />);
     await screen.findByText("Song 1");
-    for (const h of ["Now", "Up next", "Failed", "Finished"]) expect(screen.getByRole("heading", { name: new RegExp(`^${h}`) })).toBeTruthy();
-    expect(screen.getByText("45%".replace("45", "40"))).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open inbox" })).toBeTruthy();
-    expect(screen.queryByText("Song 3")).toBeNull();                       // awaiting_user lives in the inbox
+    for (const h of ["Downloading", "Waiting", "Failed", "Finished"]) expect(screen.getByRole("heading", { name: new RegExp(`^${h}`) })).toBeTruthy();
+    expect(screen.getByText("40%")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /to review/i }).getAttribute("href")).toBe("/inbox");
+    expect(screen.queryByText("Song 3")).toBeNull();                       // awaiting_user is under To review
   });
 
   it("retry, cancel, front-of-queue and clear all give feedback", async () => {
     const calls = mockApi({ ...base, "GET /api/queue": LIST, "GET /api/queue/history": HIST, "POST /api/queue/2/retry": { ok: true },
       "POST /api/queue/1/cancel": { ok: true }, "POST /api/queue/4/priority": { ok: true }, "POST /api/queue/clear-completed": { ok: true } });
     renderApp(<Queue />);
-    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-    await screen.findByText("Trying again");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await screen.findByText("Cancelled");
-    fireEvent.click(screen.getByRole("button", { name: /move song 4 to the front/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try Song 2 again" }));
+    await screen.findByText("Trying Song 2 again");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel Song 1" }));
+    await screen.findByText("Cancelled Song 1");
+    fireEvent.click(screen.getByRole("button", { name: "More for Song 4" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download first" }));
     await waitFor(() => expect(calls.find((c) => c.path === "/api/queue/4/priority")?.body).toEqual({ priority: "front" }));
-    fireEvent.click(screen.getByRole("button", { name: "Clear completed" }));
-    await screen.findByText("Cleared");
+    fireEvent.click(screen.getByRole("button", { name: "Clear list" }));
+    await screen.findByText("List cleared");
   });
 
   it("lists what waits in the order it will run, and undoes a cancel", async () => {
@@ -152,43 +152,46 @@ describe("queue", () => {
     await waitFor(() => expect(calls.some((c) => c.path === "/api/queue/8/retry")).toBe(true));
     vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Cancel all" }));
-    await screen.findByText("Cancelled 3 waiting");
+    await screen.findByText("Cancelled 3 downloads");
   });
 
   it("a wrong song can be sent back to choose another version", async () => {
     const calls = mockApi({ ...base, "GET /api/queue": { items: [] }, "GET /api/queue/history": HIST, "POST /api/queue/5/rematch": { ok: true } });
     renderApp(<Queue />);
-    fireEvent.click(await screen.findByRole("button", { name: /another version of song 5/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "More for Song 5" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /choose another version/i }));
     await waitFor(() => expect(calls.some((c) => c.path === "/api/queue/5/rematch")).toBe(true));
   });
 
-  it("expanding an item shows its events and error; an empty queue links to Discover", async () => {
+  it("Details shows its events and error; an empty list leads to Search", async () => {
     mockApi({ ...base, "GET /api/queue": { items: [qi(2, "failed", { error: "boom" })] }, "GET /api/queue/history": { items: [] },
       "GET /api/queue/2": { item: qi(2, "failed", { error: "boom" }), candidates: [], events: [{ id: 1, event: "failed", detail: "boom", created_at: "2026-01-01T10:00:09" }] } });
     renderApp(<Queue />);
-    fireEvent.click(await screen.findByRole("button", { name: "Song 2" }));
-    await screen.findByText(/failed · boom/);
+    fireEvent.click(await screen.findByRole("button", { name: "More for Song 2" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Details" }));
+    await screen.findByText(/failed: boom/);
     vi.unstubAllGlobals();
     mockApi({ ...base, "GET /api/queue": { items: [] }, "GET /api/queue/history": { items: [] } });
     renderApp(<Queue />);
-    await screen.findByText(/the queue is empty/i);
+    await screen.findByText(/no downloads yet/i);
   });
 });
 
-describe("library", () => {
+describe("spotify playlists", () => {
   const pl = (id: number) => ({ id, spotify_id: `PL${id}`, name: "Road Trip", enabled: 1, image_url: null, track_count: 10, last_synced_at: null,
     have_count: 6, missing_count: 3, queued_count: 1, new_count: 2, removed_count: 0 });
-  it("shows coverage, queues the missing ones, and confirms before removing", async () => {
+  const pick = (what: string) => { fireEvent.click(screen.getByRole("button", { name: "More for Road Trip" })); fireEvent.click(screen.getByRole("menuitem", { name: what })); };
+  it("shows how much is yours, downloads the missing ones, and confirms before removing", async () => {
     const calls = mockApi({ ...base, "GET /api/playlists": { playlists: [pl(1)] }, "POST /api/playlists/1/enqueue-missing": { ok: true, enqueued: 3 }, "DELETE /api/playlists/1": { ok: true } });
     renderApp(<Playlists />);
     await screen.findByText("Road Trip");
-    expect(screen.getByText("6 have")).toBeTruthy(); expect(screen.getByText("3 missing")).toBeTruthy(); expect(screen.getByText("2 new")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Queue missing" }));
-    await screen.findByText("Queued 3 missing tracks");
+    expect(screen.getByText("6 of 10 songs")).toBeTruthy(); expect(screen.getByText("1 on the way")).toBeTruthy(); expect(screen.getByText("2 new")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Download the 3 missing songs of Road Trip" }));
+    await screen.findByText("Downloading 3 missing songs");
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    pick("Remove from this list");
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    pick("Remove from this list");
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
     expect(confirm).toHaveBeenCalledTimes(2);
   });
@@ -197,10 +200,10 @@ describe("library", () => {
     const mirror = { enabled: true, state: "ok", name: "Spotify: Road Trip", matched: 5, unresolved: 2, synced_at: null, note: "", error: "" };
     const calls = mockApi({ ...base, "GET /api/playlists": { playlists: [{ ...pl(1), mirror }] }, "POST /api/playlists/1/mirror": { ok: true } });
     renderApp(<Playlists />);
-    await screen.findByText("5 tracks, 2 not in Navidrome yet");
-    fireEvent.click(screen.getByRole("button", { name: "Mirror now" }));
+    await screen.findByText(/up to date, 5 songs \(2 not in Navidrome yet\)/);
+    pick("Copy to Navidrome now");
     await waitFor(() => expect(calls.find((c) => c.path === "/api/playlists/1/mirror")?.body).toEqual({ action: "now" }));
-    fireEvent.click(screen.getByLabelText("Mirror Road Trip to Navidrome"));
+    pick("Stop copying to Navidrome");
     await waitFor(() => expect(calls.filter((c) => c.path === "/api/playlists/1/mirror").pop()?.body).toEqual({ action: "off" }));
   });
 
@@ -214,7 +217,7 @@ describe("library", () => {
   it("adds a playlist and says when Spotify isn't connected", async () => {
     const calls = mockApi({ ...base, "GET /api/playlists": { playlists: [] }, "POST /api/playlists": { ok: true, connected: false } });
     renderApp(<Playlists />);
-    fireEvent.change(await screen.findByLabelText(/spotify playlist url/i), { target: { value: " https://open.spotify.com/playlist/A " } });
+    fireEvent.change(await screen.findByLabelText(/spotify playlist link/i), { target: { value: " https://open.spotify.com/playlist/A " } });
     fireEvent.click(screen.getByRole("button", { name: /watch playlist/i }));
     await screen.findByText(/connect spotify to sync it/i);
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/playlists")?.body).toEqual({ value: "https://open.spotify.com/playlist/A" });
@@ -235,7 +238,7 @@ describe("settings", () => {
     const calls = mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings": { ok: true, applied: ["output_format"], restart_required: [] } });
     renderApp(<Settings />);
     await screen.findByText(/dua lipa\/future nostalgia\/05 - levitating\.mp3/i);
-    expect(screen.getByText("All saved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     fireEvent.change(screen.getByLabelText(/output format/i), { target: { value: "flac" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await screen.findByText("Saved and applied");
@@ -256,7 +259,7 @@ describe("settings", () => {
   it("numbers that didn't change aren't sent, and validation errors are shown", async () => {
     mockApi({ ...base, "GET /api/settings": SETTINGS, "POST /api/settings": { status: 400, body: { error: "invalid_setting", message: "ask_threshold cannot be above auto_accept_threshold" } } });
     renderApp(<Settings />);
-    await screen.findByText("All saved");
+    await screen.findByLabelText(/output format/i);
     fireEvent.change(screen.getByLabelText(/^ask below/i), { target: { value: "0.95" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await screen.findByText(/cannot be above/i);
@@ -271,7 +274,7 @@ describe("settings", () => {
     fireEvent.focus(secret);
     fireEvent.blur(secret);                                                   // clicked in and out: unchanged
     expect((secret as HTMLInputElement).value).toBe("********");
-    expect(screen.getByText("All saved")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Spotify client ID"), { target: { value: "new-app" } });
     fireEvent.focus(secret);
     fireEvent.change(secret, { target: { value: "new-secret" } });
@@ -331,9 +334,10 @@ describe("settings", () => {
   });
 });
 
-describe("owned tracks", () => {
+describe("your songs", () => {
   const track = (i: number) => ({ path: `Band/LP/${i}.mp3`, title: `Owned ${i}`, artist: "Band", album: "LP", album_artist: "Band", duration_ms: 185000, year: 2020 });
 
+  const openRelated = () => { fireEvent.click(screen.getByRole("button", { name: "More for Owned 1" })); fireEvent.click(screen.getByRole("menuitem", { name: "Related music" })); };
   it("lists the library, filters with a typed query and loads the next page", async () => {
     const calls = mockApi({
       ...base,
@@ -344,13 +348,13 @@ describe("owned tracks", () => {
         return { tracks: offset ? [track(101)] : [track(1), track(2)], total: 3, limit: 100, offset, q: "", index: "filesystem" };
       },
     });
-    renderApp(<Owned />);
+    renderApp(<Songs />);
     await screen.findByText("Owned 1");
-    expect(screen.getByText("2 of 3")).toBeTruthy();
+    expect(screen.getByText("3 songs")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /show 1 more/i }));
     await screen.findByText("Owned 101");
     expect(calls.some((c) => c.path.includes("offset=2"))).toBe(true);
-    fireEvent.change(screen.getByLabelText("Filter owned tracks"), { target: { value: " nine " } });
+    fireEvent.change(screen.getByLabelText("Find a song you have"), { target: { value: " nine " } });
     await screen.findByText("Owned 9", {}, { timeout: 2000 });
     expect(calls.some((c) => c.path.includes("q=nine"))).toBe(true);
   });
@@ -362,16 +366,17 @@ describe("owned tracks", () => {
       "GET /api/library/related": { found: true, matched_by: "isrc", artist: { dz_id: "7", name: "Band" }, album: { dz_id: "55", title: "LP" },
         track: { dz_id: "101", title: "Owned 1" }, related: [{ dz_id: "20", name: "Dojja", image_url: "", fans: 5 }] },
     });
-    renderApp(<Owned />);
+    renderApp(<Songs />);
     await screen.findByText("Owned 1");
     expect(calls.some((c) => c.path.startsWith("/api/library/related"))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Related to Owned 1" }));
+    openRelated();
     await screen.findByText("Dojja");
-    expect(screen.getByRole("link", { name: "Artist: Band" }).getAttribute("href")).toBe("/artist/7");
-    expect(screen.getByRole("link", { name: "Album: LP" }).getAttribute("href")).toBe("/album/55");
-    expect(screen.getByRole("link", { name: "Track on Deezer" }).getAttribute("href")).toBe("https://www.deezer.com/track/101");
-    expect(screen.getByRole("link", { name: "Band" }).getAttribute("href")).toBe("/library/artists/Band");            // the local pages
-    expect(screen.getByRole("link", { name: "LP" }).getAttribute("href")).toBe("/library/albums/Band/LP");
+    expect(screen.getByRole("link", { name: "Everything by Band" }).getAttribute("href")).toBe("/artist/7");
+    expect(screen.getByRole("link", { name: "The whole of LP" }).getAttribute("href")).toBe("/album/55");
+    expect(screen.getByRole("link", { name: "Open on Deezer" }).getAttribute("href")).toBe("https://www.deezer.com/track/101");
+    fireEvent.click(screen.getByRole("button", { name: "More for Owned 2" }));                                       // the pages in your library
+    expect(screen.getByRole("menuitem", { name: "Go to artist" }).getAttribute("href")).toBe("/library/artists/Band");
+    expect(screen.getByRole("menuitem", { name: "Go to album" }).getAttribute("href")).toBe("/library/albums/Band/LP");
     expect(calls.filter((c) => c.path.startsWith("/api/library/related"))).toHaveLength(1);
     expect(decodeURIComponent(calls.find((c) => c.path.startsWith("/api/library/related"))!.path)).toContain("path=Band/LP/1.mp3");
   });
@@ -382,14 +387,15 @@ describe("owned tracks", () => {
       "GET /api/library": { tracks: [track(1)], total: 1, limit: 100, offset: 0, q: "", index: "filesystem" },
       "GET /api/library/related": { found: false, matched_by: null, artist: null, album: null, track: null, related: [] },
     });
-    renderApp(<Owned />);
-    fireEvent.click(await screen.findByRole("button", { name: "Related to Owned 1" }));
-    await screen.findByText(/can't find this artist with certainty/i);
+    renderApp(<Songs />);
+    await screen.findByText("Owned 1");
+    openRelated();
+    await screen.findByText(/can't find this artist in the catalogue with certainty/i);
   });
 
   it("explains an empty index", async () => {
     mockApi({ ...base, "GET /api/library": { tracks: [], total: 0, limit: 100, offset: 0, q: "", index: "filesystem" } });
-    renderApp(<Owned />);
-    await screen.findByText(/library index is empty/i);
+    renderApp(<Songs />);
+    await screen.findByText(/your library is empty/i);
   });
 });

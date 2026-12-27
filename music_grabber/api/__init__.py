@@ -11,6 +11,7 @@ package imports Flask, so the engine and the CLI stay light.
 
 import gzip
 import hmac
+import json
 import logging
 import os
 import threading
@@ -28,8 +29,12 @@ from ..preview_clips import signed_query, valid_signature
 log = logging.getLogger(__name__)
 
 MIN_TOKEN_LENGTH = 16
-THREADS = 16                    # waitress worker threads; they sleep unless something is slow
+THREADS = 24                    # waitress worker threads; they sleep unless something is slow
 MAX_RELAYS = 10                 # audio streams and downloads passed through at once
+MAX_ACCOUNT_RELAYS = 4          # ... of them for one account
+MAX_ACCOUNT_REQUESTS = 12       # requests of one account answered at once: its own slow server must not hold every thread
+MAX_ACCOUNT_COVERS = 6          # pictures fetched at once from one account's music server; the rest wait their turn
+COVER_WAIT = 5                  # seconds
 GZIP_MIN = 1024                 # smaller answers are not worth compressing
 GZIP_TYPES = {"application/json", "text/html", "text/css", "text/javascript", "application/javascript", "image/svg+xml",
               "application/manifest+json"}
@@ -43,6 +48,27 @@ ADMIN_WRITE_PREFIXES = ("/api/mirror", "/api/ledger", "/api/releases/refresh")
 INTEGRATION_USER = -1
 AUTH_MAX_FAILURES = 10
 AUTH_WINDOW_SECONDS = 60
+CODE_WINDOW_SECONDS = 900          # wrong two-step codes, per account from any address: six digits are few
+
+
+class Places:
+    """How many things each account may have going on at once."""
+
+    def __init__(self, each: int):
+        self.each, self._n, self._cond = each, {}, threading.Condition()
+
+    def take(self, who, wait: float = 0) -> bool:
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._n.get(who, 0) < self.each, wait):
+                return False
+            self._n[who] = self._n.get(who, 0) + 1
+            return True
+
+    def leave(self, who) -> None:
+        with self._cond:
+            self._n[who] -= 1
+            if not self._n[who]: del self._n[who]
+            self._cond.notify_all()
 
 
 class AuthThrottle:
@@ -118,10 +144,12 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     stream_secret = hmac.new(token.encode(), b"music-grabber-player-streams", "sha256").digest()
     open_paths = {"/healthz", "/callback", "/api/auth/state", "/api/auth/login", "/api/auth/setup"}
     throttle = throttle or AuthThrottle()
+    code_throttle = AuthThrottle(window=CODE_WINDOW_SECONDS, clock=throttle.clock)
     relays = threading.BoundedSemaphore(MAX_RELAYS)
+    streaming, asking, covers = Places(MAX_ACCOUNT_RELAYS), Places(MAX_ACCOUNT_REQUESTS), Places(MAX_ACCOUNT_COVERS)
     packed: dict[str, bytes] = {}                    # the UI's assets, gzipped once (hashed names: they never change)
 
-    def too_many(who: str):
+    def too_many(who: str, throttle: AuthThrottle = throttle):
         wait = throttle.retry_after(who)
         if not wait:
             return None
@@ -137,16 +165,17 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         if request.path in open_paths or not request.path.startswith("/api/") or request.path.startswith(SIGNED_PATHS):
             return None                  # open routes, the UI's static files, and signed clips, covers and streams
         who = request.remote_addr or "?"
-        locked = too_many(who)
-        if locked:
-            return locked
         header = request.headers.get("Authorization", "")
         supplied = header[7:] if header.lower().startswith("bearer ") else ""
-        principal = None
-        if supplied and hmac.compare_digest(supplied.encode(), token.encode()):
-            principal = {"id": None, "username": "api-token", "role": "admin", "prefs": {}}   # the machine/bootstrap key
-        elif supplied:
-            principal = ops.session_user(supplied) or ops.api_key_principal(supplied)
+        # First a session or a key, which nobody guesses: behind a proxy every device can share one address, and one of
+        # them with a wrong token must not lock out the others.
+        principal = (ops.session_user(supplied) or ops.api_key_principal(supplied)) if supplied else None
+        if not principal:
+            locked = too_many(who)
+            if locked:
+                return locked
+            if supplied and hmac.compare_digest(supplied.encode(), token.encode()):
+                principal = {"id": None, "username": "api-token", "role": "admin", "prefs": {}}   # the machine/bootstrap key
         if not principal:
             throttle.fail(who)
             return (jsonify(error="unauthorized", message="sign in, or send 'Authorization: Bearer <token>'"),
@@ -159,7 +188,17 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
                                          or request.path.endswith("/mirror")))
         if admin_only and principal["role"] != "admin":
             return jsonify(error="forbidden", message="administrators only"), 403
+        if principal["id"]:
+            if not asking.take(principal["id"]):
+                return jsonify(error="too_many_requests", message="too many requests at once; try again in a moment"), 429, {"Retry-After": "2"}
+            g.place = principal["id"]
         return None
+
+    @app.teardown_request
+    def _done(_exc):
+        who = g.pop("place", None)
+        if who is not None:
+            asking.leave(who)
 
     @app.after_request
     def _headers(resp):
@@ -230,7 +269,24 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 
     def body() -> dict:
         data = request.get_json(force=True, silent=True)
+        try:
+            json.dumps(data, ensure_ascii=False).encode()
+        except ValueError:                           # half a character ("\ud800"): no file, database or server takes it
+            raise OpsError("invalid_text", "the text has a character that cannot be used") from None
         return data if isinstance(data, dict) else {}
+
+    def guarded(what: str, codes: str | tuple, fn):
+        """``fn`` for the signed-in account, refused for a while after too many wrong passwords (the error ``codes``)."""
+        who = f"{what}:{g.principal['id']}"
+        locked = too_many(who)
+        if locked:
+            return locked
+        try:
+            return jsonify(fn())
+        except OpsError as e:
+            if e.code in ((codes,) if isinstance(codes, str) else codes):
+                throttle.fail(who)
+            raise
 
     # ── open routes ───────────────────────────────────────────────────────────
     @app.get("/healthz")
@@ -257,15 +313,18 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.post("/api/auth/login")
     def auth_login():
         who = request.remote_addr or "?"
-        locked = too_many(who)
+        b = body()
+        name, code = str(b.get("username", "")).strip().lower()[:64], b.get("code", "")
+        locked = too_many(who) or (too_many(name, code_throttle) if code else None)
         if locked:
             return locked
-        b = body()
         try:
-            return jsonify(ops.login(b.get("username", ""), b.get("password", "")))
+            return jsonify(ops.login(b.get("username", ""), b.get("password", ""), code))
         except OpsError as e:
-            if e.code == "bad_credentials":
+            if e.code in ("bad_credentials", "bad_code"):
                 throttle.fail(who)
+            if e.code == "bad_code":
+                code_throttle.fail(name)
             raise
 
     @app.post("/api/auth/setup")
@@ -291,7 +350,8 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     def me():
         p = g.principal
         avatar = ops.db.get_avatar(p["id"]) if p["id"] else ""
-        return jsonify(user={"avatar": avatar, **{k: p.get(k) for k in ("id", "username", "role", "prefs", "created_at", "last_login")}},
+        return jsonify(user={"avatar": avatar, **{k: p.get(k) for k in ("id", "username", "role", "prefs", "created_at", "last_login")},
+                             "two_factor": ops.two_factor_state(p["id"]) if p["id"] else None},
                        via="token" if p["id"] is None else "session")
 
     def need_account():
@@ -301,8 +361,32 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 
     @app.post("/api/me/password")
     def me_password():
-        b = body()
-        return jsonify(ops.change_password(need_account(), b.get("current", ""), b.get("new", ""), g.bearer))
+        b, me = body(), need_account()
+        return guarded("password", "bad_credentials",
+                       lambda: ops.change_password(me, b.get("current", ""), b.get("new", ""), g.bearer))
+
+    # Two-step sign-in. All four ask for the password again (or follow a step that did), and share one limit.
+    WRONG = ("bad_credentials", "bad_code")
+
+    @app.post("/api/me/2fa")
+    def me_two_factor():
+        b, me = body(), need_account()
+        return guarded("password", WRONG, lambda: ops.two_factor_start(me, b.get("password", "")))
+
+    @app.post("/api/me/2fa/confirm")
+    def me_two_factor_confirm():
+        b, me = body(), need_account()
+        return guarded("password", WRONG, lambda: ops.two_factor_confirm(me, b.get("code", ""), g.bearer))
+
+    @app.post("/api/me/2fa/recovery")
+    def me_two_factor_recovery():
+        b, me = body(), need_account()
+        return guarded("password", WRONG, lambda: ops.two_factor_recovery(me, b.get("password", ""), b.get("code", "")))
+
+    @app.post("/api/me/2fa/off")
+    def me_two_factor_off():
+        b, me = body(), need_account()
+        return guarded("password", WRONG, lambda: ops.two_factor_off(me, b.get("password", ""), b.get("code", "")))
 
     @app.put("/api/me/avatar")
     def me_avatar():
@@ -318,13 +402,15 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 
     @app.put("/api/me/navidrome")
     def me_navidrome_set():
-        b = body()
-        return jsonify(ops.subsonic_login_set(need_account(), b.get("url", ""), b.get("username", ""), b.get("password", "")))
+        b, me = body(), need_account()
+        return guarded("navidrome", "bad_login",
+                       lambda: ops.subsonic_login_set(me, b.get("url", ""), b.get("username", ""), b.get("password", "")))
 
     @app.post("/api/me/navidrome/test")
     def me_navidrome_test():
-        b = body()
-        return jsonify(ops.subsonic_login_test(need_account(), b.get("url", ""), b.get("username", ""), b.get("password", "")))
+        b, me = body(), need_account()
+        return guarded("navidrome", "bad_login",
+                       lambda: ops.subsonic_login_test(me, b.get("url", ""), b.get("username", ""), b.get("password", "")))
 
     @app.delete("/api/me/navidrome")
     def me_navidrome_remove():
@@ -368,20 +454,31 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         return jsonify(ops.keys_revoke(key_id))
 
     # ── the integration API (/api/v1): for other apps, with an API key ────────
+    def no_paths(tracks: list) -> None:
+        """Where a song's file is concerns the web player only: a key learns that you have it, not where."""
+        for t in tracks:
+            t.get("state", {}).pop("play", None)
+
     @app.get("/api/v1/search")
     def v1_search():
         need("browse")
-        return jsonify(ops.browse_search(request.args.get("q", ""), request.args.get("type", "track")))
+        out = ops.browse_search(request.args.get("q", ""), request.args.get("type", "track"))
+        no_paths(out["results"])
+        return jsonify(out)
 
     @app.get("/api/v1/artist/<dz_id>")
     def v1_artist(dz_id):
         need("browse")
-        return jsonify(ops.browse_artist(dz_id))
+        page = ops.browse_artist(dz_id)
+        no_paths(page["top"])
+        return jsonify(page)
 
     @app.get("/api/v1/album/<dz_id>")
     def v1_album(dz_id):
         need("browse")
-        return jsonify(ops.browse_album(dz_id))
+        page = ops.browse_album(dz_id)
+        no_paths(page["tracks"])
+        return jsonify(page)
 
     @app.post("/api/v1/requests")
     def v1_request():
@@ -512,8 +609,8 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 
     @app.get("/api/library")
     def library_list():
-        return jsonify(ops.library_list(request.args.get("q", ""), request.args.get("limit", 100),
-                                        request.args.get("offset", 0)))
+        return jsonify(with_covers(ops.library_list(request.args.get("q", ""), request.args.get("limit", 100),
+                                                    request.args.get("offset", 0))))
 
     def local_cover(a: dict) -> dict:
         """Point an album at its own embedded cover (a signed, short-lived link; falls back to Deezer's)."""
@@ -545,6 +642,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
     @app.get("/api/library/album")
     def library_album():
         return jsonify(local_cover(ops.library_album(request.args.get("artist", ""), request.args.get("album", ""))))
+
+    @app.get("/api/library/album/catalogue")
+    def library_album_catalogue():
+        return jsonify(ops.library_album_catalogue(request.args.get("artist", ""), request.args.get("album", "")))
 
     @app.get("/api/library/cover/<name>")
     def library_cover(name):
@@ -602,24 +703,39 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         sid, b, o = st["id"], st["bitrate"], st["offset"]
         name = quote(str(sid), safe="")
         extra = f"b={b}&o={o}&" if b else ""          # a transcode: its settings are signed with the link
-        signed = library_covers.query(stream_secret, stream_name(owner, sid, b, o), ttl=STREAM_TTL)
+        signed = library_covers.query(link_secret(owner), stream_name(owner, sid, b, o), ttl=STREAM_TTL)
         return jsonify(url=f"/api/player/stream/{owner}/{name}?{extra}{signed}", replay_gain=st["replay_gain"],
                        bitrate=b, offset=o, offset_seek=st["offset_seek"], bookmark_ms=st["bookmark_ms"])
+
+    def link_secret(owner: int) -> bytes:
+        """The key of an account's links (read once per request: a page can hold dozens)."""
+        known = g.setdefault("link_secrets", {})
+        if owner not in known:
+            known[owner] = ops.link_secret(stream_secret, owner)
+        return known[owner]
 
     def stream_name(owner, sid, bitrate, offset) -> str:
         return f"{owner}/{sid}" if not bitrate else f"{owner}/{sid}?b={bitrate}&o={offset}"
 
-    def relay(open_upstream, keep: tuple, extra: dict) -> Response:
+    def relay(owner: int, open_upstream, keep: tuple, extra: dict) -> Response:
         """Pass a media server's audio through as it comes. Each one holds a server thread until the browser has it all (a
         paused player: indefinitely), so only so many run at once and the rest of the app always has threads left."""
+        busy = OpsError("busy", "too many streams are open at once; try again in a moment", 503)
+        if owner and not streaming.take(owner):       # 0: the API token
+            raise busy
+
+        def leave():
+            relays.release()
+            if owner: streaming.leave(owner)
         if not relays.acquire(blocking=False):
-            raise OpsError("busy", "too many streams are open at once; try again in a moment", 503)
+            if owner: streaming.leave(owner)
+            raise busy
         try:
             upstream = open_upstream()
         except BaseException:
-            relays.release()
+            leave()
             raise
-        once = iter((relays.release,))
+        once = iter((leave,))
 
         def done():                                   # called when the response closes, however it ends
             upstream.close()
@@ -637,10 +753,10 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
             b, o = int(request.args.get("b", 0)), int(request.args.get("o", 0))
         except ValueError:
             b = o = -1
-        if b < 0 or o < 0 or not library_covers.valid(stream_secret, stream_name(owner, sid, b, o), request.args.get("exp", ""),
+        if b < 0 or o < 0 or not library_covers.valid(link_secret(owner), stream_name(owner, sid, b, o), request.args.get("exp", ""),
                                                       request.args.get("sig", "")):
             return jsonify(error="not_found", message="no such stream"), 404
-        return relay(lambda: ops.player_open(sid, request.headers.get("Range", ""), owner, b, o), STREAM_HEADERS,
+        return relay(owner, lambda: ops.player_open(sid, request.headers.get("Range", ""), owner, b, o), STREAM_HEADERS,
                      {"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/player/track")
@@ -672,7 +788,7 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
             return local_cover(item)
         if cid:
             name = quote(str(cid), safe="")
-            item["cover_url"] = f"/api/player/cover/{owner}/{name}?{library_covers.query(stream_secret, f'cover/{owner}/{cid}')}"
+            item["cover_url"] = f"/api/player/cover/{owner}/{name}?{library_covers.query(link_secret(owner), f'cover/{owner}/{cid}')}"
         return item
 
     def tracks_out(out: dict) -> dict:
@@ -749,9 +865,14 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 
     @app.get("/api/player/cover/<int:owner>/<path:cid>")
     def player_cover(owner, cid):
-        if not library_covers.valid(stream_secret, f"cover/{owner}/{cid}", request.args.get("exp", ""), request.args.get("sig", "")):
+        if not library_covers.valid(link_secret(owner), f"cover/{owner}/{cid}", request.args.get("exp", ""), request.args.get("sig", "")):
             return jsonify(error="not_found", message="no such cover"), 404
-        data, headers = ops.player_cover(cid, request.args.get("size", 0), owner)
+        if not covers.take(owner, COVER_WAIT):
+            raise OpsError("busy", "too many pictures are being fetched at once; try again in a moment", 503)
+        try:
+            data, headers = ops.player_cover(cid, request.args.get("size", 0), owner)
+        finally:
+            covers.leave(owner)
         return Response(data, headers={**headers, "Cache-Control": "private, max-age=86400"})
 
     # ── the play queue on the server, artist and album info, the server's radio ──
@@ -791,15 +912,15 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         owner = uid()
         got = ops.player_download_id(body().get("path", ""), owner)
         name = quote(str(got["id"]), safe="")
-        signed = library_covers.query(stream_secret, f"download/{owner}/{got['id']}", ttl=3600)
+        signed = library_covers.query(link_secret(owner), f"download/{owner}/{got['id']}", ttl=3600)
         return jsonify(url=f"/api/player/download/{owner}/{name}?{signed}&name={quote(got['filename'], safe='')}")
 
     @app.get("/api/player/download/<int:owner>/<path:sid>")
     def player_download(owner, sid):
-        if not library_covers.valid(stream_secret, f"download/{owner}/{sid}", request.args.get("exp", ""), request.args.get("sig", "")):
+        if not library_covers.valid(link_secret(owner), f"download/{owner}/{sid}", request.args.get("exp", ""), request.args.get("sig", "")):
             return jsonify(error="not_found", message="no such file"), 404
         fname = os.path.basename(request.args.get("name", "")) or "track"
-        return relay(lambda: ops.player_open_download(sid, owner), ("Content-Type", "Content-Length", "Last-Modified"),
+        return relay(owner, lambda: ops.player_open_download(sid, owner), ("Content-Type", "Content-Length", "Last-Modified"),
                      {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname, safe='')}"})
 
     @app.get("/api/player/shares")
@@ -933,13 +1054,22 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
         return jsonify(ops.enqueue_missing(pid))
 
     # ── browse Deezer + activity ──────────────────────────────────────────────
+    def owned_covers(tracks: list) -> list:
+        """Songs you have, found in the catalogue, play with their own covers."""
+        with_covers({"tracks": [t["state"]["play"] for t in tracks if t.get("state", {}).get("play")]})
+        return tracks
+
     @app.get("/api/browse/search")
     def browse_search():
-        return jsonify(ops.browse_search(request.args.get("q", ""), request.args.get("type", "track")))
+        out = ops.browse_search(request.args.get("q", ""), request.args.get("type", "track"))
+        owned_covers(out["results"])
+        return jsonify(out)
 
     @app.get("/api/browse/artist/<dz_id>")
     def browse_artist(dz_id):
-        return jsonify(ops.browse_artist(dz_id))
+        page = ops.browse_artist(dz_id)
+        owned_covers(page["top"])
+        return jsonify(page)
 
     @app.get("/api/browse/track/<dz_id>/preview")
     def browse_track_preview(dz_id):
@@ -947,7 +1077,9 @@ def create_app(ops: Ops, token: str, ui_dir: str = "", throttle: AuthThrottle | 
 
     @app.get("/api/browse/album/<dz_id>")
     def browse_album(dz_id):
-        return jsonify(ops.browse_album(dz_id))
+        page = ops.browse_album(dz_id)
+        owned_covers(page["tracks"])
+        return jsonify(page)
 
     @app.post("/api/browse/queue")
     def browse_queue():

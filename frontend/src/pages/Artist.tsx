@@ -1,110 +1,143 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Back, Plus } from "../components/icons";
-import { Cover, ErrorState, Pill, Skeleton, Tile, TrackRow } from "../components/ui";
+import { AlbumTile } from "../components/albums";
+import GetRest from "../components/GetRest";
+import { Down } from "../components/icons";
+import Menu, { MenuItem } from "../components/Menu";
+import { ArtistInfo, ArtistRadio, ArtistTop, ItemStar, PlayButtons } from "../components/ServerActions";
+import { TrackRow } from "../components/rows";
+import { PreviewOnArt, Tile } from "../components/tiles";
+import { BackLink, Cover, EntityHead, ErrorState, SectionHead, Skeleton, Strip, Tabs } from "../components/ui";
 import { errorText, get, put } from "../lib/api";
-import { fmtCount, hasLive, useTitle } from "../lib/hooks";
+import { fmtCount, hasLive, plural, useTitle } from "../lib/hooks";
+import type { PlayTrack } from "../lib/music";
+import { artistPath } from "../lib/paths";
 import { useQueueing } from "../lib/queueing";
 import { useToast } from "../lib/toast";
-import type { ArtistPref, CatAlbum, CatArtist, CatTrack } from "../lib/types";
+import type { ArtistPref, CatAlbum, CatArtist, CatTrack, LibArtistPage } from "../lib/types";
 
 interface Page { artist: CatArtist; top: CatTrack[]; albums: CatAlbum[]; related: CatArtist[]; missing?: string[] }
+const enc = encodeURIComponent;
 
-/** How much of a release the library has, from the server's match by title: "In library", "2 of 4 in library", "2 tracks in library". */
-function OwnNote({ a }: { a: CatAlbum }) {
-  const n = a.owned ?? 0;
-  if (!n || !a.own_state || a.own_state === "none") return null;
-  const text = a.own_state === "full" ? "In library" : a.own_state === "partial" ? `${n} of ${a.owned_total} in library` : `${n} ${n === 1 ? "track" : "tracks"} in library`;
-  return <div style={{ marginTop: 4 }}><Pill kind={a.own_state === "full" ? "ok" : "warn"}>{text}</Pill></div>;
-}
-
-function ArtistPrefs({ id, name }: { id: string; name: string }) {
+/** Follow an artist, or keep them out of new releases and suggestions. */
+function useArtistPrefs(id: string, name: string) {
   const qc = useQueryClient();
   const toast = useToast();
   const prefs = useQuery({ queryKey: ["artist-prefs"], queryFn: () => get<{ prefs: ArtistPref[] }>("/api/artist-prefs") });
   const set = useMutation({ mutationFn: (changes: object) => put(`/api/artist-prefs/${id}`, { name, ...changes }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["artist-prefs"] }); qc.invalidateQueries({ queryKey: ["releases"] }); qc.invalidateQueries({ queryKey: ["suggest"] }); },
+    onSuccess: () => { for (const k of ["artist-prefs", "releases", "suggest"]) qc.invalidateQueries({ queryKey: [k] }); },
     onError: (e) => toast.push({ kind: "err", text: errorText(e) }) });
-  if (!prefs.data) return null;
-  const mine = prefs.data.prefs.find((p) => p.dz_artist_id === id);
-  return (
-    <div className="row tight" style={{ margin: "6px 0 14px" }}>
-      <button className="btn sm" aria-pressed={!!mine?.follow} onClick={() => set.mutate({ follow: !mine?.follow })}>{mine?.follow ? "Following" : "Follow new releases"}</button>
-      <button className="btn quiet sm" aria-pressed={!!mine?.hide_releases} onClick={() => set.mutate({ hide_releases: !mine?.hide_releases })}>{mine?.hide_releases ? "Hidden from new releases" : "Hide from new releases"}</button>
-      <button className="btn quiet sm" aria-pressed={!!mine?.hide_suggestions} onClick={() => set.mutate({ hide_suggestions: !mine?.hide_suggestions })}>{mine?.hide_suggestions ? "Hidden from suggestions" : "Hide from suggestions"}</button>
-    </div>
-  );
+  return { ready: !!prefs.data, mine: prefs.data?.prefs.find((p) => p.dz_artist_id === id), set: set.mutate };
 }
 
+/** An artist is one place with two pages: what you have of theirs, and everything they released. */
+function ArtistTabs({ name, id }: { name: string; id: string | null }) {
+  return id ? <Tabs label={name} items={[{ to: artistPath(name), name: "In your library" }, { to: `/artist/${id}`, name: "Everything released" }]} /> : null;
+}
+const playArtist = (name: string) => () => get<{ tracks: PlayTrack[] }>(`/api/player/artist?name=${enc(name)}`).then((r) => r.tracks);
+
+/** An artist in the catalogue. */
 export default function Artist() {
   const { id } = useParams();
   const { queueTracks, pending } = useQueueing();
-  // The tab lives in the address (replacing it, so it adds no step to Back): coming back to the artist keeps it.
+  // The kind lives in the address (replacing it, so it adds no step to Back): coming back to the artist keeps it.
   const [params, setParams] = useSearchParams();
   const kind: "album" | "single" = params.get("tab") === "singles" ? "single" : "album";
   const setKind = (k: "album" | "single") => setParams((p) => { const n = new URLSearchParams(p); if (k === "single") n.set("tab", "singles"); else n.delete("tab"); return n; }, { replace: true });
   const q = useQuery({ queryKey: ["browse", "artist", id], queryFn: () => get<Page>(`/api/browse/artist/${id}`),
     refetchInterval: (query) => (hasLive(query.state.data?.top) ? 2000 : false) });
-  useTitle(q.data?.artist.name);
+  const name = q.data?.artist.name ?? "";
+  const lib = useQuery({ queryKey: ["lib-artist", name], enabled: !!name, retry: false, queryFn: () => get<LibArtistPage>(`/api/library/artist?name=${enc(name)}`) });
+  const prefs = useArtistPrefs(q.data?.artist.dz_id ?? "", name);
+  useTitle(name);
   if (q.isLoading) return <><BackLink /><Skeleton /></>;
   if (q.isError) return <><BackLink /><ErrorState error={q.error} retry={() => q.refetch()} /></>;
   const { artist, top, albums, related } = q.data!;
   const missing = top.filter((t) => t.state.kind === "none");
   const isAlbum = (a: CatAlbum) => ["album", "compile", "live"].includes(a.kind);
-  const albumsOnly = albums.filter(isAlbum);
-  const singles = albums.filter((a) => !isAlbum(a));
-  const shown = (kind === "album" ? albumsOnly : singles);
-  const busy = missing.some((t) => pending.has(t.dz_id));
+  const albumsOnly = albums.filter(isAlbum), singles = albums.filter((a) => !isAlbum(a));
+  const shown = kind === "album" ? albumsOnly : singles;
+  const { mine } = prefs;
 
   return (
     <>
       <BackLink />
-      <header className="row" style={{ flexWrap: "nowrap", gap: 16, margin: "6px 0 8px", alignItems: "flex-end" }}>
-        <Cover src={artist.image_url} name={artist.name} size="lg" round />
-        <div style={{ minWidth: 0 }}>
-          <div className="eyebrow">Artist</div>
-          <h1>{artist.name}</h1>
-          <div className="muted mono">{[artist.fans ? `${fmtCount(artist.fans)} fans` : "", artist.album_count ? `${artist.album_count} releases` : ""].filter(Boolean).join(" · ")}</div>
-        </div>
-      </header>
-
-      <ArtistPrefs id={artist.dz_id} name={artist.name} />
+      <EntityHead cover={artist.image_url} title={artist.name} round meta={[artist.fans ? `${fmtCount(artist.fans)} fans` : "", artist.album_count ? plural(artist.album_count, "release") : "", lib.data ? `${plural(lib.data.tracks, "song")} in your library` : ""]}>
+        {prefs.ready && <PrefButtons name={artist.name} have={!!lib.data} follow={!!mine?.follow} onFollow={() => prefs.set({ follow: !mine?.follow })} extra={(close) => <>
+          <MenuItem onClick={() => { close(); prefs.set({ hide_releases: !mine?.hide_releases }); }}>{mine?.hide_releases ? "Show in new releases" : "Hide from new releases"}</MenuItem>
+          <MenuItem onClick={() => { close(); prefs.set({ hide_suggestions: !mine?.hide_suggestions }); }}>{mine?.hide_suggestions ? "Use for suggestions" : "Hide from suggestions"}</MenuItem></>} />}
+      </EntityHead>
+      {lib.data && <ArtistTabs name={lib.data.name} id={artist.dz_id} />}
 
       <section>
-        <div className="sectionhead">
-          <h2>Popular</h2>
-          <button className="btn signal sm" disabled={missing.length === 0 || busy} onClick={() => queueTracks(missing, `${artist.name}'s top tracks`)}>
-            <Plus width={16} height={16} />{missing.length === 0 ? "All queued or owned" : `Queue ${missing.length} missing`}
-          </button>
-        </div>
-        {top.length ? <ul className="list">{top.map((t) => <TrackRow key={t.dz_id} track={t} hideArtist />)}</ul> : <p className="muted">No popular tracks listed.</p>}
+        <SectionHead title="Popular">{missing.length > 0 && <button className="btn sm dl" disabled={missing.some((t) => pending.has(t.dz_id))} onClick={() => queueTracks(missing, missing[0].title)}><Down />Download {missing.length} missing</button>}</SectionHead>
+        {top.length ? <ul className="list">{top.map((t) => <TrackRow key={t.dz_id} track={t} list={top} hideArtist />)}</ul> : <p className="muted">No popular songs listed.</p>}
       </section>
 
       <section>
-        <div className="sectionhead">
-          <h2>Releases</h2>
-          <div className="seg" role="tablist">
+        <SectionHead title="Releases">
+          <div className="seg" role="tablist" aria-label="Kind of release">
             <button role="tab" aria-selected={kind === "album"} onClick={() => setKind("album")}>Albums ({albumsOnly.length})</button>
-            <button role="tab" aria-selected={kind === "single"} onClick={() => setKind("single")}>Singles &amp; EPs ({singles.length})</button>
+            <button role="tab" aria-selected={kind === "single"} onClick={() => setKind("single")}>Singles and EPs ({singles.length})</button>
           </div>
-        </div>
-        {shown.length ? <div className="grid">{shown.map((a) => <Tile key={a.dz_id} to={`/album/${a.dz_id}`} cover={a.cover_url} title={a.title} sub={[a.year, a.track_count ? `${a.track_count} tracks` : ""].filter(Boolean).join(" · ")} note={<OwnNote a={a} />} />)}</div>
+        </SectionHead>
+        {shown.length ? <div className="grid">{shown.map((a) => <Release key={a.dz_id} a={a} />)}</div>
           : q.data!.missing?.includes("albums")
             ? <p className="muted">The releases couldn't be read just now: MusicBrainz is busy. <button className="btn sm" disabled={q.isFetching} onClick={() => q.refetch()}>{q.isFetching ? "Trying…" : "Try again"}</button></p>
             : <p className="muted">Nothing here.</p>}
       </section>
 
-      {related.length > 0 && (
-        <section>
-          <div className="sectionhead"><h2>Fans also like</h2></div>
-          <div className="chips" style={{ flexWrap: "wrap", overflowX: "visible" }}>{related.map((r) => <Link key={r.dz_id} className="chip" to={`/artist/${r.dz_id}`}><Cover src={r.image_url} name={r.name} round />{r.name}</Link>)}</div>
-        </section>
-      )}
+      {related.length > 0 && <section><SectionHead title="Fans also like" /><Artists list={related} /></section>}
     </>
   );
 }
 
-function BackLink() {
-  return <Link to="/discover" className="btn quiet sm" style={{ marginTop: 10, paddingLeft: 0 }} onClick={(e) => { if (window.history.length > 1) { e.preventDefault(); window.history.back(); } }}><Back width={16} height={16} />Back</Link>;
+export function Artists({ list }: { list: { dz_id: string; name: string; image_url: string }[] }) {
+  return <div className="chips">{list.map((r) => <Link key={r.dz_id} className="chip" to={`/artist/${r.dz_id}`}><Cover src={r.image_url} name={r.name} round />{r.name}</Link>)}</div>;
 }
-export { BackLink };
+
+function PrefButtons({ name, have, follow, onFollow, extra }: { name: string; have: boolean; follow: boolean; onFollow: () => void; extra: (close: () => void) => ReactNode }) {
+  const button = <button className="btn line" aria-pressed={follow} title="New releases by artists you follow show up on Home" onClick={onFollow}>{follow ? "Following" : "Follow"}</button>;
+  return have ? <PlayButtons label={name} load={playArtist(name)} extra={extra}>{button}</PlayButtons> : <>{button}<MoreOnly label={name} extra={extra} /></>;
+}
+function MoreOnly({ label, extra }: { label: string; extra: (close: () => void) => ReactNode }) {
+  return <Menu label={`More for ${label}`} small={false}>{({ close }) => extra(close)}</Menu>;
+}
+
+/** A release with how much of it you have, from the server's match by title, and a way to get the rest. */
+function Release({ a }: { a: CatAlbum }) {
+  const n = a.owned ?? 0, total = a.owned_total ?? a.track_count;
+  const some = n > 0 && !!a.own_state && a.own_state !== "none";
+  const part = a.own_state === "partial" && !!total;
+  return (
+    <Tile to={`/album/${a.dz_id}`} cover={a.cover_url} title={a.title} onArt={<PreviewOnArt kind="album" id={a.dz_id} label={a.title} />}
+      sub={<>{a.year}{some && <span style={{ color: "var(--have)" }}>{a.year ? ", " : ""}{a.own_state === "full" ? "all of it yours" : part ? `you have ${n} of ${total}` : `you have ${plural(n, "song")}`}</span>}</>}
+      strip={some && total ? <Strip counts={{ have: a.own_state === "full" ? total : Math.min(n, total), total }} /> : undefined}>
+      {part && <GetRest id={a.dz_id} title={a.title} missing={total - n} />}
+    </Tile>
+  );
+}
+
+/** An artist in your library. */
+export function LibraryArtist() {
+  const { name = "" } = useParams();
+  const res = useQuery({ queryKey: ["lib-artist", name], queryFn: () => get<LibArtistPage>(`/api/library/artist?name=${enc(name)}`) });
+  useTitle(name);
+  if (res.isLoading) return <><BackLink /><Skeleton /></>;
+  if (res.isError) return <><BackLink /><ErrorState error={res.error} retry={() => res.refetch()} /></>;
+  const a = res.data!;
+  return (
+    <>
+      <BackLink />
+      <EntityHead cover={a.image_url} title={a.name} round meta={[plural(a.tracks, "song"), a.albums.length ? plural(a.albums.length, "album") : ""]}>
+        <PlayButtons label={a.name} load={playArtist(a.name)}><ArtistRadio name={a.name} /><ItemStar kind="artist" artist={a.name} /></PlayButtons>
+      </EntityHead>
+      <ArtistTabs name={a.name} id={a.dz_artist_id} />
+      {a.albums.length > 0 && <section><SectionHead title="Albums" /><div className="grid">{a.albums.map((x) => <AlbumTile key={x.title} lib={x} artist={false} />)}</div></section>}
+      <ArtistTop name={a.name} />
+      {a.appears_on.length > 0 && <section><SectionHead title="Appears on" /><div className="grid">{a.appears_on.map((x) => <AlbumTile key={`${x.artist}/${x.title}`} lib={x} />)}</div></section>}
+      <ArtistInfo name={a.name} />
+    </>
+  );
+}
