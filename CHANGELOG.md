@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.23.0 (2026-12-27)
 
 - **A new web interface, built around two things: finding music you don't have, and playing what you have.** Four places
   on every screen, **Home**, **Search**, **Library** and **Downloads**, instead of five tabs with others inside them.
