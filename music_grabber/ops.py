@@ -2383,7 +2383,7 @@ class Ops:
         except OpsError:
             if p.can_share:
                 raise
-            raise OpsError("no_sharing", "your music server has no shared links, or they are turned off there", 409) from None
+            raise OpsError("no_sharing", "your music server doesn't let apps make shared links, or they are turned off there", 409) from None
         if not share:
             raise OpsError("subsonic_error", "the server made no share (is sharing turned on there?)", 502)
         return {"ok": True, "share": self._share_view(share)}

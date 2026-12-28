@@ -410,7 +410,8 @@ It must have the same music as Music Grabber's library. All three notice new fil
 | BPM Tagger | `SUBSONIC_ENABLED=true` | `http://bpm-tagger:5000` | the Subsonic password from its *Settings > Subsonic API* |
 | Browsy | `BROWSY_MODULES: music`, then choose the folder in *Music* | `http://browsy:8080` | the one made in *Music > Apps* |
 
-BPM Tagger and Browsy have no shared links, and Browsy no internet radio.
+BPM Tagger has no shared links. Browsy has its own, made in Browsy, but not for other apps yet (nor internet radio); once a
+server offers them to apps, *Share a link* works with it (restart Music Grabber if it had already said no).
 
 
 - **Play** an album or an artist (their own albums newest first, then what they appear on), **Shuffle** either,
