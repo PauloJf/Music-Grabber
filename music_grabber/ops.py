@@ -1692,7 +1692,8 @@ class Ops:
 
     def player_info(self, user_id: int = 0) -> dict:
         p = self.player(user_id)
-        return {"enabled": p is not None, "server": p.label if p else None, "can_edit": p is not None and self._own_player(user_id)}
+        return {"enabled": p is not None, "server": p.label if p else None, "can_edit": p is not None and self._own_player(user_id),
+                "can_share": p is not None and p.can_share}
 
     def _own_player(self, user_id: int) -> bool:
         """Whether what this account changes on the music server is its own to change: it has its own login there, or it
@@ -1706,7 +1707,7 @@ class Ops:
         An account without its own login listens through the installation's, but that one's things are not its own."""
         p = self._need_player(user_id)
         if not self._own_player(user_id):
-            raise OpsError("own_login_needed", "add your own Navidrome login in Account to do this", 403)
+            raise OpsError("own_login_needed", "add your own music server login in Account to do this", 403)
         return p
 
     def _on_song(self, path: str, user_id: int, fn):
@@ -1748,22 +1749,22 @@ class Ops:
         if url and (re.search(r"[\s\\?#@\x00-\x1f\x7f]", url) or not server_key(url)):
             raise OpsError("invalid_login", "the server address must be like http://server:4533, with nothing after the path")
         if not username or len(username) > 128 or len(url) > 500 or len(password) > 500:
-            raise OpsError("invalid_login", "enter your Navidrome user name and password")
+            raise OpsError("invalid_login", "enter your user name and password on the music server")
         saved = self.db.get_user_subsonic(user_id)
         if not password:
             if not saved:
-                raise OpsError("invalid_login", "enter your Navidrome password")
+                raise OpsError("invalid_login", "enter your password on the music server")
             password = saved["password"]
         server = url or default_subsonic_url(self.config)
         if not server:
-            raise OpsError("invalid_login", "enter the server address: this installation has no Navidrome set")
+            raise OpsError("invalid_login", "enter the server address: this installation has no music server set")
         if password_kept and server_key(server) != server_key(saved["url"] or default_subsonic_url(self.config)):
             raise OpsError("invalid_login", "the server address is another one now: enter your password again")
         try:
             reply = subsonic_call(server, "ping", timeout=10, user=username, password=password)
         except SubsonicError as exc:
             if exc.code in (40, 41, 42, 43, 44) or exc.status in (401, 403):
-                raise OpsError("bad_login", "Navidrome rejected that user name or password", 400) from None
+                raise OpsError("bad_login", "the music server refused that user name or password. BPM Tagger and Browsy want the password they make for apps", 400) from None
             raise OpsError("subsonic_unreachable", f"could not reach the server: {exc}", 502) from None
         return url, username, password, reply
 
@@ -1840,7 +1841,7 @@ class Ops:
     def _need_player(self, user_id: int = 0):
         p = self.player(user_id)
         if p is None:
-            raise OpsError("player_off", "the player needs a Subsonic server: add your Navidrome login in Account, or "
+            raise OpsError("player_off", "the player needs a Subsonic server: add your login in Account, or "
                            "set NAVIDROME_URL, NAVIDROME_USER and NAVIDROME_PASS (or LIBRARY_INDEX=opensubsonic)", 409)
         return p
 
@@ -2377,7 +2378,12 @@ class Ops:
             if not 1 <= days <= 365:
                 raise OpsError("invalid_share", "a link lasts 1 to 365 days (or leave it open)", 400)
             expires = int((time.time() + days * 86400) * 1000)
-        share = self._server_call(p.share_create, ids, str(description or "").strip()[:200], expires)
+        try:
+            share = self._server_call(p.share_create, ids, str(description or "").strip()[:200], expires)
+        except OpsError:
+            if p.can_share:
+                raise
+            raise OpsError("no_sharing", "your music server has no shared links, or they are turned off there", 409) from None
         if not share:
             raise OpsError("subsonic_error", "the server made no share (is sharing turned on there?)", 502)
         return {"ok": True, "share": self._share_view(share)}

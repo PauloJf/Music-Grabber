@@ -124,7 +124,7 @@ function TopPlaylist({ year }: { year: number }) {
       <p>{d.found === total ? <>All {total} of your most played {year} songs are in your library.</>
         : <><b>{n(d.found)}</b> of your {total} most played {year} songs are in your library.</>}</p>
       {d.found > 0 && (on ? <div className="row tight" style={{ marginTop: 12 }}><PlayButtons label={`your top ${total} of ${year}`} load={async () => playable} /></div>
-        : <p className="wr-note">Playing them here needs a Navidrome server: add your login in <Link to="/account">Account</Link>.</p>)}
+        : <p className="wr-note">Playing them here needs a music server: add yours in <Link to="/account">Account</Link>.</p>)}
       {missing.length > 0 && (
         <>
           <h3 style={{ marginTop: 18 }}>Not in your library ({missing.length})</h3>

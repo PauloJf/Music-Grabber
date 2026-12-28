@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Your music server is yours to choose.** *Account > Navidrome* is now *Music server*: Navidrome, BPM Tagger, Browsy or
+  another Subsonic server, one at a time and per account, with a note on which password each one wants. It could already
+  use any of them, but only named Navidrome.
+- *Share a link* goes away after the first try on a server that has no shared links (Browsy, BPM Tagger), with a clear message.
+
 ## 1.23.0 (2026-12-27)
 
 - **A new web interface, built around two things: finding music you don't have, and playing what you have.** Four places

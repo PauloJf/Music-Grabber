@@ -135,9 +135,9 @@ def test_the_player_uses_navidrome_else_the_library_server_else_is_off():
 
 
 def test_status_says_whether_the_player_is_on(tmp_path, client):
-    assert client.get("/api/status", headers=H).json["player"] == {"enabled": True, "server": "navidrome", "can_edit": True}
+    assert client.get("/api/status", headers=H).json["player"] == {"enabled": True, "server": "navidrome", "can_edit": True, "can_share": True}
     off, _ = make_app(tmp_path / "off")
-    assert off.get("/api/status", headers=H).json["player"] == {"enabled": False, "server": None, "can_edit": False}
+    assert off.get("/api/status", headers=H).json["player"] == {"enabled": False, "server": None, "can_edit": False, "can_share": False}
     r = off.post("/api/player/stream", json={"path": ROWS[0]["path"]}, headers=H)
     assert r.status_code == 409 and r.json["error"] == "player_off"
 
@@ -330,8 +330,8 @@ def test_an_account_tests_a_navidrome_login_without_saving_it(household):
 def test_the_player_streams_and_scrobbles_as_the_signed_in_account(household):
     fake, srv, client, ops, ana, rui = household
     client.put("/api/me/navidrome", json={"username": "ana", "password": "ana-pw"}, headers=ana)
-    assert client.get("/api/status", headers=ana).json["player"] == {"enabled": True, "server": "account", "can_edit": True}
-    assert client.get("/api/status", headers=rui).json["player"] == {"enabled": True, "server": "navidrome", "can_edit": False}
+    assert client.get("/api/status", headers=ana).json["player"] == {"enabled": True, "server": "account", "can_edit": True, "can_share": True}
+    assert client.get("/api/status", headers=rui).json["player"] == {"enabled": True, "server": "navidrome", "can_edit": False, "can_share": True}
     for h in (ana, rui, H):
         client.post("/api/player/scrobble", json={"path": ROWS[1]["path"], "submission": True}, headers=h)
     assert fake.scrobbles == [("ana", "nd-1", "true"), ("house", "nd-1", "true"), ("house", "nd-1", "true")]

@@ -400,7 +400,18 @@ iTunes; Spotify for artist photos); nothing else leaves the server.
 
 ## Listening to your library
 
-The web UI can play your own library through your Subsonic server, Navidrome:
+The web UI can play your own library through your Subsonic server: Navidrome, [BPM Tagger](https://github.com/PauloJf/BPM-Tagger),
+Browsy or another one. Each account picks its own on *Account > Music server*, one at a time; below, "Navidrome" stands for it.
+It must have the same music as Music Grabber's library. All three notice new files in the music folder by themselves.
+
+| Server | Turn on there | Address | Password |
+|---|---|---|---|
+| Navidrome | nothing | `http://navidrome:4533` | the user's own |
+| BPM Tagger | `SUBSONIC_ENABLED=true` | `http://bpm-tagger:5000` | the Subsonic password from its *Settings > Subsonic API* |
+| Browsy | `BROWSY_MODULES: music`, then choose the folder in *Music* | `http://browsy:8080` | the one made in *Music > Apps* |
+
+BPM Tagger and Browsy have no shared links, and Browsy no internet radio.
+
 
 - **Play** an album or an artist (their own albums newest first, then what they appear on), **Shuffle** either,
   **Add to play queue**, tap a song to play from there, or **Shuffle all** (on the Library pages) for the whole
@@ -414,7 +425,7 @@ The web UI can play your own library through your Subsonic server, Navidrome:
   hours, Range requests included, so seeking works. The browser never sees the Navidrome credentials.
 - **Plays count**: it scrobbles to Navidrome (now playing at the start; a play at half the track, at most four
   minutes in), so plays reach ListenBrainz or Last.fm if Navidrome forwards them.
-- **Your own Navidrome user**: each account can add its Navidrome login on the Account page (server address, user
+- **Your own user**: each account can add its login on the Account page, under *Music server* (server address, user
   name, password). The player then streams and scrobbles as that user, so plays count as theirs (and reach *their*
   ListenBrainz, and so their Wrapped), and their stars weigh their suggestions. The address can be left empty to use
   the installation's server (`NAVIDROME_URL`, else `LIBRARY_URL`). The login is checked with a `ping` before it is

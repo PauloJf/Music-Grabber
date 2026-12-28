@@ -173,6 +173,15 @@ describe("listening now, the scan, radio stations and shares", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE" && c.path === "/api/player/shares/sh-1")).toBe(true));
   });
 
+  it("offers no share where the music server has no shared links", async () => {
+    mockApi({ ...base, "GET /api/status": { ...ON, player: { ...ON.player, can_share: false } }, "GET /api/player/playlists/pl-1": { playlist: playlist(), tracks: [track(0)], missing: 0 } });
+    renderApp(<App />, { route: "/library/server/playlists/pl-1" });
+    await screen.findByRole("heading", { name: "Road" });
+    fireEvent.click(screen.getByRole("button", { name: "More for playlist Road" }));
+    expect(screen.getByRole("menuitem", { name: "Play next" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: "Share a link" })).toBeNull();
+  });
+
   it("Share on a playlist makes a link on the server", async () => {
     const calls = mockApi({ ...base, "GET /api/player/playlists/pl-1": { playlist: playlist(), tracks: [track(0)], missing: 0 },
       "POST /api/player/shares": { ok: true, share: { url: "https://nd/share/9" } } });

@@ -210,6 +210,18 @@ def test_shares_for_a_track_an_album_and_a_playlist(app, server):
     assert r.status_code == 502 and "Sharing is disabled" in r.json["message"]
 
 
+@pytest.mark.parametrize("reply", [Reply(200, failed(0, 'Browsy doesn\'t have "createShare"')), Reply(501),
+                                   Reply(200, failed(0, "Method 'createShare' is not supported by this server."))])
+def test_a_server_without_shared_links_is_asked_once(tmp_path, reply):
+    fake = MoreNav()
+    with FakeServer(lambda req: reply if "createShare" in req.path else fake.handler(req)) as srv:
+        c, _ = make_app(tmp_path, navidrome_url=srv.url, navidrome_user="me", navidrome_pass="pw")
+        can = lambda: c.get("/api/status", headers=H).json["player"]["can_share"]  # noqa: E731
+        assert can() is True
+        r = c.post("/api/player/shares", json={"kind": "track", "path": PATHS[1]}, headers=H)
+        assert (r.status_code, r.json["error"], can()) == (409, "no_sharing", False)
+
+
 def test_a_long_track_remembers_where_it_stopped(app, server):
     c, _ = app
     assert stream(c, path=LONG["path"]).json["bookmark_ms"] is None

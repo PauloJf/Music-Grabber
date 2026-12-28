@@ -184,7 +184,7 @@ export default function SettingsPage() {
             <Switch checked={!!draft.suggest_gaps} onChange={(v) => set("suggest_gaps", v)} label="Albums you're missing from artists you own" />
             <Switch checked={!!draft.suggest_artists} onChange={(v) => set("suggest_artists", v)} label="Artists you may like" />
             <Switch checked={!!draft.suggest_songs} onChange={(v) => set("suggest_songs", v)} label="Songs to try" hint="(from ListenBrainz's recommendations and mixes around your top artists)" />
-            <Switch checked={!!draft.suggest_plays} onChange={(v) => set("suggest_plays", v)} label="Use what each person played lately" hint="(their ListenBrainz name or Navidrome login, from Account)" />
+            <Switch checked={!!draft.suggest_plays} onChange={(v) => set("suggest_plays", v)} label="Use what each person played lately" hint="(their ListenBrainz name or music server, from Account)" />
             <Switch checked={!!draft.suggest_stars} onChange={(v) => set("suggest_stars", v)} label="Use the songs, albums and artists you starred" hint="(in Navidrome, or BPM Tagger with the OpenSubsonic library index)" />
             <Switch checked={!!draft.releases_notify} onChange={(v) => set("releases_notify", v)} label="Send one ntfy message when new releases turn up" hint="(needs ntfy above; one shared topic, so per-account hides don't apply)" />
           </div>

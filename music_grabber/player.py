@@ -58,6 +58,7 @@ class SubsonicPlayer:
         self._index: Optional[SongIndex] = None
         self._built = 0.0
         self._lock = threading.Lock()
+        self.can_share = True                           # until it says it has no such thing
         self._ext: Optional[tuple[float, dict]] = None    # (asked at, {extension name: [versions]})
 
     def _api(self, endpoint: str, **params) -> dict:
@@ -350,7 +351,12 @@ class SubsonicPlayer:
             params["description"] = description
         if expires_ms:
             params["expires"] = int(expires_ms)
-        got = (self._api("createShare", **params).get("shares") or {}).get("share") or []
+        try:
+            got = (self._api("createShare", **params).get("shares") or {}).get("share") or []
+        except SubsonicError as exc:      # servers without shared links name the method they don't have, or answer 501
+            if exc.status in (404, 405, 410, 501) or "createShare" in str(exc).partition(": ")[2]:
+                self.can_share = False
+            raise
         return got[0] if got else {}
 
     def share_delete(self, share_id: str) -> None:

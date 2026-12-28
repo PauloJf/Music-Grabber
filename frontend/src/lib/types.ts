@@ -4,7 +4,7 @@ export interface Status {
   uptime_seconds: number;
   spotify: { configured: boolean; connected: boolean; last_error: string; redirect_uri: string };
   library: { index: string | null; tracks: number; auto_queue_paused?: boolean };
-  player?: { enabled: boolean; server: string | null; can_edit?: boolean };
+  player?: { enabled: boolean; server: string | null; can_edit?: boolean; can_share?: boolean };
   analysis: string;
   hooks: string[];
   providers: string[];
@@ -127,7 +127,7 @@ export interface Activity {
 }
 export interface QueueResult { ok: boolean; queued: number; item_ids: number[]; results: { dz_id: string; result: string }[]; album?: string }
 
-/** An account's own Navidrome login. The password is never sent back: only whether one is saved. */
+/** An account's own login on a Subsonic server (Navidrome, BPM Tagger, Browsy...). The password is never sent back: only whether one is saved. */
 export interface NavidromeLogin { url: string; username: string; password_set: boolean; default_url: string; updated_at?: string | null }
 export interface User { id: number | null; username: string; role: "admin" | "user"; prefs: { theme?: "system" | "light" | "dark"; preview_volume?: number; listenbrainz_user?: string }; created_at?: string | null; last_login?: string | null;
   /** Their photo as a data: URL, "" without one (only on /api/me). */

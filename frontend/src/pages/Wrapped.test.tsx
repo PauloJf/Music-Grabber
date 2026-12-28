@@ -158,7 +158,7 @@ describe("Wrapped", () => {
         { rank: 1, title: "Houdini", artist: "Dua Lipa", plays: 30, cover_url: "", play: { path: "x.flac", title: "Houdini", artist: "Dua Lipa", album: "", duration_ms: 1 } }] } });
     renderApp(<App />, { route: "/wrapped" });
     await screen.findByText(/All 1 of your most played 2026 songs/);
-    expect(screen.getByText(/needs a Navidrome server/)).toBeTruthy();
+    expect(screen.getByText(/needs a music server/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Play your top/ })).toBeNull();
   });
 });

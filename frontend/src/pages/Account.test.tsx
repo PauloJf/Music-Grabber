@@ -114,15 +114,15 @@ describe("account", () => {
       "DELETE /api/me/navidrome": { ok: true, url: "", username: "", password_set: false, default_url: "http://nd:4533" } });
     renderApp(<App />, { route: "/account" });
     await screen.findByText(/this installation's server, http:\/\/nd:4533/);
-    fill("Navidrome user name", "ana"); fill("Navidrome password", "wrong");
-    const nd = () => within(screen.getByRole("form", { name: "Your Navidrome login" }));
+    fill("User name there", "ana"); fill(/^Password there/, "wrong");
+    const nd = () => within(screen.getByRole("form", { name: "Your music server" }));
     fireEvent.click(nd().getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/rejected/);
-    fill("Navidrome password", "ana-pw");
+    fill(/^Password there/, "ana-pw");
     fireEvent.click(nd().getByRole("button", { name: "Save" }));
-    await screen.findByText("Navidrome login saved");
+    await screen.findByText("Music server saved");
     expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ url: "", username: "ana", password: "ana-pw" });
-    expect((screen.getByLabelText("Navidrome password") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText(/^Password there/) as HTMLInputElement).value).toBe("");
   });
 
   it("tests a Navidrome login without saving it", async () => {
@@ -131,9 +131,9 @@ describe("account", () => {
       "POST /api/me/navidrome/test": { ok: true, server: "http://nd:4533", type: "navidrome", version: "0.53.3" } });
     renderApp(<App />, { route: "/account" });
     await screen.findByText(/this installation's server, http:\/\/nd:4533/);
-    const nd = () => within(screen.getByRole("form", { name: "Your Navidrome login" }));
+    const nd = () => within(screen.getByRole("form", { name: "Your music server" }));
     expect((nd().getByRole("button", { name: "Test" }) as HTMLButtonElement).disabled).toBe(true);
-    fill("Navidrome user name", "ana"); fill("Navidrome password", "ana-pw");
+    fill("User name there", "ana"); fill(/^Password there/, "ana-pw");
     fireEvent.click(nd().getByRole("button", { name: "Test" }));
     await screen.findByText("Signed in to http://nd:4533 (navidrome 0.53.3). Not saved yet.");
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/me/navidrome/test")?.body).toEqual({ url: "", username: "ana", password: "ana-pw" });
