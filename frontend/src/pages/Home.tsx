@@ -25,7 +25,7 @@ function BasedOn({ d }: { d: Suggestions }) {
   if (!b) return null;
   if (!b.plays) {
     return <p className="muted prose">Suggestions go by {b.likes ? "what you starred and the music you own" : "the music you own"}.{" "}
-      {session && <><Link to="/account">Add your ListenBrainz name or Navidrome login</Link> to go by what you play, too.</>}</p>;
+      {session && <><Link to="/account">Add your ListenBrainz name or music server</Link> to go by what you play, too.</>}</p>;
   }
   return <p className="muted prose">Suggestions go by your last 3 months{b.source === "listenbrainz" ? " on ListenBrainz" : " on your music server"}{b.top.length ? `, mostly ${b.top.join(", ")}` : ""}{b.likes ? ", what you starred" : ""} and the music you own.</p>;
 }

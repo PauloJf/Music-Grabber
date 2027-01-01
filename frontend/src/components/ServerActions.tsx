@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { errorText, get, post, patch } from "../lib/api";
-import { plural, usePlayerEdit, usePlayerOn } from "../lib/hooks";
+import { plural, usePlayerEdit, usePlayerShare, usePlayerOn } from "../lib/hooks";
 import { useMusic, type PlayTrack } from "../lib/music";
 import { albumPath, artistPath } from "../lib/paths";
 import { useToast } from "../lib/toast";
@@ -84,7 +84,7 @@ export function useShare() {
     let copied = false;
     try { await navigator.clipboard?.writeText(share.url); copied = !!navigator.clipboard; } catch { /* not allowed here */ }
     toast.push({ kind: "ok", text: copied ? `Link copied: ${share.url}` : `Share link: ${share.url}` });
-  }).catch((e) => toast.push({ kind: "err", text: errorText(e) }));
+  }).catch((e) => { toast.push({ kind: "err", text: errorText(e) }); qc.invalidateQueries({ queryKey: ["status"] }); });
 }
 
 /** Save a song's original file from the music server to this device. */
@@ -97,7 +97,7 @@ function useSaveFile() {
 
 /** What the dots on a song of yours offer. `links` adds its album and artist pages, for lists that don't show them. */
 export function SongMenu({ track, label, extra, links = true, queue = true }: { track?: PlayTrack; label?: string; extra?: (close: () => void) => ReactNode; links?: boolean; queue?: boolean }) {
-  const on = usePlayerOn(), edit = usePlayerEdit(), m = useMusic(), share = useShare(), save = useSaveFile();
+  const on = usePlayerOn(), edit = usePlayerEdit(), sharing = usePlayerShare(), m = useMusic(), share = useShare(), save = useSaveFile();
   if (!extra && !(track && (on || links))) return null;
   const then = (close: () => void, fn: () => void) => () => { close(); fn(); };
   return (
@@ -107,7 +107,7 @@ export function SongMenu({ track, label, extra, links = true, queue = true }: { 
       {track && edit && <MenuItem onClick={() => show(<PlaylistPicker paths={() => [track.path]} onDone={close} />)}>Add to playlist</MenuItem>}
       {track && links && track.artist && track.album && <MenuLink to={albumPath(track.artist, track.album)} onClick={close}>Go to album</MenuLink>}
       {track && links && track.artist && <MenuLink to={artistPath(track.artist)} onClick={close}>Go to artist</MenuLink>}
-      {track && edit && <MenuItem onClick={then(close, () => { share({ kind: "track", path: track.path }); })}>Share a link</MenuItem>}
+      {track && sharing && <MenuItem onClick={then(close, () => { share({ kind: "track", path: track.path }); })}>Share a link</MenuItem>}
       {track && on && <MenuItem onClick={then(close, () => { save(track.path); })}>Save file to this device</MenuItem>}
       {extra?.(close)}
     </>}</Menu>
@@ -119,7 +119,7 @@ export function SongMenu({ track, label, extra, links = true, queue = true }: { 
 export function PlayButtons({ load, label, share: shared, extra, children }: {
   load: () => Promise<PlayTrack[]>; label: string; share?: Record<string, unknown>; extra?: (close: () => void) => ReactNode; children?: ReactNode;
 }) {
-  const on = usePlayerOn(), edit = usePlayerEdit();
+  const on = usePlayerOn(), edit = usePlayerEdit(), sharing = usePlayerShare();
   const m = useMusic();
   const toast = useToast();
   const share = useShare();
@@ -138,7 +138,7 @@ export function PlayButtons({ load, label, share: shared, extra, children }: {
         {on && <MenuItem onClick={() => { close(); go((ts) => m.playNext(ts))(); }}>Play next</MenuItem>}
         {on && <MenuItem onClick={() => { close(); go((ts) => m.add(ts))(); }}>Add to play queue</MenuItem>}
         {edit && <MenuItem onClick={() => show(<PlaylistPicker paths={() => load().then((ts) => ts.map((t) => t.path))} onDone={close} />)}>Add to playlist</MenuItem>}
-        {edit && shared && <MenuItem onClick={() => { close(); share(shared); }}>Share a link</MenuItem>}
+        {sharing && shared && <MenuItem onClick={() => { close(); share(shared); }}>Share a link</MenuItem>}
         {extra?.(close)}
       </>}</Menu>}
     </>

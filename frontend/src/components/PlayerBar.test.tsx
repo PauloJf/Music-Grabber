@@ -95,7 +95,7 @@ describe("library player", () => {
     await openAlbum({ "POST /api/player/stream": (c: Call) => (c.body as { path: string }).path === PATHS[0]
       ? { status: 404, body: { error: "not_on_server", message: "no song" } } : streamUrl(c) });
     fireEvent.click(await screen.findByRole("button", { name: "Play album Future Nostalgia" }));
-    expect(await screen.findByText("“Future Nostalgia” isn't in Navidrome yet")).toBeTruthy();
+    expect(await screen.findByText("“Future Nostalgia” isn't on your music server yet")).toBeTruthy();
     await waitFor(() => expect(audio()?.src).toContain("id-1"));
   });
 

@@ -375,7 +375,7 @@ export function MusicProvider({ children }: { children: ReactNode }) {
         if (mine !== token.current) return;
         setLoading(false); setPlaying(false);
         if (e instanceof DOMException && e.name === "NotAllowedError") return;      // autoplay refused: press play
-        const why = e instanceof ApiError && e.code === "not_on_server" ? "isn't in Navidrome yet" : "couldn't be played";
+        const why = e instanceof ApiError && e.code === "not_on_server" ? "isn't on your music server yet" : "couldn't be played";
         toast.push({ kind: "err", text: `“${state.current.queue[state.current.index]?.title ?? "This track"}” ${why}` });
         if (++skips.current < MAX_SKIPS) next();
       });

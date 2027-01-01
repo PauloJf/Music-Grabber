@@ -12,6 +12,9 @@ export const usePlayerOn = () => !!useStatus().data?.player?.enabled;
  *  the installation's own login. */
 export const usePlayerEdit = () => { const p = useStatus().data?.player; return !!p?.enabled && p.can_edit !== false; };
 
+/** Whether shared links can be made there: not every music server has them. */
+export const usePlayerShare = () => { const edit = usePlayerEdit(), p = useStatus().data?.player; return edit && p?.can_share !== false; };
+
 /** Whether there is a home page: it needs suggestions, or a player that knows what you played. */
 export const useHome = () => { const d = useStatus().data; return !!d && (!!d.releases_enabled || !!d.player?.enabled); };
 

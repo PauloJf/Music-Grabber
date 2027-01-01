@@ -43,7 +43,7 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
   const done = (text: string) => { setPassword(""); setError(""); setTested(""); qc.invalidateQueries({ queryKey: ["navidrome"] }); qc.invalidateQueries({ queryKey: ["status"] }); toast.push({ kind: "ok", text }); };
   const save = useMutation({
     mutationFn: () => put("/api/me/navidrome", { url: url.trim(), username: username.trim(), password }),
-    onSuccess: () => done("Navidrome login saved"),
+    onSuccess: () => done("Music server saved"),
     onError: (e) => setError(errorText(e)),
   });
   const test = useMutation({
@@ -53,28 +53,29 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
   });
   const remove = useMutation({
     mutationFn: () => del("/api/me/navidrome"),
-    onSuccess: () => { setUrl(""); setUsername(""); done("Navidrome login removed"); },
+    onSuccess: () => { setUrl(""); setUsername(""); done("Music server removed"); },
     onError: (e) => setError(errorText(e)),
   });
   const submit = (e: FormEvent) => { e.preventDefault(); setError(""); save.mutate(); };
   return (
-    <form className="stack" onSubmit={submit} aria-label="Your Navidrome login">
+    <form className="stack" onSubmit={submit} aria-label="Your music server">
       {error && <div className="banner err" role="alert">{error}</div>}
       {tested && <div className="banner ok" role="status">{tested}</div>}
       <label className="field"><span>Server address</span>
         <input type="url" autoComplete="off" spellCheck={false} maxLength={500} value={url} onChange={(e) => setUrl(e.target.value)}
-          placeholder={login.default_url || "https://navidrome.example"} required={!login.default_url} />
+          placeholder={login.default_url || "http://192.168.1.10:4533"} required={!login.default_url} />
         {login.default_url && <small className="muted">Leave it empty to use this installation's server, {login.default_url}.</small>}</label>
-      <label className="field"><span>Navidrome user name</span>
+      <label className="field"><span>User name there</span>
         <input name="navidrome-user" autoComplete="off" data-bwignore autoCapitalize="off" spellCheck={false} maxLength={128} value={username} onChange={(e) => setUsername(e.target.value)} required /></label>
-      <label className="field"><span>Navidrome password</span>
+      <label className="field"><span>Password there</span>
         <input type="password" name="navidrome-password" autoComplete="off" data-bwignore maxLength={500} value={password} onChange={(e) => setPassword(e.target.value)}
-          placeholder={login.password_set ? "saved: type to change it" : ""} required={!login.password_set} /></label>
+          placeholder={login.password_set ? "saved: type to change it" : ""} required={!login.password_set} />
+        <small className="muted">Navidrome: your usual password. BPM Tagger: the app password from its Subsonic API settings. Browsy: the one you make in Music, Apps.</small></label>
       <div className="row">
         <button className="btn have" disabled={save.isPending}>{save.isPending ? "Checking…" : "Save"}</button>
         <button type="button" className="btn" disabled={test.isPending || !username.trim() || (!password && !login.password_set)}
           onClick={() => { setError(""); setTested(""); test.mutate(); }}>{test.isPending ? "Testing…" : "Test"}</button>
-        {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove your Navidrome login? The player goes back to this installation's login.")) remove.mutate(); }}>Remove</button>}
+        {login.password_set && <button type="button" className="btn" disabled={remove.isPending} onClick={() => { if (window.confirm("Remove your music server? The player goes back to this installation's login.")) remove.mutate(); }}>Remove</button>}
       </div>
     </form>
   );
@@ -83,7 +84,7 @@ function NavidromeForm({ login }: { login: NavidromeLogin }) {
 function Navidrome() {
   const login = useQuery({ queryKey: ["navidrome"], queryFn: () => get<NavidromeLogin>("/api/me/navidrome") });
   return (
-    <Section title="Navidrome" hint="Your own Navidrome user: the player here plays and scrobbles as you, and what you play and star there shapes your suggestions. Without one, this installation's login is used. The password is checked with the server, kept on this server only and never shown again.">
+    <Section title="Music server" hint="Where your music plays from: Navidrome, BPM Tagger, Browsy or another Subsonic server, one at a time. It needs the same music as this library. You play as yourself there, and what you play and star shapes your suggestions. Without one, this installation's login is used. The password is checked with the server, kept on this server only and never shown again.">
       {login.isLoading ? <Skeleton rows={2} />
         : login.isError || !login.data ? <ErrorState error={login.error} retry={() => login.refetch()} />
         : <NavidromeForm key={`${login.data.username}|${login.data.url}|${login.data.updated_at ?? ""}`} login={login.data} />}

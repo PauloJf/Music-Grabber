@@ -26,7 +26,7 @@ const strip = (ts: ServerTrack[]): PlayTrack[] => ts.map(({ pos: _pos, ...t }) =
 /** The pages need the player (a Subsonic login): say how to turn it on instead of failing on every list. */
 function Head({ children }: { children: ReactNode }) {
   const on = usePlayerOn();
-  return <><LibraryHead />{on ? children : <Empty title="Connect your music server">Add your Navidrome login in <Link to="/account">Account</Link> (or set NAVIDROME_URL, NAVIDROME_USER and NAVIDROME_PASS) to see this.</Empty>}</>;
+  return <><LibraryHead />{on ? children : <Empty title="Connect your music server">Add yours in <Link to="/account">Account</Link>: Navidrome, BPM Tagger, Browsy or another Subsonic server (or set NAVIDROME_URL, NAVIDROME_USER and NAVIDROME_PASS) to see this.</Empty>}</>;
 }
 
 const SHELVES: [string, string][] = [["recent", "Played lately"], ["newest", "Added lately"], ["frequent", "Most played"], ["highest", "Top rated"], ["random", "Something random"]];
